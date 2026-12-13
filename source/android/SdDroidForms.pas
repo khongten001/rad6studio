@@ -37,6 +37,16 @@ function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: 
   front end treats a.b and a->b alike; strings are C++-quoted; a component is made with new TClass(this). }
 function DfmLoaderTextCpp(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
 
+{ a complete C++ Android form program from a .dfm: a class <FormClass> : public TForm that declares a field per
+  component the form news, a constructor TForm1(TComponent *Owner), _DfmLoad (from DfmLoaderTextCpp) and an int main()
+  that news the form and Shows it. This is what a new C++ form project starts as; FormClass is the .dfm's root class.
+  False and Err when the text is no form text. }
+function SdCppFormProjectSource(const Dfm: string; out CppSource, FormClass, Err: string): Boolean;
+
+{ write a new C++ Android form project to Dir: <ProjName>.cpp from SdCppFormProjectSource of DfmFile, and the .dfm
+  copied to <ProjName>.dfm (its root form stays Form1: TForm1). False (and Err) when the .dfm cannot be read. }
+function WriteCppAndroidFormProject(const Dir, ProjName, DfmFile: string; out Err: string): Boolean;
+
 { Into (sorted): the components of the Android runtime in RtlDir - the classes its units declare that descend from
   TComponent -, which a form of an Android program can hold }
 procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
@@ -505,6 +515,98 @@ begin
   finally
     L.Names.Free;
     D.Free;
+  end;
+end;
+
+// the text between the outermost braces of a method body (the statements DfmLoaderTextCpp wrote)
+function CppInnerBody(const Body: string): string;
+var
+  Open, Close, K: Integer;
+begin
+  Open := Pos('{', Body);
+  Close := 0;
+  for K := Length(Body) downto 1 do
+    if Body[K] = '}' then begin Close := K; Break; end;
+  if (Open = 0) or (Close = 0) or (Close <= Open) then Result := ''
+  else Result := Copy(Body, Open + 1, Close - Open - 1);
+end;
+
+{ one field declaration per component the body news: '  Name = new TClass(this);' -> '  TClass *Name;' }
+function CppComponentFields(const Stmts: string): string;
+var
+  Lines: TStringList;
+  I, P, Q: Integer;
+  Line, N, C: string;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Stmts;
+    for I := 0 to Lines.Count - 1 do
+    begin
+      Line := Trim(Lines[I]);
+      P := Pos(' = new ', Line);
+      if P = 0 then Continue;
+      N := Trim(Copy(Line, 1, P - 1));
+      C := Copy(Line, P + 7, MaxInt);
+      Q := Pos('(', C);
+      if Q > 0 then C := Copy(C, 1, Q - 1);
+      if (N <> '') and (C <> '') then Result := Result + '  ' + C + ' *' + N + ';'#10;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function SdCppFormProjectSource(const Dfm: string; out CppSource, FormClass, Err: string): Boolean;
+var
+  Body, Stmts, Fields: string;
+begin
+  Result := False;
+  CppSource := '';
+  Body := DfmLoaderTextCpp(Dfm, nil, FormClass, Err);
+  if Err <> '' then Exit;
+  Stmts := CppInnerBody(Body);
+  Fields := CppComponentFields(Stmts);
+  CppSource :=
+    'class ' + FormClass + ' : public TForm {'#10 +
+    'public:'#10 +
+    Fields +
+    '  ' + FormClass + '(TComponent *Owner) { }'#10 +
+    '  void _DfmLoad() {'#10 +
+    Stmts +
+    '  }'#10 +
+    '};'#10 +
+    'int main() {'#10 +
+    '  ' + FormClass + ' *f = new ' + FormClass + '((TComponent *)0);'#10 +
+    '  f->Show();'#10 +
+    '  return 0;'#10 +
+    '}'#10;
+  Result := True;
+end;
+
+function WriteCppAndroidFormProject(const Dir, ProjName, DfmFile: string; out Err: string): Boolean;
+var
+  SL: TStringList;
+  DfmText, CppSource, FormClass: string;
+  D, Base: string;
+begin
+  Result := False;
+  Err := '';
+  D := IncludeTrailingPathDelimiter(Dir);
+  SL := TStringList.Create;
+  try
+    if not FileExists(DfmFile) then begin Err := 'No such form: ' + DfmFile; Exit; end;
+    SL.LoadFromFile(DfmFile);
+    DfmText := SL.Text;
+    if not SdCppFormProjectSource(DfmText, CppSource, FormClass, Err) then Exit;
+    SL.Text := CppSource;
+    SL.SaveToFile(D + ProjName + '.cpp');
+    Base := D + ProjName + '.dfm';
+    if not SameText(ExpandFileName(Base), ExpandFileName(DfmFile)) then SL.SaveToFile(Base);
+    Result := True;
+  finally
+    SL.Free;
   end;
 end;
 

@@ -1,12 +1,12 @@
 program TestMixedDfmRun;
 {$APPTYPE CONSOLE}
-{ F6.2f (device): a real .dfm becomes a C++ form running on the device. Read the .dfm, turn it into a C++ _DfmLoad
-  with DfmLoaderTextCpp, wrap it in a C++ class TForm1 : public TForm (declaring a field per component the .dfm news),
-  compile a Pascal program that uses Forms and StdCtrls (so the control RTL is in one TDexFile), lower the C++ form
-  against the class model, emit into that DEX, add an Activity that sets the System activity, runs the Pascal $init and
-  the C++ main (new TForm1; Show) and packs an APK.
+{ F6.2h (device): a C++ Android form project from a template. WriteCppAndroidFormProject turns a .dfm into a project
+  (<Proj>.cpp + <Proj>.dfm) using SdCppFormProjectSource (a class TForm1 : public TForm with a field per component,
+  a constructor, _DfmLoad and main). Then the .cpp is compiled as a mixed program: a Pascal program that uses Forms and
+  StdCtrls seeds the RTL into one DEX, the C++ project source is lowered against the class model, emitted into that
+  DEX, and an Activity runs the Pascal $init then the C++ main. The form shows on the device.
 
-  Usage: TestMixedDfmRun <RtlDir> <OutApk> <DebugKey> <DfmFile>  -> "MIXED DFM APK OK <path>" }
+  Usage: TestMixedDfmRun <RtlDir> <OutApk> <DebugKey> <DfmFile> [<ProjDir>]  -> "MIXED DFM APK OK <path>" }
 uses
   SysUtils, Classes, SdDex, SdDroidComp, SdDroidIr, SdDroidGen, SdDroidCpp, SdApk, SdDroidForms;
 
@@ -24,15 +24,14 @@ const
   Bundle = 'Landroid/os/Bundle;';
 
 var
-  RtlDir, OutApk, DebugKey, DfmFile, TmpDir, PasFile, Pkg: string;
-  DfmText, Body, FormClass, Err, Stmts, CppSrc, PDesc, CppDesc, MainDesc: string;
-  SL, Model, Fields: TStringList;
+  RtlDir, OutApk, DebugKey, DfmFile, ProjDir, TmpDir, PasFile, Pkg: string;
+  CppSrc, FormClass, SrcErr, PDesc, CppDesc, MainDesc: string;
+  SL, Model: TStringList;
   Compiler: TDroidCompiler;
   Prog: TSdIrProgram;
   Errs, GenErrs: TStrings;
   PDex, MergedDex: string;
-  I, P, Q: Integer;
-  Line, LName, LClass: string;
+  I: Integer;
   M: TApkManifest;
   Root: TAxmlNode;
   Entries: TApkEntries;
@@ -42,69 +41,30 @@ var
   Cls: TDexClass;
   Code: TDexCode;
   Done: TDexLabel;
-
-  function InnerBody(const B: string): string;
-  var Open, Close, K: Integer;
-  begin
-    Open := Pos('{', B);
-    Close := 0;
-    for K := Length(B) downto 1 do
-      if B[K] = '}' then begin Close := K; Break; end;
-    if (Open = 0) or (Close = 0) or (Close <= Open) then Result := ''
-    else Result := Copy(B, Open + 1, Close - Open - 1);
-  end;
-
 begin
-  RtlDir := ParamStr(1); OutApk := ParamStr(2); DebugKey := ParamStr(3); DfmFile := ParamStr(4);
+  RtlDir := ParamStr(1); OutApk := ParamStr(2); DebugKey := ParamStr(3); DfmFile := ParamStr(4); ProjDir := ParamStr(5);
   if (RtlDir = '') or (OutApk = '') or (DfmFile = '') then
-  begin Writeln('usage: TestMixedDfmRun <RtlDir> <OutApk> <DebugKey> <DfmFile>'); Halt(2); end;
+  begin Writeln('usage: TestMixedDfmRun <RtlDir> <OutApk> <DebugKey> <DfmFile> [<ProjDir>]'); Halt(2); end;
   Pkg := 'org.rad6studio.mixdfm';
 
-  SL := TStringList.Create;
-  try SL.LoadFromFile(DfmFile); DfmText := SL.Text; finally SL.Free; end;
-
-  Body := DfmLoaderTextCpp(DfmText, nil, FormClass, Err);
-  if Err <> '' then begin Writeln('DFM error: ', Err); Halt(1); end;
-  Writeln('form class = ', FormClass);
-  Stmts := InnerBody(Body);
-
-  { one field per component the .dfm news: '  Name = new TClass(this);' -> '  TClass *Name;' }
-  Fields := TStringList.Create;
+  if ProjDir = '' then ProjDir := GetEnvironmentVariable('TEMP') + '\cppproj';
+  ForceDirectories(ProjDir);
+  { the project template: write <Proj>.cpp and <Proj>.dfm from the .dfm, then compile that .cpp from disk }
+  Write('write project ... ');
+  if not WriteCppAndroidFormProject(ProjDir, 'CppAndroidForm', DfmFile, SrcErr) then
+  begin Writeln('FAILED: ', SrcErr); Halt(1); end;
+  Writeln('ok  ', ProjDir, '\CppAndroidForm.cpp');
   SL := TStringList.Create;
   try
-    SL.Text := Stmts;
-    for I := 0 to SL.Count - 1 do
-    begin
-      Line := Trim(SL[I]);
-      P := Pos(' = new ', Line);
-      if P = 0 then Continue;
-      LName := Trim(Copy(Line, 1, P - 1));
-      LClass := Copy(Line, P + 7, MaxInt);
-      Q := Pos('(', LClass);
-      if Q > 0 then LClass := Copy(LClass, 1, Q - 1);
-      if (LName <> '') and (LClass <> '') then
-        Fields.Add('  ' + LClass + ' *' + LName + ';');
-    end;
-  finally
-    SL.Free;
-  end;
-
-  CppSrc :=
-    'class ' + FormClass + ' : public TForm {'#10 +
-    'public:'#10 +
-    Fields.Text +
-    '  ' + FormClass + '(TComponent *Owner) { }'#10 +
-    '  void _DfmLoad() {'#10 +
-    Stmts +
-    '  }'#10 +
-    '};'#10 +
-    'int main() {'#10 +
-    '  ' + FormClass + ' *f = new ' + FormClass + '((TComponent *)0);'#10 +
-    '  f->Show();'#10 +
-    '  return 0;'#10 +
-    '}'#10;
-  Writeln('--- generated C++ ---');
-  Writeln(CppSrc);
+    SL.LoadFromFile(ProjDir + '\CppAndroidForm.cpp');
+    CppSrc := SL.Text;
+    SL.LoadFromFile(DfmFile);
+    if not SdCppFormProjectSource(SL.Text, CppSrc, FormClass, SrcErr) then
+    begin Writeln('FAILED: ', SrcErr); Halt(1); end;
+    SL.LoadFromFile(ProjDir + '\CppAndroidForm.cpp');   { compile the file written to disk }
+    CppSrc := SL.Text;
+  finally SL.Free; end;
+  CppDesc := '';
 
   TmpDir := GetEnvironmentVariable('TEMP') + '\cppmixeddfm';
   ForceDirectories(TmpDir);
@@ -126,7 +86,7 @@ begin
 
     Compiler.DumpModel(Model);
     Write('cpp lower ... ');
-    if not SdCppLowerToIrExt(CppSrc, 'CppUnit.cpp', 'CppUnit', nil, nil, Model, Prog, Errs) then
+    if not SdCppLowerToIrExt(CppSrc, 'CppAndroidForm.cpp', 'CppUnit', nil, nil, Model, Prog, Errs) then
     begin Writeln('FAILED'); for I := 0 to Errs.Count - 1 do Writeln('  ', Errs[I]); Halt(1); end;
     Writeln('ok  methods=', Prog.Methods.Count);
     CppDesc := Prog.Sem.UnitClassDesc;
@@ -138,7 +98,6 @@ begin
     begin Writeln('FAILED'); for I := 0 to GenErrs.Count - 1 do Writeln('  ', GenErrs[I]); Halt(1); end;
     Writeln('ok');
 
-    { the Activity: System activity, Pascal $init, C++ main, fallback TextView only if nothing showed }
     MainDesc := 'L' + StringReplace(Pkg, '.', '/', [rfReplaceAll]) + '/Main;';
     Cls := Compiler.DexFile.AddClass(MainDesc, Act, ACC_PUBLIC);
     Code := Cls.AddMethod('<init>', '()V', ACC_PUBLIC or ACC_CONSTRUCTOR).Code;
@@ -182,6 +141,6 @@ begin
     try if Length(Apk) > 0 then FS.WriteBuffer(Apk[1], Length(Apk)); finally FS.Free; end;
     Writeln('MIXED DFM APK OK ', OutApk, '  bytes=', Length(Apk));
   finally
-    Model.Free; Fields.Free; Prog.Free; Errs.Free; Compiler.Free;
+    Model.Free; Prog.Free; Errs.Free; Compiler.Free;
   end;
 end.
