@@ -1075,16 +1075,18 @@ begin
       try
         for J := 0 to Method.Params.Count - 1 do
           G.AddParam(TSdSym(Method.Params[J]));
-        { the parameters' debug info: a named local for each (including the implicit 'this' of an instance method),
-          and - for the declared parameters only, in order - a name in the DEX parameter list, so a debugger shows them }
+        { the parameters' debug info: the declared parameters go in the DEX parameter-name list (a debugger shows them
+          by name); the implicit 'this' of an instance method is not a declared parameter, so it gets a named local }
         for J := 0 to Method.Params.Count - 1 do
         begin
           PSym := TSdSym(Method.Params[J]);
-          if (PSym.Name <> '') and (PSym.Desc <> '') then
+          if PSym.Name = '' then Continue;
+          if SameText(PSym.Name, 'this') then
           begin
-            G.FCode.StartLocal(PSym.Reg, PSym.Name, PSym.Desc);
-            if not SameText(PSym.Name, 'this') then G.FCode.ParamNames.Add(PSym.Name);
-          end;
+            if PSym.Desc <> '' then G.FCode.StartLocal(PSym.Reg, PSym.Name, PSym.Desc);
+          end
+          else
+            G.FCode.ParamNames.Add(PSym.Name);
         end;
         { a constructor first initialises its base, the Pascal way. Always: the base's allocator <init>()V on 'this'. Then,
           when the C++ constructor's own parameters mirror a Create of the base (a form's TForm, a control's TButton),
