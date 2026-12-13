@@ -134,6 +134,9 @@ type
     function CompileProgram(const FileName: string; out Dex: string): Boolean;
     { the DEX being built (valid after CompileProgram): a mixed build adds C++ classes to it, then calls Build itself }
     property DexFile: TDexFile read FDex;
+    { the program class's descriptor (valid after CompileProgram): a mixed build's Activity runs its $init before the
+      C++ code, so the RTL (System, Application, Forms) is ready; '' before a compile }
+    function ProgramClassDesc: string;
     { the class model the units compiled so far declare, as pipe-delimited lines, for the C++ front end to know the RTL's
       classes: C|Name|Desc|Super, M|OwnerDesc|JvmName|Proto|Static(0/1), and for a property with a routine accessor
       G|OwnerDesc|Prop|PropDesc|GetterJvm|GetterProto / S|...|SetterJvm|SetterProto, or with a field accessor
@@ -8860,6 +8863,11 @@ begin
       if FCur <> nil then ErrorFile := FCur.FileName;
     end;
   end;
+end;
+
+function TDroidCompiler.ProgramClassDesc: string;
+begin
+  if FProgram <> nil then Result := FProgram.Desc else Result := '';
 end;
 
 procedure TDroidCompiler.DumpModel(Strings: TStrings);

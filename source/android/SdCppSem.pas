@@ -374,30 +374,44 @@ end;
 function TSdCppSem.FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
 var
   I: Integer;
-  Line, Owner, Jvm, Proto, Ret: string;
+  Line, Owner, Jvm, Proto, Ret, Cur, DeclOwner: string;
   P: Integer;
   Params: TStringList;
   Matched: string;
+  Found: Boolean;
 begin
   Result := nil;
   Matched := '';
+  DeclOwner := '';
   Params := TStringList.Create;
   try
-    for I := 0 to FExtMethods.Count - 1 do
+    { walk the class and its imported ancestors: a C++ class starts at its (imported) base }
+    Cur := OwnerDesc;
+    if (Cur <> '') and (FindClassByDesc(Cur) <> nil) then
+      Cur := FindClassByDesc(Cur).BaseDesc;
+    while Cur <> '' do
     begin
-      Line := FExtMethods[I];
-      P := Pos('|', Line);
-      Owner := Copy(Line, 1, P - 1);
-      if Owner <> OwnerDesc then Continue;
-      Delete(Line, 1, P);
-      P := Pos('|', Line);
-      Jvm := Copy(Line, 1, P - 1);
-      Proto := Copy(Line, P + 1, MaxInt);
-      if not SameText(Jvm, Name) then Continue;
-      ProtoParams(Proto, Params);
-      if Params.Count <> ArgCount then Continue;
-      Matched := Proto;
-      Break;
+      Found := False;
+      for I := 0 to FExtMethods.Count - 1 do
+      begin
+        Line := FExtMethods[I];
+        P := Pos('|', Line);
+        Owner := Copy(Line, 1, P - 1);
+        if Owner <> Cur then Continue;
+        Delete(Line, 1, P);
+        P := Pos('|', Line);
+        Jvm := Copy(Line, 1, P - 1);
+        Proto := Copy(Line, P + 1, MaxInt);
+        if not SameText(Jvm, Name) then Continue;
+        ProtoParams(Proto, Params);
+        if Params.Count <> ArgCount then Continue;
+        Matched := Proto;
+        DeclOwner := Cur;
+        Found := True;
+        Break;
+      end;
+      if Found then Break;
+      if FExtSuper.IndexOfName(Cur) >= 0 then Cur := FExtSuper.Values[Cur] else Cur := '';
     end;
   finally
     Params.Free;
@@ -407,7 +421,7 @@ begin
   P := Pos(')', Matched);
   if P > 0 then Ret := Copy(Matched, P + 1, MaxInt);
   Result := TSdSym.Create(skMethod, Name, Ret);
-  Result.Owner := OwnerDesc;
+  Result.Owner := DeclOwner;
   Result.JvmName := Name;
   Result.Proto := Matched;
   Result.IsStatic := False;

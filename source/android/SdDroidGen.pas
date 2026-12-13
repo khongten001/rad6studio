@@ -666,7 +666,15 @@ begin
             Proto := Proto + Node.Kid(I).Desc;
           end;
           Proto := Proto + ')V';
-          FCode.Invoke(OP_INVOKE_DIRECT, Node.Desc + '-><init>' + Proto, Regs);
+          if Node.Sym.Kind = skMethod then
+          begin
+            { a Pascal class: <init>()V allocates, then the named Create constructor (SdCppSem resolved it) sets it up }
+            FCode.Invoke(OP_INVOKE_DIRECT, Node.Desc + '-><init>()V', [Result]);
+            FCode.Invoke(OP_INVOKE_VIRTUAL, Node.Sym.MethodRef, Regs);
+          end
+          else
+            { a Java class (or a C++ class): its <init> takes the arguments }
+            FCode.Invoke(OP_INVOKE_DIRECT, Node.Desc + '-><init>' + Proto, Regs);
         end;
       end;
     ikDelete:
@@ -897,9 +905,11 @@ var
   Method: TSdIrMethod;
   Code: TDexCode;
   G: TDroidMethodGen;
-  I, J, BaseWord: Integer;
+  I, J, R: Integer;
   UnitDesc, BaseDesc, ThisReg: string;
   Thrown: TStringList;
+  BaseRegs: array of Integer;
+  BaseCtor: TSdSym;
 begin
   GenErrors := TStringList.Create;
   if Prog = nil then Exit;
@@ -954,17 +964,42 @@ begin
       try
         for J := 0 to Method.Params.Count - 1 do
           G.AddParam(TSdSym(Method.Params[J]));
-        { a constructor first calls its base class's <init>()V on 'this' }
+        { a constructor first initialises its base. An Object base takes nothing (only 'this'). A Pascal base (a form's
+          TForm, a control's TButton) is made the Pascal way: its allocator <init>()V then its Create constructor, which
+          is what runs the base's own initialisation (and _DfmLoad); a C++ ctor's parameters mirror that Create's. A Java
+          base is the plain <init> taking the constructor's parameters. }
         if Method.Sym.JvmName = '<init>' then
         begin
           BaseDesc := 'Ljava/lang/Object;';
           if Prog.Sem.FindClassByDesc(Method.Sym.Owner) <> nil then
             BaseDesc := Prog.Sem.FindClassByDesc(Method.Sym.Owner).BaseDesc;
           ThisReg := 'Ljava/lang/Object;';
-          if Method.Params.Count > 0 then
+          BaseCtor := nil;
+          if (BaseDesc <> '') and (BaseDesc <> 'Ljava/lang/Object;') and (Method.Params.Count > 0) then
+            BaseCtor := Prog.Sem.FindExternalMethod(BaseDesc, 'Create', Method.Params.Count - 1);
+          BaseRegs := nil;
+          for J := 0 to Method.Params.Count - 1 do
           begin
-            BaseWord := ArgBase;
-            G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [BaseWord]);
+            R := TSdSym(Method.Params[J]).Reg;
+            SetLength(BaseRegs, Length(BaseRegs) + 1);
+            BaseRegs[High(BaseRegs)] := R;
+            if SdIsWide(TSdSym(Method.Params[J]).Desc) then
+            begin
+              SetLength(BaseRegs, Length(BaseRegs) + 1);
+              BaseRegs[High(BaseRegs)] := R + 1;
+            end;
+          end;
+          if BaseCtor <> nil then
+          begin
+            G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [ArgBase]);
+            G.FCode.Invoke(OP_INVOKE_VIRTUAL, BaseCtor.MethodRef, BaseRegs);
+          end
+          else if Method.Params.Count > 0 then
+          begin
+            if (BaseDesc = '') or (BaseDesc = 'Ljava/lang/Object;') then
+              G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [ArgBase])
+            else
+              G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>' + Method.Sym.Proto, BaseRegs);
           end;
         end;
         G.EmitBlock(Method.Body);

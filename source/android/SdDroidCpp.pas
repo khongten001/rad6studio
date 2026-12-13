@@ -542,6 +542,8 @@ begin
       begin
         Result := TSdIrNode.Create(ikNew);
         Result.Text := Node.Text;
+        ArgN := 0;
+        if (Node.Count > 0) and (Node.Kid(0).Kind = aExprList) then ArgN := Node.Kid(0).Count;
         if FSem.FindClass(Node.Text) <> nil then
         begin
           Result.Desc := ClassDescOf(Node.Text);
@@ -549,9 +551,11 @@ begin
         end
         else
         begin
-          { an imported RTL class: its descriptor comes from the imported model }
+          { an imported RTL class: its descriptor comes from the imported model. A Pascal class is made with an
+            allocator (<init>()V) then its Create constructor, so find that Create; a Java class is made with <init>. }
           Result.Desc := FSem.ResolveClassDesc(Node.Text);
-          Result.Sym := FSem.ExternalClassSym(Node.Text);
+          Result.Sym := FSem.FindExternalMethod(Result.Desc, 'Create', ArgN);
+          if Result.Sym = nil then Result.Sym := FSem.ExternalClassSym(Node.Text);
           if Result.Sym = nil then Error('new of an unknown class: ' + Node.Text, Node);
         end;
         if (Node.Count > 0) and (Node.Kid(0).Kind = aExprList) then
@@ -673,11 +677,32 @@ var
   Sem: TSdCppSem;
   Lowerer: TSdCppCompile;
   Root: TSdAstNode;
-  I: Integer;
+  ExtAll: TStringList;
+  I, P: Integer;
+  L, Nm, Ds: string;
 begin
   Result := False;
   Prog := nil;
   Errors := TStringList.Create;
+  { the model's classes must be known before the sem resolves a C++ class's base (in its constructor), so a
+    TForm1 : public TForm resolves TForm to the imported RTL descriptor, not to a bare class name }
+  ExtAll := TStringList.Create;
+  if ExtClasses <> nil then ExtAll.AddStrings(ExtClasses);
+  if ExtModel <> nil then
+    for I := 0 to ExtModel.Count - 1 do
+    begin
+      L := ExtModel[I];
+      if Copy(L, 1, 2) = 'C|' then
+      begin
+        Delete(L, 1, 2);                       { Name|Desc|Super }
+        P := Pos('|', L);
+        if P > 0 then Nm := Copy(L, 1, P - 1) else Nm := '';
+        Delete(L, 1, P);
+        P := Pos('|', L);
+        if P > 0 then Ds := Copy(L, 1, P - 1) else Ds := L;
+        if (Nm <> '') and (Ds <> '') and (ExtAll.IndexOfName(Nm) < 0) then ExtAll.Add(Nm + '=' + Ds);
+      end;
+    end;
   PP := TSdCppPreprocessor.Create;
   try
     PP.Define('ANDROID', '1');
@@ -685,6 +710,7 @@ begin
     if not PP.Process(Source, FileName, Toks) then
     begin
       for I := 0 to PP.Errors.Count - 1 do Errors.Add(PP.Errors[I]);
+      ExtAll.Free;
       Exit;
     end;
   finally
@@ -697,9 +723,10 @@ begin
       Root := Parser.ParseUnitRoot;
       try
         for I := 0 to Parser.Errors.Count - 1 do Errors.Add(Parser.Errors[I]);
-        Sem := TSdCppSem.Create(Root, UnitName, ExtClasses);
+        Sem := TSdCppSem.Create(Root, UnitName, ExtAll);
         Sem.ImportExternalFuncs(ExtFuncs);
         Sem.ImportExternalModel(ExtModel);
+        ExtAll.Free;   { the sem has its own copy }
         try
           Lowerer := TSdCppCompile.Create(Root, Sem);
           try
