@@ -47,7 +47,8 @@ $bin = Join-Path $payload 'Bin'
 $patch = Join-Path $payload 'patch'
 $demos = Join-Path $payload 'Demos'
 $androidsrc = Join-Path $payload 'Source\Android'
-foreach ($d in $bin, $patch, $demos, $androidsrc) { New-Item -ItemType Directory $d -Force | Out-Null }
+$androidinc = Join-Path $payload 'Include\Android'
+foreach ($d in $bin, $patch, $demos, $androidsrc, $androidinc) { New-Item -ItemType Directory $d -Force | Out-Null }
 
 # the IDE, with RAD Studio's name
 $exePath = Join-Path $IdeDir 'RAD6Studio.exe'
@@ -97,6 +98,11 @@ foreach ($e in 'source\experts\aiharness\AiHarness.bpl', 'source\experts\git\Git
 Get-ChildItem -LiteralPath (Join-Path $repo 'source\android\rtl') -File -Filter '*.pas' |
   ForEach-Object { CopyTo $_.FullName $androidsrc }
 
+# the Android runtime's C++ headers (SdHppGen's Android.hpp and the units'), into C++Builder 6's Include\Android, so a
+# C++ program's sources can include them (code insight and a reader)
+Get-ChildItem -LiteralPath (Join-Path $repo 'Include\Android') -File -Filter '*.hpp' |
+  ForEach-Object { CopyTo $_.FullName $androidinc }
+
 # the Android demo, sources only
 $androidDemo = Join-Path $demos 'AndroidDemo'
 New-Item -ItemType Directory $androidDemo -Force | Out-Null
@@ -127,6 +133,10 @@ Get-ChildItem -LiteralPath $androidsrc -File | Sort-Object Name | ForEach-Object
 }
 Get-ChildItem -LiteralPath $androidDemo -File | Sort-Object Name | ForEach-Object {
   $lines.Add('Source: "payload-bcb6\Demos\AndroidDemo\' + $_.Name + '"; DestDir: "{app}\Demos\AndroidDemo"; Flags: ignoreversion')
+}
+# the Android runtime's C++ headers, into C++Builder 6's own Include\Android
+Get-ChildItem -LiteralPath $androidinc -File | Sort-Object Name | ForEach-Object {
+  $lines.Add('Source: "payload-bcb6\Include\Android\' + $_.Name + '"; DestDir: "{app}\Include\Android"; Flags: ignoreversion')
 }
 
 $filesIss = Join-Path $installer 'payload-files-bcb6.iss'
