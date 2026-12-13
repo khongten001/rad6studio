@@ -7329,6 +7329,35 @@ var
       FTestResult := 4;
   end;
 
+  { cppandroidrun <dfm> <apk> / cppandroiddebug: build the C++ Android app from its form (as CompileCppProject does),
+    install it and start its activity on the device - the same steps an Android Run takes; Debug: wait for a debugger
+    (am start -D). FTestResult: 0 ok, 5 build failed, 6 no adb, 7 a command failed }
+  procedure CppAndroidRun(Debug: Boolean);
+  var
+    Adb, Pkg, Dfm, Apk, OutText, Dir: string;
+    Cmds, Ttls: TStringList;
+    Code: Cardinal;
+    K: Integer;
+  begin
+    Dfm := A1; Apk := A2; Pkg := 'org.rad6studio.cpprun';
+    if (Dfm = '') or (Apk = '') then begin FTestResult := 5; Exit; end;
+    if not BuildCppFormFromDfm(Dfm, Apk, AndroidRtlDir, SettingsDir + 'android-debug.key', Pkg, BuildErr) then
+    begin FTestResult := 5; Exit; end;
+    Adb := AdbExe;
+    if Adb = '' then begin FTestResult := 6; Exit; end;
+    Cmds := TStringList.Create;
+    Ttls := TStringList.Create;
+    try
+      AdbRunCommands(Adb, Apk, Pkg, Debug, Cmds, Ttls);
+      Dir := ExtractFileDir(ExpandFileName(Dfm));
+      for K := 0 to Cmds.Count - 1 do
+        if not RunConsoleTool(Cmds[K], Dir, OutText, Code) or (Code <> 0) then
+        begin FTestResult := 7; Exit; end;
+    finally
+      Cmds.Free; Ttls.Free;
+    end;
+  end;
+
 begin
   P := Pos(' ', Cmd);
   if P = 0 then
@@ -7673,6 +7702,10 @@ begin
       'org.rad6studio.cppform', BuildErr) then
       FTestResult := 5;
   end
+  else if Verb = 'cppandroidrun' then // cppandroidrun <dfm> <apk>: build, install and start a C++ Android app (an
+    CppAndroidRun(False)              // Android Run's build+deploy steps)
+  else if Verb = 'cppandroiddebug' then // cppandroiddebug <dfm> <apk>: the same, the app waiting for a debugger
+    CppAndroidRun(True)
   else if Verb = 'addnewapp' then // addnewapp <file.dpr>: Project | Add New Project's
   begin // Application without New Items and its Save dialog
     FNewProjectMode := omAddToGroup;
