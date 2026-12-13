@@ -110,6 +110,13 @@ Get-ChildItem -LiteralPath (Join-Path $repo 'demos\android') -File | Where-Objec
   $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key'
 } | ForEach-Object { CopyTo $_.FullName $androidDemo }
 
+# the C++ Android demo, sources only (its .cpp, README and build.ps1)
+$androidCppDemo = Join-Path $demos 'AndroidDemoCpp'
+New-Item -ItemType Directory $androidCppDemo -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $repo 'demos\androidcpp') -File | Where-Object {
+  $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key'
+} | ForEach-Object { CopyTo $_.FullName $androidCppDemo }
+
 # the patch (the payload of tools\pkg\Build-PatchBCB6.ps1) and its applier
 $patchSrc = Join-Path $repo 'patch\Update4'
 Need $patchSrc 'patch\Update4' | Out-Null
@@ -133,6 +140,10 @@ Get-ChildItem -LiteralPath $androidsrc -File | Sort-Object Name | ForEach-Object
 }
 Get-ChildItem -LiteralPath $androidDemo -File | Sort-Object Name | ForEach-Object {
   $lines.Add('Source: "payload-bcb6\Demos\AndroidDemo\' + $_.Name + '"; DestDir: "{app}\Demos\AndroidDemo"; Flags: ignoreversion')
+}
+# the C++ Android demo, into C++Builder 6's Demos\AndroidDemoCpp
+Get-ChildItem -LiteralPath $androidCppDemo -File | Sort-Object Name | ForEach-Object {
+  $lines.Add('Source: "payload-bcb6\Demos\AndroidDemoCpp\' + $_.Name + '"; DestDir: "{app}\Demos\AndroidDemoCpp"; Flags: ignoreversion')
 }
 # the Android runtime's C++ headers, into C++Builder 6's own Include\Android
 Get-ChildItem -LiteralPath $androidinc -File | Sort-Object Name | ForEach-Object {
