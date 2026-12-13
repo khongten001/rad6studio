@@ -134,6 +134,11 @@ type
     function CompileProgram(const FileName: string; out Dex: string): Boolean;
     { the DEX being built (valid after CompileProgram): a mixed build adds C++ classes to it, then calls Build itself }
     property DexFile: TDexFile read FDex;
+    { the class model the units compiled so far declare, as pipe-delimited lines, for the C++ front end to know the RTL's
+      classes: C|Name|Desc|Super, M|OwnerDesc|JvmName|Proto|Static(0/1), and for a property with a routine accessor
+      G|OwnerDesc|Prop|PropDesc|GetterJvm|GetterProto / S|...|SetterJvm|SetterProto, or with a field accessor
+      GF|OwnerDesc|Prop|PropDesc|FieldJvm|FieldDesc / SF|... }
+    procedure DumpModel(Strings: TStrings);
     { the units compiled, in their order of initialization }
     function UnitCount: Integer;
     function UnitAt(I: Integer): TDroidUnit;
@@ -8853,6 +8858,57 @@ begin
     begin
       ErrorText := 'Internal error: ' + E.ClassName + ': ' + E.Message;
       if FCur <> nil then ErrorFile := FCur.FileName;
+    end;
+  end;
+end;
+
+procedure TDroidCompiler.DumpModel(Strings: TStrings);
+var
+  I, J: Integer;
+  T: TDType;
+  S: TDSym;
+  Super, St: string;
+
+  procedure Accessor(const Kind, OwnerDesc, Prop, PropDesc: string; Acc: TDSym);
+  begin
+    if Acc = nil then Exit;
+    if Acc.Kind = dsRoutine then
+      Strings.Add(Kind + '|' + OwnerDesc + '|' + Prop + '|' + PropDesc + '|' + Acc.JavaName + '|' + Acc.Proto)
+    else if Acc.Kind = dsField then
+      Strings.Add(Kind + '|' + OwnerDesc + '|' + Prop + '|' + PropDesc + '|' + Acc.JavaName + '|' + Acc.Typ.Desc);
+  end;
+
+begin
+  if Strings = nil then Exit;
+  for I := 0 to FTypes.Count - 1 do
+  begin
+    T := TDType(FTypes[I]);
+    if not (T.Kind in [dtClass, dtInterface]) then Continue;
+    if (T.Name = '') or (T.Desc = '') or (T.Members = nil) then Continue;
+    if T.Forward then Continue;
+    Super := '';
+    if T.Parent <> nil then Super := T.Parent.Desc;
+    Strings.Add('C|' + T.Name + '|' + T.Desc + '|' + Super);
+    for J := 0 to T.Members.Count - 1 do
+    begin
+      S := T.Members.Item(J);
+      if S = nil then Continue;
+      if S.Kind = dsRoutine then
+      begin
+        if (S.JavaName <> '') and (S.Proto <> '') then
+        begin
+          if rfStatic in S.Flags then St := '1' else St := '0';
+          Strings.Add('M|' + T.Desc + '|' + S.JavaName + '|' + S.Proto + '|' + St);
+        end;
+      end
+      else if S.Kind = dsProperty then
+      begin
+        if S.Typ <> nil then
+        begin
+          Accessor('G', T.Desc, S.Name, S.Typ.Desc, S.ReadSym);
+          Accessor('S', T.Desc, S.Name, S.Typ.Desc, S.WriteSym);
+        end;
+      end;
     end;
   end;
 end;

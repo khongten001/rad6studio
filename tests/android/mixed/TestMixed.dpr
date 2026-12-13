@@ -82,7 +82,7 @@ begin
     try
       Ext.Add('TBase=Lbase/TBase;');
       Write('cpp lower ... ');
-      if not SdCppLowerToIrExt(CppSrc, 'CppUnit.cpp', 'CppUnit', Ext, nil, Prog, Errs) then
+      if not SdCppLowerToIrExt(CppSrc, 'CppUnit.cpp', 'CppUnit', Ext, nil, nil, Prog, Errs) then
       begin
         Writeln('FAILED'); for I := 0 to Errs.Count - 1 do Writeln('  ', Errs[I]); Halt(1);
       end;

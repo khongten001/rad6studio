@@ -46,6 +46,7 @@ type
     FAnon: Integer;
     FExtDesc: TStringList;  // imported (RTL) classes: Name=Descriptor, so a C++ class can extend one
     FExtFuncs: TStringList; // imported routines: Name=Owner|JvmName|Proto|RetDesc
+    FExtMethods: TStringList; // imported class methods: one 'OwnerDesc|JvmName|Proto' line each
     FExtFuncSyms: TList;    // TSdSym made for external routines (freed with the sem)
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
@@ -75,6 +76,12 @@ type
     { add "Name=Owner|JvmName|Proto|RetDesc" lines (nil: none) }
     procedure ImportExternalFuncs(List: TStrings);
     function FindExternalFunc(const Name: string): TSdSym;
+    { imported class methods from DumpModel lines (M|OwnerDesc|JvmName|Proto|Static) }
+    procedure ImportExternalModel(Model: TStrings);
+    { an imported class's method by owner descriptor and name with ArgCount parameters, or nil }
+    function FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
+    { a symbol for an imported class (so 'new T' has a class), or nil if TypeName is not imported }
+    function ExternalClassSym(const TypeName: string): TSdSym;
     { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
     function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
@@ -188,6 +195,7 @@ begin
   FErrors := TStringList.Create;
   FExtDesc := TStringList.Create;
   FExtFuncs := TStringList.Create;
+  FExtMethods := TStringList.Create;
   FExtFuncSyms := TList.Create;
   if ExtClasses <> nil then
     for I := 0 to ExtClasses.Count - 1 do
@@ -224,6 +232,7 @@ begin
   FErrors.Free;
   FExtDesc.Free;
   FExtFuncs.Free;
+  FExtMethods.Free;
   for I := 0 to FExtFuncSyms.Count - 1 do TSdSym(FExtFuncSyms[I]).Free;
   FExtFuncSyms.Free;
   inherited Destroy;
@@ -256,6 +265,128 @@ begin
   if List = nil then Exit;
   for I := 0 to List.Count - 1 do
     if Trim(List[I]) <> '' then FExtFuncs.Add(Trim(List[I]));
+end;
+
+procedure SplitAll(const S: string; Parts: TStrings);
+var
+  P: Integer;
+  W: string;
+begin
+  Parts.Clear;
+  W := S;
+  while True do
+  begin
+    P := Pos('|', W);
+    if P = 0 then begin Parts.Add(W); Break; end;
+    Parts.Add(Copy(W, 1, P - 1));
+    Delete(W, 1, P);
+  end;
+end;
+
+{ the parameters of a proto '(...)R', as JVM descriptors }
+procedure ProtoParams(const Proto: string; Into: TStrings);
+var
+  I: Integer;
+  D: string;
+begin
+  Into.Clear;
+  if (Proto = '') or (Proto[1] <> '(') then Exit;
+  I := 2;
+  while (I <= Length(Proto)) and (Proto[I] <> ')') do
+  begin
+    case Proto[I] of
+      'L': begin D := 'L'; Inc(I); while (I <= Length(Proto)) and (Proto[I] <> ';') do begin D := D + Proto[I]; Inc(I); end; D := D + ';'; Inc(I); end;
+      '[': begin D := '['; Inc(I); if (I <= Length(Proto)) and (Proto[I] = 'L') then begin D := D + 'L'; Inc(I); while (I <= Length(Proto)) and (Proto[I] <> ';') do begin D := D + Proto[I]; Inc(I); end; D := D + ';'; Inc(I); end else begin D := D + Proto[I]; Inc(I); end; end;
+    else
+      D := Proto[I]; Inc(I);
+    end;
+    Into.Add(D);
+  end;
+end;
+
+procedure TSdCppSem.ImportExternalModel(Model: TStrings);
+var
+  I: Integer;
+  Line, Kind, Name, Desc, Super, Jvm, Proto: string;
+  Parts: TStringList;
+begin
+  if Model = nil then Exit;
+  Parts := TStringList.Create;
+  try
+    for I := 0 to Model.Count - 1 do
+    begin
+      Line := Trim(Model[I]);
+      if Line = '' then Continue;
+      Kind := Copy(Line, 1, Pos('|', Line) - 1);
+      if Kind = 'C' then
+      begin
+        { C|Name|Desc|Super }
+        Parts.Clear;
+        SplitAll(Line, Parts);
+        if Parts.Count >= 3 then RegisterExternalClass(Parts[1], Parts[2]);
+      end
+      else if Kind = 'M' then
+      begin
+        { M|OwnerDesc|JvmName|Proto|Static }
+        Parts.Clear;
+        SplitAll(Line, Parts);
+        if Parts.Count >= 4 then FExtMethods.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[3]);
+      end;
+    end;
+  finally
+    Parts.Free;
+  end;
+end;
+
+function TSdCppSem.FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
+var
+  I: Integer;
+  Line, Owner, Jvm, Proto, Ret: string;
+  P: Integer;
+  Params: TStringList;
+  Matched: string;
+begin
+  Result := nil;
+  Matched := '';
+  Params := TStringList.Create;
+  try
+    for I := 0 to FExtMethods.Count - 1 do
+    begin
+      Line := FExtMethods[I];
+      P := Pos('|', Line);
+      Owner := Copy(Line, 1, P - 1);
+      if Owner <> OwnerDesc then Continue;
+      Delete(Line, 1, P);
+      P := Pos('|', Line);
+      Jvm := Copy(Line, 1, P - 1);
+      Proto := Copy(Line, P + 1, MaxInt);
+      if not SameText(Jvm, Name) then Continue;
+      ProtoParams(Proto, Params);
+      if Params.Count <> ArgCount then Continue;
+      Matched := Proto;
+      Break;
+    end;
+  finally
+    Params.Free;
+  end;
+  if Matched = '' then Exit;
+  Ret := '';
+  P := Pos(')', Matched);
+  if P > 0 then Ret := Copy(Matched, P + 1, MaxInt);
+  Result := TSdSym.Create(skMethod, Name, Ret);
+  Result.Owner := OwnerDesc;
+  Result.JvmName := Name;
+  Result.Proto := Matched;
+  Result.IsStatic := False;
+  FExtFuncSyms.Add(Result);
+end;
+
+function TSdCppSem.ExternalClassSym(const TypeName: string): TSdSym;
+begin
+  Result := nil;
+  if FExtDesc.IndexOfName(TypeName) < 0 then Exit;
+  Result := TSdSym.Create(skClass, TypeName, FExtDesc.Values[TypeName]);
+  FExtFuncSyms.Add(Result);
 end;
 
 procedure SplitBar(const S: string; out A, B, C, D: string);

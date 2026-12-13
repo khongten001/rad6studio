@@ -82,7 +82,7 @@ begin
     ExtFuncs.Add('AddTwo=' + Owner + '|AddTwo|' + Proto + '|' + Ret);
 
     Write('cpp lower ... ');
-    if not SdCppLowerToIrExt(CppSrc, 'CppUnit.cpp', 'CppUnit', nil, ExtFuncs, Prog, Errs) then
+    if not SdCppLowerToIrExt(CppSrc, 'CppUnit.cpp', 'CppUnit', nil, ExtFuncs, nil, Prog, Errs) then
     begin
       Writeln('FAILED'); for I := 0 to Errs.Count - 1 do Writeln('  ', Errs[I]); Halt(1);
     end;

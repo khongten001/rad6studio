@@ -48,10 +48,11 @@ type
 function SdCppLowerToIr(const Source, FileName, UnitName: string;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 
-{ as SdCppLowerToIr, but first importing RTL classes and routines: ExtClasses items are 'Name=Descriptor' (so a C++
-  class may extend one), ExtFuncs items are 'Name=Owner|JvmName|Proto|RetDesc' (routines in the shared DEX the C++ code
-  may call). Either may be nil. }
-function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses, ExtFuncs: TStrings;
+{ as SdCppLowerToIr, but first importing the RTL: ExtClasses items are 'Name=Descriptor' (so a C++ class may extend
+  one), ExtFuncs items are 'Name=Owner|JvmName|Proto|RetDesc' (free routines in the shared DEX the C++ code may call),
+  ExtModel items are TDroidCompiler.DumpModel lines (imported classes and their methods, so C++ can new an RTL class and
+  call its methods). Any may be nil. }
+function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses, ExtFuncs, ExtModel: TStrings;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 
 { the whole C++ -> .apk pipeline: source -> IR -> DEX (with an Activity <package>.Main) -> a signed .apk. False on a
@@ -406,9 +407,9 @@ var
   Sym: TSdSym;
   Callee: TSdAstNode;
   Args, A: TSdAstNode;
-  I: Integer;
+  I, ArgN: Integer;
   Name: string;
-  ThisNode: TSdIrNode;
+  ThisNode, Recv: TSdIrNode;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -467,8 +468,18 @@ begin
       begin
         Result := TSdIrNode.Create(ikNew);
         Result.Text := Node.Text;
-        Result.Desc := ClassDescOf(Node.Text);
-        Result.Sym := FSem.FindClass(Node.Text).Sym;
+        if FSem.FindClass(Node.Text) <> nil then
+        begin
+          Result.Desc := ClassDescOf(Node.Text);
+          Result.Sym := FSem.FindClass(Node.Text).Sym;
+        end
+        else
+        begin
+          { an imported RTL class: its descriptor comes from the imported model }
+          Result.Desc := FSem.ResolveClassDesc(Node.Text);
+          Result.Sym := FSem.ExternalClassSym(Node.Text);
+          if Result.Sym = nil then Error('new of an unknown class: ' + Node.Text, Node);
+        end;
         if (Node.Count > 0) and (Node.Kid(0).Kind = aExprList) then
           for I := 0 to Node.Kid(0).Count - 1 do
             Result.AddNode(LowerExpr(Node.Kid(0).Kid(I)));
@@ -532,9 +543,18 @@ begin
         begin
           { obj.method(args): an instance call; the receiver is the first lowered child }
           Result.Text := StripMember(Callee.Text);
+          Recv := LowerExpr(Callee.Kid(0));
+          Result.AddNode(Recv);
           Result.Sym := FSem.FindMethodByName(Result.Text);
+          if (Result.Sym = nil) and (Recv <> nil) then
+          begin
+            { an imported RTL class: resolve the method by the receiver's class descriptor }
+            Args := nil;
+            if Node.Count > 1 then Args := Node.Kid(1);
+            if Args <> nil then ArgN := Args.Count else ArgN := 0;
+            Result.Sym := FSem.FindExternalMethod(Recv.Desc, Result.Text, ArgN);
+          end;
           if Result.Sym <> nil then Result.Desc := Result.Sym.Desc;
-          Result.AddNode(LowerExpr(Callee.Kid(0)));
         end;
         Args := nil;
         if Node.Count > 1 then Args := Node.Kid(1);
@@ -566,10 +586,10 @@ end;
 function SdCppLowerToIr(const Source, FileName, UnitName: string;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 begin
-  Result := SdCppLowerToIrExt(Source, FileName, UnitName, nil, nil, Prog, Errors);
+  Result := SdCppLowerToIrExt(Source, FileName, UnitName, nil, nil, nil, Prog, Errors);
 end;
 
-function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses, ExtFuncs: TStrings;
+function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses, ExtFuncs, ExtModel: TStrings;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 var
   PP: TSdCppPreprocessor;
@@ -605,6 +625,7 @@ begin
         for I := 0 to Parser.Errors.Count - 1 do Errors.Add(Parser.Errors[I]);
         Sem := TSdCppSem.Create(Root, UnitName, ExtClasses);
         Sem.ImportExternalFuncs(ExtFuncs);
+        Sem.ImportExternalModel(ExtModel);
         try
           Lowerer := TSdCppCompile.Create(Root, Sem);
           try
