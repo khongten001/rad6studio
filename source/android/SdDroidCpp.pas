@@ -14,7 +14,7 @@ unit SdDroidCpp;
 interface
 
 uses
-  SysUtils, Classes, SdCppLex2, SdCppPrep2, SdCppParse, SdCppSem, SdDroidIr, SdDroidGen;
+  SysUtils, Classes, SdCppLex2, SdCppPrep2, SdCppParse, SdCppSem, SdDroidIr, SdDroidGen, SdApk;
 
 type
   TSdCppCompile = class
@@ -46,6 +46,11 @@ type
 { the whole pipeline: source -> lowered IR. False on a front-end error (Errors says why). }
 function SdCppLowerToIr(const Source, FileName, UnitName: string;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
+
+{ the whole C++ -> .apk pipeline: source -> IR -> DEX (with an Activity <package>.Main) -> a signed .apk. False on a
+  front-end or codegen error. DebugKey is the file of D6 Studio's debug key (made when missing) that signs it. }
+function SdCppBuildApk(const Source, FileName, UnitName, PackageName, OutApk, DebugKey: string;
+  out Errors: TStrings): Boolean;
 
 { a readable dump of an IR node tree, for tests and diagnostics }
 function SdIrDump(Node: TSdIrNode; Level: Integer): string;
@@ -569,6 +574,77 @@ begin
     end;
   finally
     Stream.Free;
+  end;
+end;
+
+function SdCppBuildApk(const Source, FileName, UnitName, PackageName, OutApk, DebugKey: string;
+  out Errors: TStrings): Boolean;
+var
+  Prog: TSdIrProgram;
+  Sem: TSdCppSem;
+  Dex: string;
+  DexSize: Integer;
+  GenErrs: TStrings;
+  M: TApkManifest;
+  Root: TAxmlNode;
+  Entries: TApkEntries;
+  Signer: TApkSigner;
+  Apk: string;
+  F: TFileStream;
+  I: Integer;
+begin
+  Result := False;
+  Errors := TStringList.Create;
+  Prog := nil;
+  if not SdCppLowerToIr(Source, FileName, UnitName, Prog, Errors) then Exit;
+  try
+    Sem := Prog.Sem;
+    GenErrs := nil;
+    if not SdDroidEmitDex(Prog, Dex, DexSize, GenErrs, PackageName) then
+    begin
+      for I := 0 to GenErrs.Count - 1 do Errors.Add(GenErrs[I]);
+      GenErrs.Free;
+      Exit;
+    end;
+    GenErrs.Free;
+    M.Package := PackageName;
+    M.VersionCode := 1;
+    M.VersionName := '1.0';
+    M.AppLabel := UnitName;
+    M.MinSdk := 24;
+    M.TargetSdk := 35;
+    M.Debuggable := True;
+    M.Activity := PackageName + '.Main';
+    M.Permissions := '';
+    M.Icon := False;
+    Entries := nil;
+    Root := ApkManifest(M);
+    try
+      AddApkEntry(Entries, 'AndroidManifest.xml', AxmlDocument(Root));
+    finally
+      Root.Free;
+    end;
+    AddApkEntry(Entries, 'classes.dex', Dex);
+    Signer := ApkDebugSigner(DebugKey);
+    try
+      Apk := ApkBuild(Entries, Signer);
+    finally
+      Signer.Free;
+    end;
+    ForceDirectories(ExtractFileDir(ExpandFileName(OutApk)));
+    F := TFileStream.Create(OutApk, fmCreate);
+    try
+      if Length(Apk) > 0 then F.WriteBuffer(Apk[1], Length(Apk));
+    finally
+      F.Free;
+    end;
+    Result := True;
+  finally
+    if Prog <> nil then
+    begin
+      Prog.Free;
+      Sem.Free;
+    end;
   end;
 end;
 

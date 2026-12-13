@@ -38,7 +38,9 @@ type
 
 { emit the DEX for a lowered unit; False (and Errors via the exception message) when a body uses a construct the
   generator does not handle yet. DexSize is the DEX's byte length. }
-function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings): Boolean;
+function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings;
+  const PackageName: string = ''): Boolean;
+
 
 implementation
 
@@ -698,7 +700,8 @@ end;
 
 { SdDroidEmitDex }
 
-function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings): Boolean;
+function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings;
+  const PackageName: string): Boolean;
 var
   DexFile: TDexFile;
   Cls, Owner: TDexClass;
@@ -773,6 +776,34 @@ begin
         G.Free;
       end;
       if ThisReg = '' then ; { referenced to avoid an unused hint }
+    end;
+    { the Activity: <package>.Main extends android.app.Activity; onCreate calls the program's main() and shows its
+      int result in a TextView. It is self-contained (java.lang and Android framework only) - the C++ program's DEX
+      holds no Pascal runtime, so the Activity cannot call System._SetActivity. }
+    if PackageName <> '' then
+    begin
+      ThisReg := 'L' + StringReplace(PackageName, '.', '/', [rfReplaceAll]) + '/Main;';
+      Cls := DexFile.AddClass(ThisReg, 'Landroid/app/Activity;', ACC_PUBLIC);
+      { <init>(): Activity() }
+      Code := Cls.AddMethod('<init>', '()V', ACC_PUBLIC or ACC_CONSTRUCTOR).Code;
+      Code.Registers := 1;
+      Code.Invoke(OP_INVOKE_DIRECT, 'Landroid/app/Activity;-><init>()V', [0]);
+      Code.I10x(OP_RETURN_VOID);
+      { onCreate(Bundle): Activity.onCreate(b); r = Program.main(); show it }
+      Code := Cls.AddMethod('onCreate', '(Landroid/os/Bundle;)V', ACC_PUBLIC).Code;
+      Code.Registers := 8;    { this v0, bundle v1; then r v2, tv v3, str v4 }
+      Code.Invoke(OP_INVOKE_SUPER, 'Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V', [0, 1]);
+      Code.Invoke(OP_INVOKE_STATIC, UnitDesc + '->main()I', []);
+      Code.I11x(OP_MOVE_RESULT, 2);
+      Code.Invoke(OP_INVOKE_STATIC, 'Ljava/lang/String;->valueOf(I)Ljava/lang/String;', [2]);
+      Code.I11x(OP_MOVE_RESULT_OBJECT, 4);
+      Code.I21c(OP_NEW_INSTANCE, 3, drType, 'Landroid/widget/TextView;');
+      Code.Invoke(OP_INVOKE_DIRECT, 'Landroid/widget/TextView;-><init>(Landroid/content/Context;)V', [3, 0]);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V', [3, 4]);
+      Code.I11n(OP_CONST_4, 5, 1);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setTextIsSelectable(Z)V', [3, 5]);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/app/Activity;->setContentView(Landroid/view/View;)V', [0, 3]);
+      Code.I10x(OP_RETURN_VOID);
     end;
     Dex := DexFile.Build;
     DexSize := Length(Dex);
