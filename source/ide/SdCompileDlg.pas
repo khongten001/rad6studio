@@ -19,7 +19,10 @@ unit SdCompileDlg;
       [ Hints:     0 ] [ Warnings:     0 ] [ Errors:          0 ]
                                                 [  Cancel  ]  ->  [   OK   ]
 
-  The compiler runs inside the modal loop of the dialog. A compile is the whole IDE's, so the
+  The compiler runs inside the modal loop of the dialog - Delphi's dcc32 (or dcc64) as a process, or a compile in this
+  process (TCompileWork: the Android compiler), which reports its position and stops at Cancel through
+  TSdCompiler.Reached; the steps after such a compile (an Android program installed, started, its debugger attached)
+  show as Action and What (TSdCompiler.Stage). A compile is the whole IDE's, so the
   dialog is centred on the main window (Position = poMainFormCenter) also when it was started
   from a floating view - the package editor's Compile, an expert's window. }
 
@@ -67,12 +70,14 @@ type
   private
     FCompiler: TSdCompiler;
     FDcc32, FArgs, FWorkDir, FSearchPath: string;
+    FWork: TCompileWork;
     FAutoClose, FStarted, FRunning, FSuccess: Boolean;
     FLastUpdate: Cardinal;
     FCurFile: string;
     FCurLine, FCurTotal: Integer;
     procedure FitCell(Cap, Value: TLabel);
     procedure CompilerProgress(const FileName: string; Line, TotalLines: Integer);
+    procedure CompilerStage(const Action, What: string);
     procedure ShowProgress;
     procedure CMStartCompile(var Message: TMessage); message CM_STARTCOMPILE;
     procedure WMClose(var Message: TWMClose); message WM_CLOSE;
@@ -84,7 +89,7 @@ type
     { Suffix: shown after the project's file, which is shortened to leave room for it (the compile's platform
       and configuration) }
     class function Execute(AOwner: TComponent; Compiler: TSdCompiler; const ProjectFile, Suffix, Dcc32,
-      Args, WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean = False): Boolean;
+      Args, WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean = False; Work: TCompileWork = nil): Boolean;
   end;
 
 var
@@ -150,18 +155,32 @@ begin
   end;
 end;
 
+procedure TCompileDlg.CompilerStage(const Action, What: string);
+begin
+  FCurFile := What;
+  ShowProgress;
+  lblAction.Caption := Action;
+  lblFile.Caption := What;
+  Update;
+end;
+
 procedure TCompileDlg.CMStartCompile(var Message: TMessage);
 var
   OldProgress: TCompileProgressEvent;
+  OldStage: TCompileStageEvent;
 begin
   OldProgress := FCompiler.OnProgress;
+  OldStage := FCompiler.OnStage;
   FCompiler.OnProgress := CompilerProgress;
+  FCompiler.OnStage := CompilerStage;
   FRunning := True;
   try
-    FSuccess := FCompiler.Run(FDcc32, FArgs, FWorkDir, FSearchPath);
+    if Assigned(FWork) then FSuccess := FCompiler.RunWork(FWork)
+    else FSuccess := FCompiler.Run(FDcc32, FArgs, FWorkDir, FSearchPath);
   finally
     FRunning := False;
     FCompiler.OnProgress := OldProgress;
+    FCompiler.OnStage := OldStage;
   end;
   if FCompiler.Cancelled then
   begin
@@ -189,7 +208,7 @@ begin
 end;
 
 class function TCompileDlg.Execute(AOwner: TComponent; Compiler: TSdCompiler; const ProjectFile, Suffix,
-  Dcc32, Args, WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean): Boolean;
+  Dcc32, Args, WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean; Work: TCompileWork): Boolean;
 var
   D: TCompileDlg;
 begin
@@ -200,6 +219,7 @@ begin
     D.FArgs := Args;
     D.FWorkDir := WorkDir;
     D.FSearchPath := SearchPath;
+    D.FWork := Work;
     D.FAutoClose := AutoClose;
     D.Canvas.Font := D.Font;
     D.lblProject.Caption := MinimizeName(ProjectFile, D.Canvas, D.lblProject.Width - D.Canvas.TextWidth(Suffix)) +

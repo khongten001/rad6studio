@@ -458,7 +458,7 @@ begin
       end;
     end;
     { code insight's declarations of the names near the caret, nearest first; a type's whole }
-    Std := IncludeTrailingPathDelimiter(DelphiRoot);
+    Std := IncludeTrailingPathDelimiter(IDE.CodeInsight.StdDir);
     Names.Sorted := True;
     Pending.Sorted := True;
     Pending.Duplicates := dupIgnore;

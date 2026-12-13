@@ -182,6 +182,9 @@ type
     AskTrigger: Boolean;
     constructor Create;
     procedure Assign(Src: TDbgBreakpoint);   // the settings (not the hit count, not Valid)
+    { a hit counted as Delphi 7 counts it (HitCount 1 at the first pass, PassCount at the stop, 1 again after it):
+      True when this pass is the one that acts }
+    function CountHit: Boolean;
   end;
 
   TDbgNotifyEvent = procedure(Sender: TObject) of object;
@@ -514,7 +517,6 @@ type
     function UserBPShouldStop(Addr: TDbgAddr; T: TDbgThread): Boolean;
     function BPStops(BP: TDbgBreakpoint; T: TDbgThread): Boolean;
     function DefaultHit(BP: TDbgBreakpoint; Id: Cardinal; const Cond: string; T: TDbgThread): Boolean;
-    procedure SetGroups(const EnableGroup, DisableGroup: string);
     function EvalText(T: TDbgThread; const Expr: string): string;
     function ReportsException(const Cls: string): Boolean;
     function HasBPKind(Kind: TDbgBPKind): Boolean;
@@ -633,6 +635,9 @@ type
     procedure ChangeBreakpointTo(BP, Settings: TDbgBreakpoint);   // every setting, as ChangeBreakpoint
     { BP enabled or disabled, its other settings as they are (ChangeBreakpoint) }
     procedure SetBreakpointEnabled(BP: TDbgBreakpoint; Value: Boolean);
+    { a breakpoint's actions on its groups: the breakpoints of EnableGroup switched on, those of DisableGroup off
+      ('' none) }
+    procedure SetGroups(const EnableGroup, DisableGroup: string);
     { Lock / Unlock (TDbgProcessView's) also guard the breakpoints' state that the debug thread changes
       while the program runs (HitCount): held around reading or writing it from the IDE's thread }
     function BreakpointCount: Integer;
@@ -776,10 +781,203 @@ type
     property Patches: TPatchTables read FPatches;
   end;
 
+  { a debug session as the IDE's views and commands use it: the Windows engine's (TEngineSession over TDebugger) or
+    an Android program's (SdDroidDebug's TDroidDebugSession). Calls: an evaluation may call the program's code;
+    Visualize: with the visualizers - what a session cannot do it leaves out }
+  TDbgSession = class
+  public
+    function SessionState: TDbgState; virtual; abstract;
+    procedure Resume; virtual; abstract;
+    procedure Pause; virtual; abstract;
+    procedure Stop; virtual; abstract;
+    procedure Detach; virtual; abstract;
+    procedure StepOver; virtual; abstract;
+    procedure StepInto; virtual; abstract;
+    procedure StepOut; virtual; abstract;
+    procedure RunToLine(const FileName: string; Line: Integer); virtual; abstract;
+    function GetCallStack(out Frames: TDbgFrameArray): Boolean; virtual; abstract;
+    { the frame chosen (0: the top) }
+    function FrameIndex: Integer; virtual; abstract;
+    procedure SelectFrame(I: Integer); virtual; abstract;
+    function GetLocals(out Vars: TDbgVarArray): Boolean; virtual; abstract;
+    function Evaluate(const Expr: string; out V: TDbgVar; out Err: string; Calls, Visualize: Boolean): Boolean;
+      virtual; abstract;
+    function GetChildren(const Expr: string; out Vars: TDbgVarArray; Calls, Visualize: Boolean): Boolean;
+      virtual; abstract;
+    { Calls: the expression's functions may be called (the IDE's own dialogs: always) }
+    function Modify(const Expr, Value: string; out Err: string; Calls: Boolean = True): Boolean; virtual; abstract;
+    { the program's process id (0: none yet) }
+    function ProcessId: Cardinal; virtual; abstract;
+    { the program's threads, without their places (while it stands), and the one inspected (0: none) }
+    function GetThreads(out Threads: TDbgThreadArray): Boolean; virtual; abstract;
+    function CurrentThreadId: Cardinal; virtual; abstract;
+    { counts the times the program stood: what was read of it while it stands holds while the count stays }
+    function StandCount: Integer; virtual; abstract;
+  end;
+
+  { the Windows engine's session: TDebugger's own calls }
+  TEngineSession = class(TDbgSession)
+  private
+    FEngine: TDebugger;
+  public
+    constructor Create(Engine: TDebugger);
+    function SessionState: TDbgState; override;
+    procedure Resume; override;
+    procedure Pause; override;
+    procedure Stop; override;
+    procedure Detach; override;
+    procedure StepOver; override;
+    procedure StepInto; override;
+    procedure StepOut; override;
+    procedure RunToLine(const FileName: string; Line: Integer); override;
+    function GetCallStack(out Frames: TDbgFrameArray): Boolean; override;
+    function FrameIndex: Integer; override;
+    procedure SelectFrame(I: Integer); override;
+    function GetLocals(out Vars: TDbgVarArray): Boolean; override;
+    function Evaluate(const Expr: string; out V: TDbgVar; out Err: string; Calls, Visualize: Boolean): Boolean;
+      override;
+    function GetChildren(const Expr: string; out Vars: TDbgVarArray; Calls, Visualize: Boolean): Boolean; override;
+    function Modify(const Expr, Value: string; out Err: string; Calls: Boolean = True): Boolean; override;
+    function ProcessId: Cardinal; override;
+    function GetThreads(out Threads: TDbgThreadArray): Boolean; override;
+    function CurrentThreadId: Cardinal; override;
+    function StandCount: Integer; override;
+  end;
+
+{ the Event Log's lines of a breakpoint's actions, as Delphi 7 writes them; Process: "name (id)" }
+function BreakpointMessageLine(const Msg, Process: string): string;
+function BreakpointExprLine(const Expr, Value, Process: string): string;
+
 implementation
 
 uses
   WindowsEx, SdFileNames, SdEncoding, SdDiag;
+
+function BreakpointMessageLine(const Msg, Process: string): string;
+begin
+  Result := Format('Breakpoint Message: %s. Process %s', [Msg, Process]);
+end;
+
+function BreakpointExprLine(const Expr, Value, Process: string): string;
+begin
+  Result := Format('Breakpoint Expression %s: %s. Process %s', [Expr, Value, Process]);
+end;
+
+{ ---- TEngineSession ---- }
+
+constructor TEngineSession.Create(Engine: TDebugger);
+begin
+  inherited Create;
+  FEngine := Engine;
+end;
+
+function TEngineSession.SessionState: TDbgState;
+begin
+  Result := FEngine.State;
+end;
+
+procedure TEngineSession.Resume;
+begin
+  FEngine.Resume;
+end;
+
+procedure TEngineSession.Pause;
+begin
+  FEngine.Pause;
+end;
+
+procedure TEngineSession.Stop;
+begin
+  FEngine.Stop;
+end;
+
+procedure TEngineSession.Detach;
+begin
+  FEngine.Detach;
+end;
+
+procedure TEngineSession.StepOver;
+begin
+  FEngine.StepOver;
+end;
+
+procedure TEngineSession.StepInto;
+begin
+  FEngine.StepInto;
+end;
+
+procedure TEngineSession.StepOut;
+begin
+  FEngine.StepOut;
+end;
+
+procedure TEngineSession.RunToLine(const FileName: string; Line: Integer);
+begin
+  FEngine.RunToLine(FileName, Line);
+end;
+
+function TEngineSession.GetCallStack(out Frames: TDbgFrameArray): Boolean;
+begin
+  Result := FEngine.GetCallStack(Frames);
+end;
+
+function TEngineSession.FrameIndex: Integer;
+begin
+  Result := FEngine.CurrentFrame;
+end;
+
+procedure TEngineSession.SelectFrame(I: Integer);
+begin
+  FEngine.CurrentFrame := I;
+end;
+
+function TEngineSession.GetLocals(out Vars: TDbgVarArray): Boolean;
+begin
+  Result := FEngine.GetLocals(Vars, True);
+end;
+
+function TEngineSession.Evaluate(const Expr: string; out V: TDbgVar; out Err: string; Calls,
+  Visualize: Boolean): Boolean;
+begin
+  Result := FEngine.Evaluate(Expr, V, Err, Calls, Visualize);
+end;
+
+function TEngineSession.GetChildren(const Expr: string; out Vars: TDbgVarArray; Calls, Visualize: Boolean): Boolean;
+begin
+  Result := FEngine.GetChildren(Expr, Vars, Calls, Visualize);
+end;
+
+function TEngineSession.Modify(const Expr, Value: string; out Err: string; Calls: Boolean): Boolean;
+begin
+  Result := FEngine.Modify(Expr, Value, Err, Calls);
+end;
+
+function TEngineSession.ProcessId: Cardinal;
+begin
+  Result := FEngine.ProcessId;
+end;
+
+function TEngineSession.GetThreads(out Threads: TDbgThreadArray): Boolean;
+begin
+  Result := FEngine.GetThreads(Threads, False);
+end;
+
+function TEngineSession.CurrentThreadId: Cardinal;
+begin
+  Result := FEngine.CurrentThreadId;
+end;
+
+function TEngineSession.StandCount: Integer;
+begin
+  Result := FEngine.StandCount;
+end;
+
+function TDbgBreakpoint.CountHit: Boolean;
+begin
+  if PassCount <= HitCount then HitCount := 0;
+  Inc(HitCount);
+  Result := PassCount <= HitCount;
+end;
 
 { an x86 thread's CONTEXT record inside Ctx (its FPU's registers) }
 function X86Context(var Ctx: TDbgContext): PContext;
@@ -3193,9 +3391,7 @@ begin
   Lock;
   try
     if (FBreakpoints.IndexOf(BP) < 0) or (BP.Id <> Id) or not BP.Enabled then Exit;
-    if BP.PassCount <= BP.HitCount then BP.HitCount := 0;
-    Inc(BP.HitCount);
-    if BP.PassCount > BP.HitCount then Exit;
+    if not BP.CountHit then Exit;
     Result := BP.DoBreak;
     IgnoreExc := BP.IgnoreExceptions;
     HandleExc := BP.HandleExceptions;
@@ -3210,12 +3406,12 @@ begin
   if IgnoreExc then FIgnoreAll := True;
   if HandleExc then FIgnoreAll := False;
   if LogMsg <> '' then
-    QueueLog(lkBreakpoint, Format('Breakpoint Message: %s. Process %s (%d)', [LogMsg, ExeBaseName, FProcessId]));
+    QueueLog(lkBreakpoint, BreakpointMessageLine(LogMsg, Format('%s (%d)', [ExeBaseName, FProcessId])));
   if Expr <> '' then
   begin
     V := EvalText(T, Expr);
     if LogRes then
-      QueueLog(lkBreakpoint, Format('Breakpoint Expression %s: %s. Process %s (%d)', [Expr, V, ExeBaseName, FProcessId]));
+      QueueLog(lkBreakpoint, BreakpointExprLine(Expr, V, Format('%s (%d)', [ExeBaseName, FProcessId])));
   end;
   if (EnGroup <> '') or (DisGroup <> '') then SetGroups(EnGroup, DisGroup);
 end;

@@ -457,7 +457,9 @@ modernized RTL/VCL in full is in [MODERNIZATION.md](MODERNIZATION.md).
   Options ▸ Inspections_: a warning at each match, the pattern's replacement its quick fix. In a Win64 project the
   _Win64_ tab's checks warn of code that compiles for 64 bits but runs wrong there: pointers cut to 32-bit integers,
   `SetWindowLong` with a pointer, assembler, a string's `Length` taken as bytes, `Extended` in records, and the
-  modernized VCL's routines RAD Studio does not have.
+  modernized VCL's routines RAD Studio does not have. In an Android project the _Android_ tab's checks warn, as you
+  type, of what the Android compiler refuses - `asm` and `exports` -, in the words
+  its build would use.
 - **Spelling** (_Tools ▸ Editor Options ▸ Spelling_, on by default): the comments and string literals of every language,
   the text of Markdown and plain text files and, in the Object Inspector, captions, hints and texts are checked with
   Windows' spell checker - the lines in view first, the rest of the file in small steps while you work. A misspelled
@@ -961,7 +963,8 @@ among them, and Delphi 1-3's experts and version control managers. What is new:
   computer (Ollama, LM Studio). Slash commands, built in and your own; files handed to it with `@`; an Ask
   mode that only explains and plans; *Explain*, *Fix*, *Review*, *Document* and *Write Tests* in the code
   editor's menu and *Fix with AI Assistant* in the Messages view's. It uses code insight and Error Insight to find declarations, references and errors, proposes renames in the
-  Refactorings view, runs your DUnit tests in the Test Explorer, sets event handlers, sees the designed form
+  Refactorings view, runs your DUnit tests in the Test Explorer, compiles, builds and runs Android programs - on the
+  device, under the debugger too - with their own runtime's units in mind, sets event handlers, sees the designed form
   and pictures you paste, reads the project's Git history and stages and commits its changes when you allow it
   (`/commit`, branches and stashes too, never a push), runs command lines - build scripts, generators, console tools - with
   rules of your own for what runs without asking or never and hooks that run your formatter, checks or tests (a

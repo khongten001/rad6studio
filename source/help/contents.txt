@@ -83,6 +83,7 @@
 2 Typing=ed_typing
 2 Inspections=ed_inspections
 2 Win64 Inspections=ed_win64_inspections
+2 Android Inspections=ed_android_inspections
 2 Your Inspections=ed_patterns
 2 Spelling=ed_spelling
 2 Code Templates dialog box=code_templates_dialog
@@ -188,6 +189,7 @@
 2 Build Events=prj_build_events
 2 Version Info=prj_versioninfo
 2 Packages=prj_packages
+2 Android=prj_android
 2 Path list editor=path_list_editor
 2 Build configurations=build_configurations
 2 Configuration Manager dialog box=build_configs_dialog
@@ -198,6 +200,7 @@
 3 Modern program header=modern_header
 3 Exception reports=exception_reports
 3 Target platform (Win64)=target_platform
+3 Android programs=android_programs
 1 Environment Options
 2 Tools|Environment Options=env_options
 2 Preferences=env_preferences

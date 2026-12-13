@@ -30,7 +30,7 @@ uses
 type
   TNewItemKind = (nkApplication, nkBatchFile, nkComponent, nkConsole, nkDataModule, nkDll, nkForm,
     nkFrame, nkPackage, nkText, nkThread, nkUnit, nkFormTemplate, nkProjectTemplate, nkProjectForm,
-    nkWizard, nkTestProject, nkTestCase
+    nkWizard, nkTestProject, nkTestCase, nkAndroidApplication
     {$IFDEF RAD6}, nkCppApplication, nkCppConsole, nkCppDll, nkCppForm, nkCppDataModule,
     nkCppUnit{$ENDIF});
   { a form of the repository is copied into the project, inherited from, or used as it is }
@@ -103,7 +103,8 @@ const
   NewPage = 'New';
 {$ENDIF}
   WizardsPage = 'Wizards';
-  NewItems: array[0..13] of record N: string; K: TNewItemKind; I: TSdIcon end = (
+  NewItems: array[0..14] of record N: string; K: TNewItemKind; I: TSdIcon end = (
+    (N: 'Android Application'; K: nkAndroidApplication; I: iiProject),
     (N: 'Application'; K: nkApplication; I: iiProject),
     (N: 'Batch File'; K: nkBatchFile; I: iiBatchFile),
     (N: 'Component'; K: nkComponent; I: iiNonVisual),

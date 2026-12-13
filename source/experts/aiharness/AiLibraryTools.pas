@@ -17,7 +17,8 @@ unit AiLibraryTools;
                     source, its package, its palette page and its ancestors;
     find_unit:      a unit's file along the folders the compiler and the IDE look in (AiIde.UnitFolders: the
                     project's folder and search path, the library path, the browsing path), then Delphi's own
-                    Source: its source, else its compiled unit.
+                    Source: its source, else its compiled unit; an Android program's (D6 Studio's) along its folders
+                    and its runtime's alone.
   Standard ToolsAPI and RTTI only: the same in Delphi 6's IDE, D6 Studio and RAD Studio's. They read only, in the main
   thread. }
 
@@ -38,7 +39,7 @@ function FindUnitFile(const UnitName: string; out Source, Compiled: string): Boo
 implementation
 
 uses
-  Windows, SysUtils, Classes, TypInfo, Registry, Controls, ToolsAPI, AiJson, AiText, AiIde, AiCodeTools;
+  Windows, SysUtils, Classes, TypInfo, Registry, Controls, ToolsAPI, AiJson, AiText, AiIde, AiCodeTools, AiStudioTools;
 
 { Delphi 6's TStrings has no ValueFromIndex }
 function LineValue(const S: string): string;
@@ -284,7 +285,7 @@ var
   Names, Folders: TStringList;
   P: IOTAProject;
   I, K: Integer;
-  F, D: string;
+  F, D, Runtime: string;
 begin
   Source := '';
   Compiled := '';
@@ -323,19 +324,24 @@ begin
         if (Compiled = '') and FileExists(D + Names[K] + '.dcu') then Compiled := D + Names[K] + '.dcu';
       end;
     end;
-    { Delphi's own sources, which the browsing path may not name all of }
-    D := IncludeTrailingPathDelimiter(DelphiRootFolder) + 'Source';
-    if DirectoryExists(D) then
+    { Delphi's own sources, which the browsing path may not name all of - not for an Android program, nor D6 Studio's
+      Android runtime, which Setup puts there }
+    D := DelphiRootFolder + 'Source';
+    Runtime := AndroidRuntimeFolder;
+    if (Runtime <> '') and (P <> nil) and AndroidProjectFile(KitProjectFile(P), F) then D := '';
+    if (D <> '') and DirectoryExists(D) then
       for K := 0 to Names.Count - 1 do
       begin
         Folders.Clear;
         FindFiles(D, Names[K] + '.pas', Folders);
-        if Folders.Count > 0 then
-        begin
-          Source := Folders[0];
-          Compiled := '';
-          Break;
-        end;
+        for I := 0 to Folders.Count - 1 do
+          if (Runtime = '') or not SameText(ExtractFilePath(Folders[I]), IncludeTrailingPathDelimiter(Runtime)) then
+          begin
+            Source := Folders[I];
+            Compiled := '';
+            Break;
+          end;
+        if Source <> '' then Break;
       end;
     Result := (Source <> '') or (Compiled <> '');
   finally

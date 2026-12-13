@@ -674,6 +674,16 @@ The format (`"format": 1`; a list of another format is not read):
 **In D6 Studio** five more tools use D6 Studio's own services (`IKitStudioServices`, below); Delphi 6's IDE has none, and they
 are left out there. A place is a file, a line and the name on it (`occurrence` when the line has it more than once).
 
+**D6 Studio's Android programs** (`IKitStudioAndroid`, the kit's `KitStudio.inc`; D6 Studio's `SdOtaStudio` answers it):
+an Android project - its platform Android, Project | Options | Application - is compiled by D6 Studio's own Android
+compiler, not by dcc32. `compile_project` hands it to D6 Studio (`CheckAndroid`: the files as the IDE holds them, a
+scratch package, its error with file and line), `build_project` builds it with the IDE into its package (`.apk`, the
+project's output: `AiIde.ProjectOutputFile`), `run_program` runs it as the IDE's Run does (`RunAndroid`: built,
+installed on the device adb reaches, started, with `debug` under the IDE's debugger, whose Open Tools API answers for
+the Android session as for a Windows one; the active project only), `find_unit` and `search_code`'s `library` look in
+its folders and D6 Studio's Android runtime (`AiIde.UnitFolders`), and the system prompt names the runtime's units and
+what the compiler refuses. In another IDE, or a D6 Studio without it, none of this is there.
+
 | Tool | What it does | Asks first |
 |---|---|---|
 | `find_declaration` | Where a name is declared, as Find Declaration does, with the declaration | no |
@@ -813,7 +823,7 @@ projects.
 | `AiCodeTools`, `AiCompile`, `AiFormTools`, `AiOptionTools`, `AiProjectTools`, `AiDebugTools`, `AiIdeCommandTools`, `AiGitTools`, `AiCommandTools`, `AiWebTools` | The tools; `form_restore_component`, which Changes calls to make a deleted component again, is hidden from the model (`TAiToolList.AddHidden`). `AiCommandTools` also holds what `run_program` shares with `run_command` (`TimeoutArg`, `ProcessOutcome`), the one command runner of `run_command`, the project's tools and the hooks (`RunHooks`, `SaveWithHooks`, `LoadProjectRules`, `UpdateProjectTools`); `AiWebTools` the checks of an address (`UrlProblem`, `SiteAllowed`) |
 | `AiRules` | The rules of the harness's settings files (`settings.json`: the user's and the project's folders', `AiCore.HarnessPlaces`): `run_command`'s allow and deny patterns, a command line split into its commands, Always Allow written into a file, the hooks, the project's tools (`TAiToolDef`, its command line from the call's values), and the trust of a project's file (its hash; `SettingsSummary` for the question) |
 | `AiHtml` | A web page as text for `fetch_url`: its charset, its title, headings, lists, links with their addresses, entities |
-| `AiStudioTools` | The tools of D6 Studio's own services, which the kit's `KitStudio.inc` declares (`IKitStudioServices`: `Supports(BorlandIDEServices, ...)`; D6 Studio's `SdOtaStudio` answers it) |
+| `AiStudioTools` | The tools of D6 Studio's own services, which the kit's `KitStudio.inc` declares (`IKitStudioServices`: `Supports(BorlandIDEServices, ...)`; D6 Studio's `SdOtaStudio` answers it); D6 Studio's Android programs for the other tools (`StudioAndroid`, `AndroidProjectFile`, `AndroidRuntimeFolder`) |
 | `AiInlineEngine` | Inline completion's engine, the same in every IDE (`TInlineEngine`): when it asks, the request's lines, the layout, the alternatives, the cache and type-through, the keys; `TInlineBridge`, an IDE's editor as it sees it; `IInlineProvider`, what asks a model |
 | `AiEditorBridges` | Inline completion's editor bridges: D6 Studio's (`TStudioBridge`, over its `IKitStudioEditor`), and `TOtaBridge` for RAD Studio's and Delphi 6's editors - the editor polled, a key binding, the context by the words of the open files -, drawn by RAD Studio's `ToolsAPI.Editor` events (`TRadBridge`) or in Delphi 6 by a hook of its editor window's messages (`TD7Bridge`) |
 | `AiInline` | Inline completion's provider and its engine on the IDE's code editor (`InlineEngine`) while the setting is on: one backend kept, a request of its own in a worker thread - a chat's or a fill-in-the-middle one -, its answer streamed in parts and ended once it has said enough, cleaned (`CleanAnswer`) |

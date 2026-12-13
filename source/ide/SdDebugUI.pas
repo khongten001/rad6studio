@@ -19,7 +19,7 @@ interface
 uses
   Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, StdCtrls, ComCtrls, ExtCtrls, SdUI, SdDialogs, SdDbgEval,
   SdDbgEngine, SdDbgTarget, SdDebuggerOptions, SdDebugViews, SdCpuView, SdDebugInspector, SdWatchViewFrame, SdSourceBPDlg,
-  SdWatchEditDlg, SdDbgRemote;
+  SdWatchEditDlg, SdDbgRemote, SdDroidDebug;
 
 type
   TDebugLocationEvent = procedure(const FileName: string; Line: Integer) of object;
@@ -58,6 +58,8 @@ type
   private
     FOwner: TForm;
     FDbg: TDebugger;
+    FDroid: TDroidDebugSession;     // an Android program's session (RunAndroid), while one runs
+    FEngineSession: TEngineSession; // the engine's session, as the commands and views use it
     FSessionIgnored: TStringList;    // the next session's exception classes to ignore besides the options'
     FCallStack: TListBox;
     FLocals: TTreeView;
@@ -203,6 +205,15 @@ type
     { UseMachine's choice dropped: the session it was for does not start (the next one runs here) }
     procedure ForgetMachine;
     procedure Detach;
+    { an Android program waiting on the device for a debugger (am start -D): the session over adb and JDWP;
+      SourceDirs where its sources are }
+    function RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings): Boolean;
+    { an Android program's session runs: the commands and views go to it }
+    function DroidActive: Boolean;
+    { the session the commands and the views go to: the Android program's while one runs, else the engine's }
+    function Session: TDbgSession;
+    { the state of the session }
+    function SessionState: TDbgState;
     { not "Continue": inside this class that name would hide System.Continue in every loop }
     procedure Resume;
     procedure Pause;
@@ -305,6 +316,8 @@ type
     procedure GetWatches(List: TStrings);
     procedure SetWatches(List: TStrings);
     procedure EvaluateDialog(const InitialExpr: string);
+    { the Evaluate/Modify dialog's evaluation: the program debugged, Windows' or Android's }
+    function DialogEvaluate(const Expr: string; out V: TDbgVar; out Err: string): Boolean;
     { a new value for Expr (the Debug Inspector's Change); the views show it }
     function ModifyValue(const Expr, Value: string; out Error: string): Boolean;
     property Debugger: TDebugger read FDbg;
@@ -456,6 +469,7 @@ begin
   FDbg.OnExit := DbgExit;
   FDbg.OnBreakpointsChanged := DbgBreakpointsChanged;
   FDbg.OnError := DbgError;
+  FEngineSession := TEngineSession.Create(FDbg);
   FClearTimer := TTimer.Create(nil);
   FClearTimer.Enabled := False;
   FClearTimer.Interval := 250;
@@ -464,6 +478,8 @@ end;
 
 destructor TDebugController.Destroy;
 begin
+  FDroid.Free;
+  FEngineSession.Free;
   { the 64-bit agent this IDE started goes with it }
   if FAgent64 <> 0 then
   begin
@@ -613,14 +629,49 @@ end;
 
 { --- session --- }
 
+function TDebugController.DroidActive: Boolean;
+begin
+  Result := (FDroid <> nil) and (FDroid.State <> dsNone);
+end;
+
+function TDebugController.Session: TDbgSession;
+begin
+  if DroidActive then Result := FDroid else Result := FEngineSession;
+end;
+
+function TDebugController.SessionState: TDbgState;
+begin
+  Result := Session.SessionState;
+end;
+
 function TDebugController.Active: Boolean;
 begin
-  Result := FDbg.State <> dsNone;
+  Result := SessionState <> dsNone;
 end;
 
 function TDebugController.Paused: Boolean;
 begin
-  Result := FDbg.State = dsPaused;
+  Result := SessionState = dsPaused;
+end;
+
+function TDebugController.RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings): Boolean;
+var
+  Error: string;
+begin
+  if FDroid = nil then
+  begin
+    FDroid := TDroidDebugSession.Create(FDbg);
+    FDroid.OnStop := DbgStop;
+    FDroid.OnExit := DbgExit;
+    FDroid.OnLog := DbgLog;
+    FDroid.OnStateChange := DbgStateChange;
+  end;
+  if (FLog <> nil) and DebuggerOptions.LogClearOnRun then FLog.Items.Clear;
+  FDroid.StopOnExceptions := DebuggerOptions.StopOnDelphi;
+  Result := FDroid.Start(AdbExe, Package, Title, SourceDirs, Error);
+  if not Result then
+    MessageBox(FOwner.Handle, PChar('Unable to debug the program on the device:'#13#10 + Error), 'Error',
+      MB_OK or MB_ICONERROR);
 end;
 
 { what every session takes from the IDE: where the sources are, Debugger Options (the log,
@@ -801,7 +852,7 @@ end;
 
 procedure TDebugController.Detach;
 begin
-  if Active then FDbg.Detach;
+  if Active then Session.Detach;
 end;
 
 procedure TDebugController.Resume;
@@ -810,38 +861,43 @@ begin
   begin
     FExecFile := '';
     FExecLine := 0;
-    FDbg.Resume;
+    Session.Resume;
   end;
 end;
 
 procedure TDebugController.Pause;
 begin
-  if FDbg.State = dsRunning then FDbg.Pause;
+  if SessionState <> dsRunning then Exit;
+  Session.Pause;
 end;
 
 procedure TDebugController.Stop;
 begin
-  if Active then FDbg.Stop;
+  if Active then Session.Stop;
 end;
 
 procedure TDebugController.StepOver;
 begin
-  if Paused then FDbg.StepOver;
+  if not Paused then Exit;
+  Session.StepOver;
 end;
 
 procedure TDebugController.StepInto;
 begin
-  if Paused then FDbg.StepInto;
+  if not Paused then Exit;
+  Session.StepInto;
 end;
 
 procedure TDebugController.StepOut;
 begin
-  if Paused then FDbg.StepOut;
+  if not Paused then Exit;
+  Session.StepOut;
 end;
 
 procedure TDebugController.RunToLine(const FileName: string; Line: Integer);
 begin
-  if Paused then FDbg.RunToLine(FileName, Line);
+  if not Paused then Exit;
+  Session.RunToLine(FileName, Line);
 end;
 
 { No flicker: a step runs the program for a few milliseconds - emptying the views at
@@ -851,10 +907,10 @@ procedure TDebugController.DbgStateChange(Sender: TObject);
 begin
   { a stop tells the IDE itself once its views and its place are new (DbgStop) - told here as well,
     the IDE did all of its work twice at every stop; a breakpoint's trigger is no stop }
-  if FDbg.State = dsPaused then Exit;
+  if SessionState = dsPaused then Exit;
   FExecFile := '';
   FExecLine := 0;
-  if FDbg.State = dsRunning then
+  if SessionState = dsRunning then
   begin
     FClearTimer.Enabled := False;
     FClearTimer.Enabled := True;
@@ -864,18 +920,18 @@ end;
 
 function TDebugController.ShownPaused: Boolean;
 begin
-  Result := Paused or ((FDbg.State = dsRunning) and FClearTimer.Enabled);
+  Result := Paused or ((SessionState = dsRunning) and FClearTimer.Enabled);
 end;
 
 function TDebugController.ShownRunning: Boolean;
 begin
-  Result := (FDbg.State = dsRunning) and not FClearTimer.Enabled;
+  Result := (SessionState = dsRunning) and not FClearTimer.Enabled;
 end;
 
 procedure TDebugController.ClearTimerTick(Sender: TObject);
 begin
   FClearTimer.Enabled := False;
-  if FDbg.State <> dsRunning then Exit;
+  if SessionState <> dsRunning then Exit;
   ClearViews;
   if Assigned(FOnRunning) then FOnRunning(Self);
 end;
@@ -1431,16 +1487,17 @@ begin
   FCallStack.Items.BeginUpdate;
   try
     FCallStack.Items.Clear;
-    if Paused and FDbg.GetCallStack(FFrames) then
-      for I := 0 to High(FFrames) do
+    if not Paused then FFrames := nil
+    else if not Session.GetCallStack(FFrames) then FFrames := nil;
+    for I := 0 to High(FFrames) do
       begin
         S := FrameHeader(FFrames[I]);
         if FFrames[I].Line > 0 then
           S := S + Format(' (%s, line %d)', [ExtractFileName(FFrames[I].FileName), FFrames[I].Line]);
         FCallStack.Items.Add(S);
       end;
-    if (FDbg.CurrentFrame >= 0) and (FDbg.CurrentFrame < FCallStack.Items.Count) then
-      FCallStack.ItemIndex := FDbg.CurrentFrame;
+    if (Session.FrameIndex >= 0) and (Session.FrameIndex < FCallStack.Items.Count) then
+      FCallStack.ItemIndex := Session.FrameIndex;
   finally
     FCallStack.Items.EndUpdate;
   end;
@@ -1448,7 +1505,7 @@ begin
   { the views of the machine that can be seen; a hidden one catches up when it is shown - the
     Debug Inspector's evaluation calls property getters in the program, and the CPU view decodes
     and looks up a hundred lines: nothing of that for a view nobody sees }
-  if FThreads <> nil then
+  if (FThreads <> nil) and not DroidActive then
     for I := 0 to High(FMachineStale) do
       if MachineView(I).Showing then RefreshMachine(I) else FMachineStale[I] := True;
 end;
@@ -1528,7 +1585,7 @@ begin
     try
       FLocals.Items.Clear;
       FLocalTexts.Clear;
-      if Paused and FDbg.GetLocals(Vars, True) then
+      if Paused and Session.GetLocals(Vars) then
       begin
         VisualizeVars(Vars);
         for I := 0 to High(Vars) do AddVarNode(FLocals, nil, Vars[I]);
@@ -1557,7 +1614,7 @@ var
 begin
   I := FCallStack.ItemIndex;
   if (I < 0) or (I > High(FFrames)) or not Paused then Exit;
-  FDbg.CurrentFrame := I;
+  Session.SelectFrame(I);
   FillLocals;
   if (FFrames[I].FileName <> '') and (FFrames[I].Line > 0) and Assigned(FOnLocation) then
     FOnLocation(FFrames[I].FileName, FFrames[I].Line);
@@ -2600,7 +2657,7 @@ var
 begin
   Result := False;
   if not Paused or (Trim(Expr) = '') then Exit;
-  Result := FDbg.Evaluate(Expr, V, Err);
+  Result := Session.Evaluate(Expr, V, Err, False, False);
   if Result then Value := V.Value;
 end;
 
@@ -2624,14 +2681,14 @@ end;
 function TDebugController.EvalShown(const Expr: string; out V: TDbgVar; out Err: string;
   Calls, Visualize: Boolean): Boolean;
 begin
-  Result := FDbg.Evaluate(Expr, V, Err, Calls, Visualize);
+  Result := Session.Evaluate(Expr, V, Err, Calls, Visualize);
   if Result and Visualize then CallVarsEvent(VisualizeVars, V);
 end;
 
 function TDebugController.ChildrenShown(const Expr: string; out Vars: TDbgVarArray; Calls,
   Visualize: Boolean): Boolean;
 begin
-  Result := FDbg.GetChildren(Expr, Vars, Calls, Visualize);
+  Result := Session.GetChildren(Expr, Vars, Calls, Visualize);
   if Result and Visualize then VisualizeVars(Vars);
 end;
 
@@ -2665,7 +2722,7 @@ var
   Ask, Types: TStringList;
   F: TDbgFrame;
 begin
-  if not (dvDateTime in FDbg.Visualizers) or not Assigned(FOnDeclaredTypes) or (FDbg.CurrentFrame < 0) or
+  if DroidActive or not (dvDateTime in FDbg.Visualizers) or not Assigned(FOnDeclaredTypes) or (FDbg.CurrentFrame < 0) or
     (FDbg.CurrentFrame > High(FFrames)) then Exit;
   F := FFrames[FDbg.CurrentFrame];
   if (F.FileName = '') or (F.Line <= 0) then Exit;
@@ -2715,14 +2772,21 @@ end;
 
 function TDebugController.ModifyValue(const Expr, Value: string; out Error: string): Boolean;
 begin
-  { the Debug Inspector's rows: read with calls (TDebugger.Inspect) }
-  Result := Paused and FDbg.Modify(Expr, Value, Error, True);
+  { the Debug Inspector's rows: read with calls (TDebugger.Inspect); an Android program's through its session }
+  Error := '';
+  Result := Paused and Session.Modify(Expr, Value, Error);
   if Result then RefreshViews;
+end;
+
+{ Evaluate/Modify's evaluation: with calls and the visualizers - an Android program's through its session }
+function TDebugController.DialogEvaluate(const Expr: string; out V: TDbgVar; out Err: string): Boolean;
+begin
+  Result := Session.Evaluate(Expr, V, Err, True, True);
 end;
 
 procedure TDebugController.EvaluateDialog(const InitialExpr: string);
 begin
-  TEvalDlg.Execute(FOwner, FDbg, InitialExpr, EvalModified, VisualizeVars);
+  TEvalDlg.Execute(FOwner, DialogEvaluate, ModifyValue, InitialExpr, EvalModified, VisualizeVars);
 end;
 
 end.

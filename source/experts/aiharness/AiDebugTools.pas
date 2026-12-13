@@ -49,7 +49,7 @@ implementation
 
 uses
   Windows, Messages, SysUtils, Classes, ActnList, Forms, Menus, ToolsAPI, AiJson, AiText, AiIde, AiCompile, AiProcess,
-  AiCommandTools, AiImages;
+  AiCommandTools, AiImages, AiStudioTools;
 
 const
   NoticeCaption = 'Debugger Exception Notification';
@@ -93,8 +93,10 @@ type
     FParams: string;
     FDir: string;
     FOther: Boolean;         // its project is not the active one (IsOtherProject)
+    FAndroid: Boolean;       // an Android program (D6 Studio's): its Run builds, installs and starts it (RunOnDevice)
     procedure Prepare;
     procedure StartDebug;
+    procedure RunOnDevice;
   protected
     procedure Act; override;
   public
@@ -1694,7 +1696,9 @@ begin
     'pass; then it reports where it stopped, as debug_state. Without the debugger the program runs on its own; ' +
     'with wait_for_exit it waits for its end and returns its exit code and its console output (a console ' +
     'program''s; it is ended after timeout_seconds). A library or package runs through the project''s host ' +
-    'application. The user is asked to approve it.';
+    'application. An Android program (D6 Studio) runs on the device adb reaches, as the active project: built, ' +
+    'installed and started as Run does, under the debugger with debug true; wait_for_exit and parameters do not ' +
+    'apply to it. The user is asked to approve it.';
 end;
 
 procedure TRunProgramTool.DefineInput(Schema: TJson);
@@ -1731,6 +1735,8 @@ begin
   if Input.Has('parameters') and not Input.Bool('debug', False) then
     Change.After := Change.After + ' ' + ArgIde(Input, 'parameters');
   Change.Notes := 'The program is built first; then it runs.';
+  if AndroidProjectFile(KitProjectFile(P), Change.After) then
+    Change.Notes := 'The program is built first; then it is installed on the Android device and started there.';
 end;
 
 { main thread: built, and what runs found }
@@ -1742,6 +1748,14 @@ begin
   if not BuildableProject(FInput, 'The program runs under the debugger already: use debug_control (continue, or ' +
     'reset to end it).', P, FProblem) then Exit;
   FOther := IsOtherProject(KitProjectFile(P));
+  FAndroid := AndroidProjectFile(KitProjectFile(P), FExe);
+  if FAndroid then
+  begin
+    if FOther then
+      FProblem := 'An Android program runs on the device as the active project only: open ' +
+        IdeToUtf8(ExtractFileName(KitProjectFile(P))) + ' as the active project first (open_project).';
+    Exit;
+  end;
   if not BuildInIde(P, False, Output, Note) then
   begin
     FProblem := 'The build of ' + IdeToUtf8(ExtractFileName(KitProjectFile(P))) + ' failed: build_project gives its messages.';
@@ -1770,11 +1784,34 @@ begin
   FText := IdeToUtf8(Format('Built %s (%s: %s). ', [ExtractFileName(KitProjectFile(P)), Output, Note]));
 end;
 
+{ main thread: the Android program of Prepare built, installed and started, under the debugger with debug true;
+  FProblem with D6 Studio's lines when a step failed, else FText }
+procedure TRunProgramTool.RunOnDevice;
+var
+  S: IKitStudioAndroid;
+  Lines: TStringList;
+begin
+  Lines := TStringList.Create;
+  try
+    if StudioAndroid(S) and S.RunAndroid(FInput.Bool('debug', False), Lines) then
+      FText := IdeToUtf8(Format('Built %s, installed it on the device and started it. ', [ExtractFileName(FExe)]))
+    else
+      FProblem := IdeToUtf8('The Run of ' + ExtractFileName(FExe) + ' on the device failed:'#10 + Trim(Lines.Text));
+  finally
+    Lines.Free;
+  end;
+end;
+
 { main thread: Run | Run }
 procedure TRunProgramTool.StartDebug;
 var
   A: TBasicAction;
 begin
+  if FAndroid then
+  begin
+    RunOnDevice;
+    Exit;
+  end;
   A := KitIdeAction('RunRunCommand');
   if A = nil then
     FProblem := 'The IDE has no Run | Run command to start the debugger with.'
@@ -1840,6 +1877,16 @@ begin
   Context.Status('Building the project ...');
   Context.RunInMainThread(Prepare);
   Res.OtherProject := FOther;
+  if (FProblem = '') and FAndroid then
+  begin
+    Context.Status('Running ' + IdeToUtf8(ExtractFileName(FExe)) + ' on the device ...');
+    Context.RunInMainThread(RunOnDevice);
+    if FProblem = '' then
+    begin
+      Res.Ok(FText + 'It runs without the debugger.', 'running on the device');
+      Exit;
+    end;
+  end;
   if FProblem <> '' then
   begin
     Res.Fail(FProblem);

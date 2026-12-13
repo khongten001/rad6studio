@@ -1,0 +1,373 @@
+{**********************************************************}
+{                                                          }
+{     D6 Studio                                            }
+{                                                          }
+{     Copyright (c) 2026 iznoguuud                         }
+{     Licensed under the MIT License: see LICENSE.txt      }
+{     https://github.com/iznoguuud/d6studio                }
+{                                                          }
+{**********************************************************}
+
+unit SdDroidForms;
+
+{ D6 Studio - a form's text (.dfm) as the Pascal of its _DfmLoad method, which the Android compiler adds to the form's
+  unit: the root's properties set, then each component made, named, given its parent and its properties, in the
+  text's order; a property that names another component of the form is set after all are made, as Delphi's reader
+  fixes such references up. One line of Pascal, so that the unit's lines keep their numbers. Properties the Android classes do not
+  have are left to the compiler, which skips an assignment it cannot make in this method. A picture (Picture.Data)
+  becomes an asset of the APK, which the method loads. }
+
+interface
+
+uses
+  SysUtils, Classes, SdDfmText;
+
+type
+  { a file of the APK's assets: its name is the list's string }
+  TDroidAsset = class
+  public
+    Data: string;
+  end;
+
+{ the method's text, FormClass the root's class; '' and Err when the text is no form text. The form's pictures are
+  added to Assets (a TDroidAsset each, owned by the caller) }
+function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
+
+{ Into (sorted): the components of the Android runtime in RtlDir - the classes its units declare that descend from
+  TComponent -, which a form of an Android program can hold }
+procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
+
+implementation
+
+uses
+  Windows, ShellScaling;
+
+const
+  { properties of the designer or of Windows, never the program's on Android }
+  Skipped: array[0..13] of string = ('Left', 'Top', 'OldCreateOrder', 'PixelsPerInch', 'TextHeight', 'Font.Charset',
+    'Font.Name', 'Font.Style', 'Position', 'Scaled', 'TabOrder', 'DesignSize', 'ParentColor', 'AutoScroll');
+
+function IsSkipped(const Path: string; Root: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 0 to High(Skipped) do
+    if SameText(Path, Skipped[I]) and (Root or (I > 1)) then Exit;
+  Result := False;
+end;
+
+{ the items of a list value ('a' 'b' ...): one per line, a '+' at a line's end joins the next }
+procedure ListItems(const Raw: string; Items: TStrings);
+var
+  Lines: TStringList;
+  I: Integer;
+  S, Item: string;
+begin
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Raw;
+    Item := '';
+    for I := 0 to Lines.Count - 1 do
+    begin
+      S := Trim(Lines[I]);
+      if (S <> '') and (S[1] = '(') then S := Trim(Copy(S, 2, MaxInt));
+      if (S <> '') and (S[Length(S)] = ')') and ((Length(S) = 1) or (S[Length(S) - 1] <> '''') or
+        (I = Lines.Count - 1)) then
+        S := Trim(Copy(S, 1, Length(S) - 1));
+      if S = '' then Continue;
+      if S[Length(S)] = '+' then
+      begin
+        Item := Item + Trim(Copy(S, 1, Length(S) - 1)) + ' + ';
+        Continue;
+      end;
+      Items.Add(Item + S);
+      Item := '';
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+type
+  { what the loader's text is made with }
+  TLoaderText = record
+    FormName: string;
+    Assets: TStrings;
+    Names: TStringList;            // the form's components, sorted
+    Late: string;                  // the references to them, set at the end
+  end;
+
+procedure CollectNames(Obj: TDfmObject; Names: TStrings);
+var
+  I: Integer;
+  C: TDfmObject;
+begin
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if (C.Name = '') or (C.Kind <> dokObject) then Continue;
+    Names.Add(C.Name);
+    CollectNames(C, Names);
+  end;
+end;
+
+{ the bytes of a binary value: its hex digits }
+function HexBytes(const Raw: string): string;
+var
+  I, N: Integer;
+  Hex: string;
+begin
+  Hex := '';
+  for I := 1 to Length(Raw) do
+    if Raw[I] in ['0'..'9', 'A'..'F', 'a'..'f'] then Hex := Hex + Raw[I];
+  SetLength(Result, Length(Hex) div 2);
+  for I := 1 to Length(Result) do
+  begin
+    N := StrToInt('$' + Copy(Hex, I * 2 - 1, 2));
+    Result[I] := Chr(N);
+  end;
+end;
+
+{ a picture's file in its Picture.Data: the graphic's class name (a short string), then for most classes the file's
+  size (4 bytes) and the file; '' when Android cannot show it (a metafile) }
+function PictureFile(const Data: string; out Ext: string): string;
+var
+  N: Integer;
+begin
+  Result := '';
+  Ext := '';
+  if Data = '' then Exit;
+  N := Ord(Data[1]);
+  Result := Copy(Data, N + 2, MaxInt);
+  if (Length(Result) >= 4) and (Ord(Result[1]) or Ord(Result[2]) shl 8 or Ord(Result[3]) shl 16 or
+    Ord(Result[4]) shl 24 = Length(Result) - 4) then
+    Result := Copy(Result, 5, MaxInt);
+  if Copy(Result, 1, 2) = 'BM' then Ext := '.bmp'
+  else if Copy(Result, 1, 2) = #$FF#$D8 then Ext := '.jpg'
+  else if Copy(Result, 1, 4) = #$89'PNG' then Ext := '.png'
+  else if Copy(Result, 1, 4) = 'GIF8' then Ext := '.gif'
+  else if Copy(Result, 1, 4) = #0#0#1#0 then Ext := '.ico'
+  else Result := '';
+end;
+
+{ Picture.Data of Target: the picture as an asset, the statement that loads it }
+function PictureLoad(const Raw, Target, FormName: string; Assets: TStrings): string;
+var
+  Data, Ext, Name: string;
+  A: TDroidAsset;
+begin
+  Result := '';
+  if Assets = nil then Exit;
+  Data := PictureFile(HexBytes(Raw), Ext);
+  if Data = '' then Exit;
+  Name := 'd7/' + FormName + '.' + Target + Ext;
+  A := TDroidAsset.Create;
+  A.Data := Data;
+  Assets.AddObject(Name, A);
+  Result := Target + '.Picture.LoadFromAsset(''' + Name + '''); ';
+end;
+
+function Assignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText): string;
+var
+  I, J: Integer;
+  P: TDfmProp;
+  Path, Value: string;
+  Items: TStringList;
+begin
+  Result := '';
+  Items := TStringList.Create;
+  try
+    for I := 0 to Obj.Props.Count - 1 do
+    begin
+      P := Obj.Props[I];
+      if P.Item >= 0 then Continue;
+      Path := P.Path;
+      if IsSkipped(Path, Root) then Continue;
+      if Target <> '' then Path := Target + '.' + Path;
+      case P.Kind of
+        dvkString: Value := DfmQuote(DfmDecode(P.Raw));
+        dvkNumber, dvkSet: Value := Trim(P.Raw);
+        dvkName:
+          begin
+            Value := Trim(P.Raw);
+            if not SameText(Copy(P.Path, 1, 2), 'On') and (L.Names.IndexOf(Value) >= 0) then
+            begin
+              L.Late := L.Late + Path + ' := ' + Value + '; ';
+              Continue;
+            end;
+          end;
+        dvkList:
+          begin
+            if SameText(Copy(Path, Length(Path) - 7, 8), '.Strings') then
+            begin
+              Items.Clear;
+              ListItems(P.Raw, Items);
+              for J := 0 to Items.Count - 1 do
+                Result := Result + Copy(Path, 1, Length(Path) - 8) + '.Add(' + Items[J] + '); ';
+            end;
+            Continue;
+          end;
+        dvkBinary:
+          begin
+            if SameText(P.Path, 'Picture.Data') and not Root then
+              Result := Result + PictureLoad(P.Raw, Target, L.FormName, L.Assets);
+            Continue;
+          end;
+      else
+        Continue;
+      end;
+      Result := Result + Path + ' := ' + Value + '; ';
+    end;
+  finally
+    Items.Free;
+  end;
+end;
+
+{ the root's client size when its text has only the window's: a form with AutoScroll (Delphi 7's default) stores Width
+  and Height, its frame, caption and menu bar included. The frame is Windows' for the form's border style and menu at
+  the text's PixelsPerInch - what the VCL gives the form when it reads that text -, so the client area is the designed
+  one, which the program fits to the device's width }
+function RootClientSize(Root: TDfmObject): string;
+const
+  { the window styles of TCustomForm.CreateParams by BorderStyle }
+  Styles: array[0..5] of record Name: string; Style, ExStyle: DWORD; end = (
+    (Name: 'bsNone'; Style: WS_POPUP; ExStyle: 0),
+    (Name: 'bsSingle'; Style: WS_CAPTION or WS_BORDER; ExStyle: 0),
+    (Name: 'bsSizeable'; Style: WS_CAPTION or WS_THICKFRAME; ExStyle: 0),
+    (Name: 'bsDialog'; Style: WS_POPUP or WS_CAPTION; ExStyle: WS_EX_DLGMODALFRAME),
+    (Name: 'bsToolWindow'; Style: WS_CAPTION or WS_BORDER; ExStyle: WS_EX_TOOLWINDOW),
+    (Name: 'bsSizeToolWin'; Style: WS_CAPTION or WS_THICKFRAME; ExStyle: WS_EX_TOOLWINDOW));
+var
+  W, H, Ppi: TDfmProp;
+  Border: string;
+  I, Kind, Dpi: Integer;
+  Frame: TRect;
+begin
+  Result := '';
+  W := Root.FindProp('Width');
+  H := Root.FindProp('Height');
+  if (W = nil) or (H = nil) or (Root.FindProp('ClientWidth') <> nil) or (Root.FindProp('ClientHeight') <> nil) then Exit;
+  Kind := 2;
+  if Root.FindProp('BorderStyle') <> nil then
+  begin
+    Border := Trim(Root.FindProp('BorderStyle').Raw);
+    for I := 0 to High(Styles) do
+      if SameText(Border, Styles[I].Name) then Kind := I;
+  end;
+  Dpi := 96;
+  Ppi := Root.FindProp('PixelsPerInch');
+  if Ppi <> nil then Dpi := StrToIntDef(Trim(Ppi.Raw), 96);
+  Frame := Rect(0, 0, 0, 0);
+  if not AdjustWindowRectExForDpi(Frame, Styles[Kind].Style, Root.FindProp('Menu') <> nil, Styles[Kind].ExStyle,
+    Dpi) then
+    Exit;
+  Result := Format('ClientWidth := %d; ClientHeight := %d; ', [StrToIntDef(Trim(W.Raw), 0) - (Frame.Right - Frame.Left),
+    StrToIntDef(Trim(H.Raw), 0) - (Frame.Bottom - Frame.Top)]);
+end;
+
+function Components(Obj: TDfmObject; const ParentName: string; var L: TLoaderText): string;
+var
+  I: Integer;
+  C: TDfmObject;
+  Parent: string;
+begin
+  Result := '';
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if (C.Name = '') or (C.Kind <> dokObject) then Continue;
+    { a menu's first items belong to its Items }
+    Parent := ParentName;
+    if SameText(C.ClassName, 'TMenuItem') and not SameText(Obj.ClassName, 'TMenuItem') then Parent := Parent + '.Items';
+    Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
+      C.Name + '.Parent := ' + Parent + '; ' + Assignments(C, C.Name, False, L) + Components(C, C.Name, L);
+  end;
+end;
+
+procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
+var
+  Parents, Lines: TStringList;
+  F: TSearchRec;
+  I, P: Integer;
+  S, Name, Parent: string;
+  Found: Boolean;
+begin
+  Parents := TStringList.Create;           // Name=Parent of every class declared
+  Lines := TStringList.Create;
+  try
+    if SysUtils.FindFirst(IncludeTrailingPathDelimiter(RtlDir) + '*.pas', faAnyFile, F) = 0 then
+    try
+      repeat
+        Lines.LoadFromFile(IncludeTrailingPathDelimiter(RtlDir) + F.Name);
+        for I := 0 to Lines.Count - 1 do
+        begin
+          S := Trim(Lines[I]);
+          P := Pos('= class(', S);
+          if (P < 2) or not DfmIsName(Trim(Copy(S, 1, P - 1))) then Continue;
+          Name := Trim(Copy(S, 1, P - 1));
+          Parent := Copy(S, P + 8, MaxInt);
+          P := Pos(',', Parent);
+          if P = 0 then P := Pos(')', Parent);
+          Parents.Values[Name] := Trim(Copy(Parent, 1, P - 1));
+        end;
+      until SysUtils.FindNext(F) <> 0;
+    finally
+      SysUtils.FindClose(F);
+    end;
+    Into.Clear;
+    for I := 0 to Parents.Count - 1 do
+    begin
+      Name := Parents.Names[I];
+      Found := False;
+      Parent := Name;
+      P := 0;
+      while (Parent <> '') and not Found and (P < 32) do
+      begin
+        Found := SameText(Parent, 'TComponent');
+        Parent := Parents.Values[Parent];
+        Inc(P);
+      end;
+      if Found then Into.Add(Name);
+    end;
+    if Into is TStringList then TStringList(Into).Sort;
+  finally
+    Lines.Free;
+    Parents.Free;
+  end;
+end;
+
+function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
+var
+  D: TDfmText;
+  L: TLoaderText;
+begin
+  Result := '';
+  Err := '';
+  FormClass := '';
+  D := TDfmText.Create(Dfm);
+  L.Names := TStringList.Create;
+  try
+    if not D.Valid or (D.Root = nil) then
+    begin
+      Err := Format('The form''s text cannot be read (line %d)', [D.ErrorLine]);
+      Exit;
+    end;
+    FormClass := D.Root.ClassName;
+    L.FormName := D.Root.Name;
+    L.Assets := Assets;
+    L.Names.Sorted := True;
+    L.Names.CaseSensitive := False;
+    CollectNames(D.Root, L.Names);
+    L.Late := '';
+    Result := 'procedure ' + FormClass + '._DfmLoad; begin ' + Assignments(D.Root, '', True, L) + RootClientSize(D.Root);
+    Result := Result + Components(D.Root, 'Self', L) + L.Late + 'end;';
+    { one line }
+    Result := StringReplace(StringReplace(Result, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+  finally
+    L.Names.Free;
+    D.Free;
+  end;
+end;
+
+end.

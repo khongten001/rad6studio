@@ -10,12 +10,14 @@
 
 unit SdOtaStudio;
 
-{ D6 Studio's services for its own experts beside the Open Tools API (IKitStudioServices and IKitStudioEditor,
+{ D6 Studio's services for its own experts beside the Open Tools API (IKitStudioServices, IKitStudioEditor and
+  IKitStudioAndroid,
   declared in the experts' kit, KitStudio.inc): BorlandIDEServices answers them through TSdOtaStudio, a service of its
   aggregate (SdOtaServices). Code insight's declaration and places of a name, Error Insight's errors,
   warnings and hints of a file's text, a rename planned and shown in the Refactorings view, a run of the
   Test Explorer's tests; the code editor of the page shown for an expert's inline completion - its events passed to
-  the expert's sink, its text, caret and ghost text, what code insight knows of the caret. A place is given as a
+  the expert's sink, its text, caret and ghost text, what code insight knows of the caret; an Android program's
+  package, a compile of it as a check, its Run on the device, the runtime's folder. A place is given as a
   line and the name on it; the texts are the editor's (an open file's unsaved changes included), converted
   from and into the experts' IDE strings. Main thread only. }
 
@@ -27,7 +29,7 @@ uses
 {$I ..\experts\kit\KitStudio.inc}
 
 type
-  TSdOtaStudio = class(TAggregatedObject, IKitStudioServices, IKitStudioEditor)
+  TSdOtaStudio = class(TAggregatedObject, IKitStudioServices, IKitStudioEditor, IKitStudioAndroid)
   public
     function FindDeclaration(const FileName: string; Line: Integer; const Name: string; Occurrence: Integer;
       out Location, Text, Problem: string): Boolean;
@@ -51,6 +53,10 @@ type
     function EditorTabWidth: Integer;
     function EditorEol: string;
     function EditorContext(First, Last: Integer): string;
+    function AndroidProject(const ProjectFile: string; out Package: string): Boolean;
+    function CheckAndroid(const ProjectFile: string; Messages: TStrings; out Summary: string): Boolean;
+    function RunAndroid(Debug: Boolean; Lines: TStrings): Boolean;
+    function AndroidRuntime: string;
   end;
 
 { inline completion: an expert follows the code editor; Page's events passed to it while Page is the one shown (its
@@ -457,7 +463,7 @@ begin
   end;
   if (Count = 0) and EditorOptions.FadeUnused then
   begin
-    U := FindUnused(IDE.CodeInsight, FileName, Source, nil, DelphiRoot);
+    U := FindUnused(IDE.CodeInsight, FileName, Source, nil, IDE.CodeInsight.StdDir);
     try
       if U <> nil then
         for I := 0 to U.Count - 1 do Add('hint', U.Hints[I]);
@@ -488,6 +494,35 @@ end;
 function TSdOtaStudio.TestsDone: Boolean;
 begin
   Result := OtaHost.StudioTestsDone;
+end;
+
+function TSdOtaStudio.AndroidProject(const ProjectFile: string; out Package: string): Boolean;
+var
+  P: TSdProject;
+begin
+  P := OtaHost.StudioAndroidProject(ProjectFile);
+  Result := P <> nil;
+  if Result then Package := P.ExeName else Package := '';
+end;
+
+function TSdOtaStudio.CheckAndroid(const ProjectFile: string; Messages: TStrings; out Summary: string): Boolean;
+var
+  P: TSdProject;
+begin
+  Summary := '';
+  P := OtaHost.StudioAndroidProject(ProjectFile);
+  Result := (P <> nil) and OtaHost.StudioCheckAndroid(P, Messages, Summary);
+  if P = nil then Summary := ProjectFile + ' is no Android program open in the IDE';
+end;
+
+function TSdOtaStudio.RunAndroid(Debug: Boolean; Lines: TStrings): Boolean;
+begin
+  Result := (OtaHost.StudioAndroidProject('') <> nil) and OtaHost.StudioRunAndroid(Debug, Lines);
+end;
+
+function TSdOtaStudio.AndroidRuntime: string;
+begin
+  Result := AndroidRtlDir;
 end;
 
 procedure TSdOtaStudio.TestResults(Results: TStrings; out Summary: string);

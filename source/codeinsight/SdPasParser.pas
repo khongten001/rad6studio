@@ -45,6 +45,9 @@ type
   public
     Kind: TTypeKind;
     IsForward: Boolean;
+    { declared after the directive $JAVA 'pkg/Name' (an Android program's import unit): a Java class or interface,
+      whose methods Java has - external, with no body in the unit }
+    IsJava: Boolean;
     InImpl: Boolean;
     IsFunction: Boolean;
     ParamsParsed: Boolean;
@@ -204,7 +207,10 @@ type
     FSeq: Integer;
     FSemiPos: Integer;
     FDepth: Integer;
+    FJava: Boolean;                // a directive $JAVA met since the last type declaration began
     procedure Next;
+    procedure LexDirective(const Name, Arg: string);
+    procedure MarkJava(TD: TTypeDesc);
     function IsKw(K: TKeyword): Boolean;
     function IsSym(S: TSymbolId): Boolean;
     function IsDir(D: TDirective): Boolean;
@@ -955,6 +961,22 @@ begin
   Inc(FSeq);
 end;
 
+procedure TPasParser.LexDirective(const Name, Arg: string);
+begin
+  if Name = 'JAVA' then FJava := True;
+end;
+
+{ TD a Java type: its routines external, as the Android compiler takes them - Java has their code }
+procedure TPasParser.MarkJava(TD: TTypeDesc);
+var
+  I: Integer;
+begin
+  TD.IsJava := True;
+  if TD.Members <> nil then
+    for I := 0 to TD.Members.Count - 1 do
+      if TD.Members[I].Kind = skRoutine then Include(TD.Members[I].Flags, sfExternal);
+end;
+
 function TPasParser.IsKw(K: TKeyword): Boolean;
 begin
   Result := L.Tok.Keyword = K;
@@ -1386,11 +1408,15 @@ var
   S, Old: TSymbol;
   TD: TTypeDesc;
   Seq: Integer;
+  Java: Boolean;
 begin
   Next;
   while L.Tok.Kind = tkIdent do
   begin
     Seq := FSeq;
+    { a directive before the type's name was lexed with the name }
+    Java := FJava;
+    FJava := False;
     if L.Peek^.Symbol <> syEqual then
     begin
       // not a type declaration ('Name =' expected): skip it
@@ -1428,6 +1454,9 @@ begin
     Old := FTable.Find(S.Name);
     while (Old <> nil) and not ((Old.Kind = skType) and (Old.TypeDesc <> nil) and Old.TypeDesc.IsForward) do
       Old := FTable.FindNext(Old);
+    { a Java type declared forward with the directive stays Java in its full declaration }
+    if (Old <> nil) and (TD <> nil) and Old.TypeDesc.IsJava then Java := True;
+    if Java and (TD <> nil) then MarkJava(TD);
     if (Old <> nil) and (TD <> nil) and (TD.Kind = Old.TypeDesc.Kind) and not TD.IsForward then
     begin
       if sfOwnsType in Old.Flags then Old.TypeDesc.Free;
@@ -2507,6 +2536,7 @@ begin
     Lex.AutoAsm := True;
     P := TPasParser.Create(U, Lex);
     try
+      Lex.OnDirective := P.LexDirective;
       try
         P.ParseUnit(IntfOnly);
       except

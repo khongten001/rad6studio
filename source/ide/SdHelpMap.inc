@@ -3,7 +3,7 @@
   D6Studio.hlp's context number, or 0 with Keyword '-': F1 there is the IDE's own command }
 
 const
-  HelpMapCount = 170;
+  HelpMapCount = 172;
   HelpMap: array[0..HelpMapCount - 1] of THelpMapEntry = (
     (Key: 'TAboutDlg'; Context: 9211082; Keyword: ''),
     (Key: 'TAddCodeTemplateDlg'; Context: 8772405; Keyword: ''),
@@ -57,6 +57,7 @@ const
     (Key: 'TEditorOptionsFrame.tsDisplay'; Context: 6388430; Keyword: ''),
     (Key: 'TEditorOptionsFrame.tsGeneral'; Context: 11332569; Keyword: ''),
     (Key: 'TEditorOptionsFrame.tsHighlighting'; Context: 4009102; Keyword: ''),
+    (Key: 'TEditorOptionsFrame.tsInspAndroid'; Context: 6070716; Keyword: ''),
     (Key: 'TEditorOptionsFrame.tsInspections'; Context: 5113491; Keyword: ''),
     (Key: 'TEditorOptionsFrame.tsInspGeneral'; Context: 5113491; Keyword: ''),
     (Key: 'TEditorOptionsFrame.tsInspPatterns'; Context: 11994276; Keyword: ''),
@@ -125,6 +126,7 @@ const
     (Key: 'TPrintDlg'; Context: 8859084; Keyword: ''),
     (Key: 'TProfilerView'; Context: 15472024; Keyword: ''),
     (Key: 'TProjectManagerView'; Context: 3629062; Keyword: ''),
+    (Key: 'TProjOptionsFrame.tsAndroid'; Context: 3466815; Keyword: ''),
     (Key: 'TProjOptionsFrame.tsApplication'; Context: 3930586; Keyword: ''),
     (Key: 'TProjOptionsFrame.tsBuildEvents'; Context: 11937609; Keyword: ''),
     (Key: 'TProjOptionsFrame.tsCompiler'; Context: 9743277; Keyword: ''),

@@ -274,7 +274,8 @@ object ProjOptionsFrame: TProjOptionsFrame
           OnChange = cbPlatformChange
           Items.Strings = (
             '32-bit Windows (Win32) - Delphi 6 dcc32'
-            '64-bit Windows (Win64) - RAD Studio dcc64')
+            '64-bit Windows (Win64) - RAD Studio dcc64'
+            'Android - RAD Studio''s compiler (Delphi 6 Pascal to DEX)')
         end
         object cbTargetWindows: TComboBox
           Left = 138
@@ -1528,6 +1529,176 @@ object ProjOptionsFrame: TProjOptionsFrame
         end
       end
     end
+    object tsAndroid: TTabSheet
+      Caption = 'Android'
+      TabVisible = False
+      object anGroupBox1: TGroupBox
+        Left = 9
+        Top = 9
+        Width = 620
+        Height = 165
+        Caption = ' Package '
+        TabOrder = 0
+        object lblAndroidPackage: TLabel
+          Left = 9
+          Top = 23
+          Width = 81
+          Height = 15
+          Caption = 'Package &name:'
+          FocusControl = edAndroidPackage
+        end
+        object lblAndroidLabel: TLabel
+          Left = 9
+          Top = 52
+          Width = 31
+          Height = 15
+          Caption = '&Label:'
+          FocusControl = edAndroidLabel
+        end
+        object lblAndroidVersionCode: TLabel
+          Left = 9
+          Top = 81
+          Width = 72
+          Height = 15
+          Caption = '&Version code:'
+          FocusControl = edAndroidVersionCode
+        end
+        object lblAndroidVersionName: TLabel
+          Left = 330
+          Top = 81
+          Width = 78
+          Height = 15
+          Caption = 'Version na&me:'
+          FocusControl = edAndroidVersionName
+        end
+        object lblAndroidMinSdk: TLabel
+          Left = 9
+          Top = 110
+          Width = 81
+          Height = 15
+          Caption = 'Minimum &SDK:'
+          FocusControl = edAndroidMinSdk
+        end
+        object lblAndroidTargetSdk: TLabel
+          Left = 330
+          Top = 110
+          Width = 61
+          Height = 15
+          Caption = 'Tar&get SDK:'
+          FocusControl = edAndroidTargetSdk
+        end
+        object edAndroidPackage: TEdit
+          Left = 138
+          Top = 20
+          Width = 473
+          Height = 23
+          TabOrder = 0
+        end
+        object edAndroidLabel: TEdit
+          Left = 138
+          Top = 49
+          Width = 473
+          Height = 23
+          TabOrder = 1
+        end
+        object edAndroidVersionCode: TEdit
+          Left = 138
+          Top = 78
+          Width = 142
+          Height = 23
+          TabOrder = 2
+        end
+        object edAndroidVersionName: TEdit
+          Left = 469
+          Top = 78
+          Width = 142
+          Height = 23
+          TabOrder = 3
+        end
+        object edAndroidMinSdk: TEdit
+          Left = 138
+          Top = 107
+          Width = 142
+          Height = 23
+          TabOrder = 4
+        end
+        object edAndroidTargetSdk: TEdit
+          Left = 469
+          Top = 107
+          Width = 142
+          Height = 23
+          TabOrder = 5
+        end
+        object chkAndroidDebuggable: TCheckBox
+          Left = 138
+          Top = 138
+          Width = 473
+          Height = 19
+          Caption = '&Debuggable (a debugger may attach to the program; off for a release)'
+          TabOrder = 6
+        end
+      end
+      object anGroupBox2: TGroupBox
+        Left = 9
+        Top = 180
+        Width = 620
+        Height = 111
+        Caption = ' Permissions (one a line: android.permission.INTERNET ...) '
+        TabOrder = 1
+        object mmAndroidPermissions: TMemo
+          Left = 9
+          Top = 20
+          Width = 602
+          Height = 81
+          ScrollBars = ssBoth
+          TabOrder = 0
+          WordWrap = False
+        end
+      end
+      object anGroupBox3: TGroupBox
+        Left = 9
+        Top = 297
+        Width = 620
+        Height = 92
+        Caption = ' Signing '
+        TabOrder = 2
+        object lblAndroidKeystore: TLabel
+          Left = 9
+          Top = 23
+          Width = 114
+          Height = 15
+          Caption = '&Keystore (PKCS #12):'
+          FocusControl = edAndroidKeystore
+        end
+        object lblAndroidKeystoreNote: TLabel
+          Left = 138
+          Top = 52
+          Width = 473
+          Height = 30
+          AutoSize = False
+          Caption =
+            'None: RAD Studio'#39's debug key. The password is asked for at the f' +
+            'irst build of a session, or read from the environment variable D' +
+            '6BUILD_KEYSTORE_PASSWORD.'
+          WordWrap = True
+        end
+        object edAndroidKeystore: TEdit
+          Left = 138
+          Top = 20
+          Width = 376
+          Height = 23
+          TabOrder = 0
+        end
+        object bpBrowseKeystore: TButton
+          Left = 522
+          Top = 19
+          Width = 89
+          Height = 26
+          Action = aBrowseKeystore
+          TabOrder = 1
+        end
+      end
+    end
   end
   object Footer: TPanel
     Left = 0
@@ -1577,6 +1748,10 @@ object ProjOptionsFrame: TProjOptionsFrame
     object aBrowseHelp: TAction
       Caption = '&Browse...'
       OnExecute = aBrowseHelpExecute
+    end
+    object aBrowseKeystore: TAction
+      Caption = 'B&rowse...'
+      OnExecute = aBrowseKeystoreExecute
     end
     object aDirOutput: TAction
       Caption = '...'

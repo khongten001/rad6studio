@@ -356,6 +356,8 @@ var
     if (SelDepth >= 0) and SameText(SelProject, FileName) then Sel := PN;
     { a closed project (IOTAModule.CloseModule): its node alone, greyed (TreeCustomDrawItem) }
     if P = nil then Exit;
+    { an Android program's target is its package (the group's file keeps Delphi 7's name) }
+    if P.Platform = spAndroid then PN.Text := ExtractFileName(P.ExeName);
     PN.Text := PN.Text + P.PlatformTag;
     { the active build configuration of a project that has configurations of its own }
     if HasBuildConfigs(P) then PN.Text := PN.Text + ' [' + ActiveBuildConfig(P) + ']';

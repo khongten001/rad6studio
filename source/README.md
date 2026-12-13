@@ -73,7 +73,8 @@ Setup changes Delphi 6's own folder:
   `Lexilla.dll`, and Scintilla's license as `Scintilla-License.txt`), `bugreport.exe` (*Help | Create
   Bug Report*), `d6build.exe` (the command-line build, below), `D6RemoteDebugger.exe` (D6 Studio Remote Debugger, to copy to a computer a program is debugged
   on), `D6RemoteDebugger64.exe` (the debugger of Win64 programs, which D6 Studio starts itself), this file,
-  [FEATURES.md](FEATURES.md), [RELEASE-NOTES.md](../RELEASE-NOTES.md) (what changed in each version),
+  [FEATURES.md](FEATURES.md), [ANDROID.md](ANDROID.md) (Android programs, *Help | Android Programs with D6 Studio*),
+  [RELEASE-NOTES.md](../RELEASE-NOTES.md) (what changed in each version),
   [MODERNIZATION.md](MODERNIZATION.md), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (the
   third-party notices: the IntelliJ Platform icons that D6 Studio's icons are made of, Scintilla,
   FastMM4 and the Delphi/C++Builder terms) and `LICENSE.txt`, D6 Studio's license (MIT), which
@@ -96,9 +97,9 @@ Setup changes Delphi 6's own folder:
   Setup's **Components** page lists the two experts and the Windows 11 components, each on by
   default: leave out what you do not want. One left out of an update is taken out of the
   installation that had it.
-- **Two demos** go into Delphi 6's `Demos` folder, as sources to open and build: `ModernDemo`, a
-  tour of the modernized RTL/VCL, and `OtaDemo`, the Open Tools API demo. Uninstalling removes them
-  with what was built in them.
+- **Three demos** go into Delphi 6's `Demos` folder, as sources to open and build: `ModernDemo`, a
+  tour of the modernized RTL/VCL, `OtaDemo`, the Open Tools API demo, and `AndroidDemo`, an Android
+  program that shows every control of the Android runtime. Uninstalling removes them with what was built in them.
 - **The UTF-8 compiler** goes into `Bin` too: `dcc32u8.exe`, Delphi 6's own `dcc32.exe` under
   another name (a hard link to it, else a copy), with `dcc32u8.exe.manifest`, which starts it with
   UTF-8 as its code page. D6 Studio compiles your programs that run in UTF-8 with it (see Target
@@ -323,6 +324,40 @@ modernized RTL/VCL's, can be used there. The same project builds for both platfo
   Win64 from Delphi 6's `Source`. The routines it adds to Borland's units (`ScaleForDpi` ...) are not
   there - RAD Studio's VCL does that work in its own way -, and the inspections name the replacement.
   *Target Windows* does not apply: a Win64 program is Unicode already.
+
+## Android programs
+
+*Project ▸ Options ▸ Application ▸ Target platform* Android builds the program with D6 Studio's own
+compiler into Android's bytecode and a signed package, `<project>.apk` - no RAD Studio, Free Pascal or
+Android SDK; *File ▸ New ▸ Other ▸ Android Application* makes such a project. Run installs the package on
+the device Android's `adb` reaches and starts it (`adb` from Android's platform tools, on the PATH or in the
+Android SDK). *Project ▸ Options ▸ Android* has the package's name, label, versions, SDK levels (Android 7.0
+and later by default), permissions and a release keystore; without one, D6 Studio's debug key signs it. The whole
+guide - your first program, forms, the language, debugging, releasing: [ANDROID.md](ANDROID.md), beside this file.
+
+- **The language.** Delphi 6 Pascal without `asm` or the Windows API; `string` is Android's, in UTF-16. Nested
+  routines, array properties, structured constants, open arrays, `array of const`, `set of Char`, `goto`, pointers (`New`,
+  `P^`, `@` - of fields too -, `PChar` and SysUtils' `Str*` routines, `Inc` of a pointer, `absolute`, memory read as
+  another type - `PByte(@I)^`, `absolute` over another type), `GetMem` / `FreeMem` for typed pointers, `FillChar`, `Move`
+  and `CompareMem` through Delphi 6's bytes, untyped `var` / `const` parameters, `Variant` with the `Variants` unit,
+  old-style `object` types, text and typed files and variant records work as in Delphi - records in Delphi 6's
+  layout, so a data file written on Windows reads on the device and a variant part's fields overlay one another as there.
+- **The units.** The program uses D6 Studio's Android runtime - `System`, `SysUtils`, `Types`, `Classes`, `Contnrs`,
+  `Math`, `StrUtils`, `DateUtils`, `IniFiles`, `Graphics`, `Controls`, `StdCtrls`, `ExtCtrls`, `Menus`, `Forms`,
+  `Dialogs`, `AndroidApi`, `Variants` and `Windows`' routines that need no Windows (`MulDiv`, `RGB`, `Sleep` ...) -, which Setup
+  installs as sources into
+  Delphi 6's `Source\Android`; code insight reads them for an Android project. Android's own classes are
+  declared in Pascal with `{$JAVA 'package/Class'}` before their type.
+- **Forms.** Designed with Delphi 6's components - the palette offers only those the runtime has while an Android
+  project's form is shown: labels, buttons, edits, memos, check boxes, radio buttons and groups, list and combo
+  boxes, group boxes, panels, bevels and images become Android's own views at their places and designed sizes - the
+  designed form scaled to the screen's width, a taller one scrolling -, laid out again by Align and Anchors when the device turns; a main menu is the title bar's menu, a popup menu
+  opens on a long press, timers tick; their events work as in Delphi.
+- **Debugging.** Run starts the program under the integrated debugger: source breakpoints, steps (over the
+  runtime's units), Pause, the call stack, local variables, watches and value tips of variables, fields and globals,
+  Evaluate/Modify and changed values, breakpoint conditions, pass counts and actions, stops at every `raise` with
+  Delphi's message, the program's `Writeln` lines in the Event Log. Not for Android: the CPU and the other views of the
+  machine, Edit and Continue.
 
 ## Building on a build server
 

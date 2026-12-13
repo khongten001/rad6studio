@@ -120,6 +120,7 @@ D6 Studio's help is the file `D6Studio.hlp`, which Setup puts in Delphi 6's Help
 | Object and Component Reference | Opens Delphi 6's reference of its other components and objects (`d7ref.hlp`). |
 | Developer's Guide | A submenu of Delphi 6's guides: Programming with Delphi, Developing Database Applications, Creating Internet and Intranet Applications, Creating Custom Components and Developing COM-based Applications. Each opens that guide. |
 | Windows SDK | Opens Microsoft's Win32 Programmer's Reference, when Delphi 6 installed it. |
+| Android Programs with D6 Studio | Opens `ANDROID.md`, the guide to building, running and debugging Android programs, on its Preview tab. See [[android_programs]]. |
 | Check for Updates | Looks for a newer release of D6 Studio. See [[updates]]. |
 | Create Bug Report | Writes a report of the errors D6 Studio logged. See [[bug_report]]. |
 | D6 Studio in a Nutshell | Opens `FEATURES.md`, the list of what D6 Studio's IDE has that Delphi 6's IDE does not, on its Preview tab. |
@@ -158,7 +159,7 @@ Close D6 Studio, Delphi 6, any WinHelp window and every program built with runti
 - **This help** goes into Delphi 6's `Help` folder.
 - **The UTF-8 compiler** `dcc32u8.exe`, Delphi 6's own `dcc32.exe` under another name with a manifest that starts it with UTF-8 as its code page, goes into `Bin`. D6 Studio compiles programs that run in UTF-8 with it. See [[target_windows]].
 - **Microsoft's WinHelp viewer** takes the place of Windows' stub of it, for every program. A Windows update may put the stub back; installing D6 Studio again brings the viewer back.
-- **Two demos** go into Delphi 6's `Demos` folder: ModernDemo, a tour of the modernized RTL/VCL, and OtaDemo, the Open Tools API demo.
+- **Three demos** go into Delphi 6's `Demos` folder: ModernDemo, a tour of the modernized RTL/VCL, OtaDemo, the Open Tools API demo, and AndroidDemo, an Android program that shows every control of the Android runtime.
 - **A backup.** Before it changes anything, Setup copies every file it will patch to `D6Studio\Backup` in Delphi 6's folder. An installation that does not finish puts back what it backed up.
 
 # Setup's pages
@@ -849,13 +850,13 @@ The choices are kept for the next printout.
 @link env_preferences Preferences page
 @f1 TCompileDlg
 
-The Compiling dialog box shows how a compile goes while dcc32 works on the project: when you compile or build it, and before the project runs. It appears while **Show compiler progress** is checked under Compiling and running on the [[env_preferences|Preferences]] page of the Environment Options dialog box (it is by default); without it the compile runs behind an hourglass pointer.
+The Compiling dialog box shows how a compile goes while the compiler works on the project - dcc32, dcc64 for a Win64 project, or D6 Studio's own compiler for an Android program: when you compile or build it, and before the project runs. It appears while **Show compiler progress** is checked under Compiling and running on the [[env_preferences|Preferences]] page of the Environment Options dialog box (it is by default); without it the compile runs behind an hourglass pointer.
 
 | Item | Meaning |
 |---|---|
-| Project | The project being compiled; a long path is shortened in the middle. After it, [Win64] for a 64-bit project and the active build configuration of a project that has configurations. |
-| Compiling | The file the compiler reads now. When the compile ends, the label reads Done, followed by Compiled. or There are errors. |
-| Current line | The line of that file the compiler has reached. |
+| Project | The project being compiled; a long path is shortened in the middle. After it, [Win64] for a 64-bit project, [Android] for an Android program and the active build configuration of a project that has configurations. |
+| Compiling | The file the compiler reads now. When the compile ends, the label reads Done, followed by Compiled. or There are errors. Before an Android program runs, it reads Deploying while the program is installed on the device, started and, under the debugger, attached to. |
+| Current line | The line of that file the compiler has reached (for an Android program, the file's lines when the compiler has read it). |
 | Total lines | The lines compiled so far, over every file. |
 | Hints | The hints the compiler has given. |
 | Warnings | The warnings it has given. |
@@ -865,7 +866,7 @@ The messages themselves go to the Messages view.
 
 | Button | Description |
 |---|---|
-| Cancel | While the compiler runs, stops it; the dialog box then closes, and the project does not run. Esc and Alt+F4 do the same. |
+| Cancel | While the compiler runs, stops it (D6 Studio's Android compiler at the next file); the dialog box then closes, and the project does not run. Esc and Alt+F4 do the same. |
 | Close | Takes the place of Cancel when the compile has ended: closes the dialog box. |
 
 The dialog box closes by itself after a compile without errors when the compile comes before a run or a debug session, when an expert such as the AI Assistant builds a project without asking to wait, after each project of Compile All Projects and Build All Projects and each configuration of Build All Configurations when they compile more than one (a message box then says when all of them compiled without errors), and after every successful compile while **Auto close on successful compile** is checked on the Preferences page. After a compile with errors it stays open until you close it. It stays open until the program is finished too: its modern program header set and, before a debug session, its debug information moved out.

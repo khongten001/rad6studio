@@ -28,7 +28,16 @@ unit SdBuildRun;
 interface
 
 uses
-  Classes, SdEncoding, SdCodeInsight, SdProject, SdDbgRemote;
+  Classes, SdEncoding, SdCodeInsight, SdProject, SdDbgRemote, SdDroidBuild;
+
+const
+  KeystorePasswordVar = 'D6BUILD_KEYSTORE_PASSWORD';
+
+{ an Android project's options, its .dof's [Android] over DroidDefaults: the package's name (AndroidPackage), label
+  (the project's name), versions, SDK levels, Debuggable, Permissions (one a line) and Keystore as written there ('' the
+  debug key; relative to the project's folder) }
+procedure ReadAndroidOptions(P: TSdProject; var O: TDroidBuildOptions);
+procedure WriteAndroidOptions(P: TSdProject; const O: TDroidBuildOptions);
 
 type
   TSdBuildJob = class;
@@ -51,12 +60,16 @@ type
     { the .res of ProjectFile with the host's unsaved resources ('' none; what could not be taken: a
       line of Warnings) }
     function UnsavedRes(const ProjectFile: string; Warnings: TStrings): string; virtual;
-    { runs the compiler of Job (TSdCompiler.Run's arguments); True: it succeeded }
-    function RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string): Boolean; virtual;
+    { runs the compiler of Job (TSdCompiler.Run's arguments), or Work, a compile in this process (TSdCompiler.RunWork);
+      True: it succeeded }
+    function RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string; Work: TCompileWork = nil): Boolean; virtual;
     { work that takes a while begins (On) or ends }
     procedure Busy(On: Boolean); virtual;
     { a line about the compile that arises while it is under way, before the compiler's messages }
     procedure Note(const Line: string); virtual;
+    { the password of an Android release keystore: the environment variable D6BUILD_KEYSTORE_PASSWORD (a program
+      in UTF-8, as D6 Studio and d6build are); False: none, the build stops }
+    function KeystorePassword(const Keystore: string; out Password: WideString): Boolean; virtual;
   end;
 
   TSdBuilder = class
@@ -91,6 +104,8 @@ type
   TSdBuildJob = class
   private
     FBuilder: TSdBuilder;
+    FDroid: TDroidBuildOptions;    // CompileAndroid's options and messages, for AndroidWork
+    FDroidLines: TStringList;
     FProject: TSdProject;
     FNotes: TStringList;
     FDcc: string;
@@ -103,18 +118,37 @@ type
     { the commands of the project's build event, their macros expanded; False when it has none, or the compile
       runs none (Syntax Check, a test host) }
     function EventCommands(Event: TSdBuildEvent; Commands: TStrings): Boolean;
+    { an Android project's compile: DroidBuild into the project's .apk, its result as the compiler's messages }
+    function CompileAndroid: Boolean;
+    { the Android compiler's options for the project; Check: into CheckApk, signed by the debug key. False with a fatal
+      line in Lines }
+    function AndroidOptions(out O: TDroidBuildOptions; Lines: TStrings; Check: Boolean): Boolean;
+    { the Android compiler's TDroidSourceFunc: a held unit's unsaved text as a save writes it, its form as the designer
+      has it }
+    function AndroidSource(const FileName: string; out Text: string): Boolean;
+    { the Android compiler's TDroidProgressFunc: TSdCompiler.Reached }
+    function AndroidProgress(const FileName: string; Line, TotalLines: Integer): Boolean;
+    { CompileAndroid's TCompileWork, in the host's progress dialog (the compiler runs the build events around it):
+      DroidBuild of FDroid, the messages - FDroidLines' and the compiler's - reported }
+    function AndroidWork: Boolean;
+    { the build events (Project | Options | Build Events) the next compile runs around itself, in the project's folder:
+      the pre-build commands before it, the post-build ones on the finished program - part of the compile, in its dialog }
+    procedure QueueEvents;
   public
     Build: Boolean;            // every unit compiled (-B); Start may set it
     ForDebug: Boolean;         // with the debug information Run needs
     SyntaxOnly: Boolean;       // Syntax Check: no program
     ForRun: Boolean;           // before Run
+    { an Android program's step after a successful build, in the same Compiling dialog (Run: deployed to the device);
+      its result is the compile's }
+    AfterBuild: TCompileWork;
     Quiet: Boolean;            // no position reports from the compiler (-Q)
     { a test host: the project's program with the Test Explorer's runner as its main block, into the folder
       HostDir as HostExe ('' the program itself) }
     HostDir, HostExe: string;
     { room for Edit and Continue (TSdProject.EncRoom) in Run's compile of a program and in any compile of a package or
       library - with Run's debug information then -: the room added, the detailed map kept beside the TD32 information
-      (the IDE's compiles; d7build's never) }
+      (the IDE's compiles; d6build's never) }
     EncRoom: Boolean;
     { Edit and Continue's shadow build: the program and its units built anew into the folder ShadowDir with Run's
       debug information and a detailed map, the project's own program and units untouched; no build events }
@@ -132,6 +166,12 @@ type
     { the compile ended (also when it raised): the scratch build's folder put away; the units are the
       build configuration's when it Succeeded }
     procedure Finish(Succeeded: Boolean);
+    { an Android project compiled as a check, outside the compiler's runs: the package into CheckApk - the project's own
+      untouched, no build events, no dialog -, the result as lines 'error|fatal'#9'file'#9'line'#9'column'#9'text' in
+      Messages; Summary the result's line }
+    function CheckAndroid(Messages: TStrings; out Summary: string): Boolean;
+    { where CheckAndroid writes the package: the project's name in a folder of the temporary files }
+    function CheckApk: string;
     property Builder: TSdBuilder read FBuilder;
     property Project: TSdProject read FProject;
     { the lines that go before the compiler's messages, in order: the configuration, the .cfg, the
@@ -152,7 +192,8 @@ procedure ProjectDirs(P: TSdProject; Dirs: TStrings);
 { the program a test host of P is built as: a folder of its own under RAD Studio's local data }
 function TestHostExe(P: TSdProject): string;
 { where the sources of P's units are looked for (code insight, the debugger): P's folders (nil: none), Delphi's
-  sources, Environment Options | Library's browsing path (sources) and library path }
+  sources, Environment Options | Library's browsing path (sources) and library path - an Android project's: its folders and
+  the Android runtime's }
 procedure SourceSearchDirs(P: TSdProject; Dirs: TStrings);
 { code insight set for P (nil: no project): its conditional defines - the code they make active is the code read -,
   SourceSearchDirs and its units' files; each set only when it differs (a change makes code insight resolve the
@@ -294,6 +335,12 @@ begin
     end;
     Exit;
   end;
+  { an Android program's units are its own and its runtime's, never Delphi 6's }
+  if IsAndroid(P) then
+  begin
+    if AndroidRtlDir <> '' then Dirs.Add(ExcludeTrailingPathDelimiter(AndroidRtlDir));
+    Exit;
+  end;
   Src := DelphiRoot + 'Source\';
   Dirs.Add(Src + 'Rtl\Sys');
   Dirs.Add(Src + 'Rtl\Win');
@@ -323,6 +370,8 @@ begin
     CI.Defines.Text := Defines;
     Inc(InspectStamp);
   end;
+  { the platform's standard units: an Android program's runtime, else Delphi 7's }
+  if IsAndroid(P) then CI.StdDir := AndroidRtlDir else CI.StdDir := DelphiRoot;
   Dirs := TStringList.Create;
   Files := TStringList.Create;
   try
@@ -449,9 +498,10 @@ begin
   Result := '';
 end;
 
-function TSdBuildHost.RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string): Boolean;
+function TSdBuildHost.RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string; Work: TCompileWork): Boolean;
 begin
-  Result := Job.Builder.Compiler.Run(Dcc, Args, WorkDir, Job.Project.SearchPathList);
+  if Assigned(Work) then Result := Job.Builder.Compiler.RunWork(Work)
+  else Result := Job.Builder.Compiler.Run(Dcc, Args, WorkDir, Job.Project.SearchPathList);
 end;
 
 procedure TSdBuildHost.Busy(On: Boolean);
@@ -460,6 +510,60 @@ end;
 
 procedure TSdBuildHost.Note(const Line: string);
 begin
+end;
+
+procedure ReadAndroidOptions(P: TSdProject; var O: TDroidBuildOptions);
+begin
+  FillChar(O, SizeOf(O), 0);
+  DroidDefaults(O);
+  O.Package := AndroidPackage(P);
+  O.AppLabel := P.OptStr(AndroidSection, 'Label', ChangeFileExt(ExtractFileName(P.FileName), ''));
+  O.VersionCode := P.OptInt(AndroidSection, 'VersionCode', O.VersionCode);
+  O.VersionName := P.OptStr(AndroidSection, 'VersionName', O.VersionName);
+  O.MinSdk := P.OptInt(AndroidSection, 'MinSdk', O.MinSdk);
+  O.TargetSdk := P.OptInt(AndroidSection, 'TargetSdk', O.TargetSdk);
+  O.Debuggable := P.OptInt(AndroidSection, 'Debuggable', Ord(O.Debuggable)) <> 0;
+  O.Permissions := StringReplace(P.OptStr(AndroidSection, 'Permissions', ''), ';', #13#10, [rfReplaceAll]);
+  O.Keystore := P.OptStr(AndroidSection, 'Keystore', '');
+end;
+
+procedure WriteAndroidOptions(P: TSdProject; const O: TDroidBuildOptions);
+var
+  L: TStringList;
+  I: Integer;
+  S: string;
+begin
+  P.SetOptStr(AndroidSection, 'Package', O.Package);
+  P.SetOptStr(AndroidSection, 'Label', O.AppLabel);
+  P.SetOptInt(AndroidSection, 'VersionCode', O.VersionCode);
+  P.SetOptStr(AndroidSection, 'VersionName', O.VersionName);
+  P.SetOptInt(AndroidSection, 'MinSdk', O.MinSdk);
+  P.SetOptInt(AndroidSection, 'TargetSdk', O.TargetSdk);
+  P.SetOptInt(AndroidSection, 'Debuggable', Ord(O.Debuggable));
+  L := TStringList.Create;
+  try
+    L.Text := O.Permissions;
+    S := '';
+    for I := 0 to L.Count - 1 do
+      if Trim(L[I]) <> '' then
+      begin
+        if S <> '' then S := S + ';';
+        S := S + Trim(L[I]);
+      end;
+  finally
+    L.Free;
+  end;
+  P.SetOptStr(AndroidSection, 'Permissions', S);
+  P.SetOptStr(AndroidSection, 'Keystore', O.Keystore);
+end;
+
+function TSdBuildHost.KeystorePassword(const Keystore: string; out Password: WideString): Boolean;
+var
+  S: string;
+begin
+  S := GetEnvironmentVariable(KeystorePasswordVar);
+  Password := UTF8Decode(S);
+  Result := S <> '';
 end;
 
 { ---------------------------------------------------------------- TSdBuilder }
@@ -782,9 +886,11 @@ begin
   Result := False;
   Error := '';
   Status := '';
-  { Win64: the dcc64 of RAD Studio }
+  { Win64: the dcc64 of RAD Studio; Android: D6 Studio's own compiler, in this process }
   FWin64 := FProject.Platform = spWin64;
-  if FWin64 then FDcc := Dcc64Exe else FDcc := DelphiBin + 'dcc32.exe';
+  if FWin64 then FDcc := Dcc64Exe
+  else if FProject.Platform = spAndroid then FDcc := 'Android'
+  else FDcc := DelphiBin + 'dcc32.exe';
   if FDcc = '' then
   begin
     Error := 'The target platform is Win64, and ' + RadStudioMissing + ' (Project | Options | Compiler | Target platform).';
@@ -821,7 +927,7 @@ end;
   (in the host's text, saved or not), else one RAD Studio did not write in a .res its source links - or RAD Studio's,
   in the .res of $R *.res. With its own, RAD Studio writes none (it takes its own out): what the options ask for
   that the own one does not declare is said. Utf8: the program runs in UTF-8 - its manifest says so -, and its
-  sources go to dcc32 in UTF-8 (CompileTarget); else in the system code page it runs in }
+  sources go to dcc32 in UTF-8 (CompileTarget); else in the system code page it runs in. Not for Android }
 procedure TSdBuildJob.PrepareFiles;
 var
   P: TSdProject;
@@ -833,6 +939,8 @@ var
 begin
   P := FProject;
   P.MakeOutputDirs;
+  { an Android program has neither a Windows resource file nor a .cfg: its compiler takes the options itself }
+  if P.Platform = spAndroid then Exit;
   P.ManifestOptions(Themes, Dpi, FUtf8, Level);
   ProjSrc := FBuilder.SourceOf(P.FileName);
   HasOwn := False;
@@ -1039,12 +1147,16 @@ var
   Args, Switches, Dir, Exe, Map, RunMap: string;
   Notes, Commands: TStringList;
   ResOk, HighText, Room, ModuleDebug: Boolean;
-  Event: TSdBuildEvent;
   Major, Minor: Word;
   I: Integer;
   M: TCompilerMessage;
   U: TProjectUnit;
 begin
+  if FProject.Platform = spAndroid then
+  begin
+    Result := CompileAndroid;
+    Exit;
+  end;
   P := FProject;
   Compiler := FBuilder.Compiler;
   { Switches: what the code the compiler makes depends on, beside the .cfg's options (a unit compiled from a
@@ -1145,10 +1257,7 @@ begin
         if Room then RunMap := ChangeFileExt(Exe, '.map') else RunMap := '';
         Compiler.FinishNextRun(Exe, Major, Minor, (ForDebug or ModuleDebug) and (P.OptInt('Linker', 'DebugInfo', 0) = 0),
           Map, Room, RunMap, Room and (P.OptInt('Linker', 'MapFile', 0) <> 3) and not P.ExceptionReports);
-        { the build events (Project | Options | Build Events), in the project's folder: the pre-build commands
-          before the compiler, the post-build ones on the finished program - part of the compile, in its dialog }
-        for Event := Low(TSdBuildEvent) to High(TSdBuildEvent) do
-          if EventCommands(Event, Commands) then Compiler.CommandsNextRun(Event, Commands, FolderArg(P.Dir));
+        QueueEvents;
       end;
       Result := FBuilder.Host.RunCompiler(Self, FDcc, Args, FolderArg(P.Dir));
     end;
@@ -1169,6 +1278,184 @@ begin
       if (U <> nil) and SameText(ExtractFileName(U.FileName), ExtractFileName(M.FileName)) then
         M.FileName := U.FileName;
     end;
+  end;
+end;
+
+{ the program into its ExeName, ProjectName.apk, with the runtime of AndroidRtlDir and the options of
+  ReadAndroidOptions; signed by D6 Studio's debug key, made in its settings the first time; the build events around it. The
+  compiler reads the
+  sources as the IDE holds them - an editor's unsaved text, the designer's form (AndroidSource) }
+function TSdBuildJob.AndroidOptions(out O: TDroidBuildOptions; Lines: TStrings; Check: Boolean): Boolean;
+var
+  P: TSdProject;
+  Dirs: TStringList;
+  Icon: TMemoryStream;
+begin
+  Result := False;
+  P := FProject;
+  FillChar(O, SizeOf(O), 0);
+  ReadAndroidOptions(P, O);
+  O.Sources := AndroidSource;
+  O.ProgramFile := P.FileName;
+  if Check then O.OutApk := CheckApk else O.OutApk := P.ExeName;
+  O.RtlDir := AndroidRtlDir;
+  Dirs := TStringList.Create;
+  try
+    ProjectDirs(P, Dirs);
+    O.SearchPath := StringReplace(Trim(Dirs.Text), #13#10, ';', [rfReplaceAll]);
+  finally
+    Dirs.Free;
+  end;
+  { the launcher icon: the program's icon of Project | Options | Application }
+  Icon := TMemoryStream.Create;
+  try
+    if P.ReadIcon(Icon) then SetString(O.IconData, PChar(Icon.Memory), Icon.Size);
+  finally
+    Icon.Free;
+  end;
+  O.DebugKey := SettingsDir + 'android-debug.key';
+  if Check then O.Keystore := '';
+  if O.Keystore <> '' then
+  begin
+    O.Keystore := P.FullPath(O.Keystore);
+    if not FBuilder.Host.KeystorePassword(O.Keystore, O.KeystorePassword) then
+    begin
+      Lines.Add(Format('Fatal: no password for the keystore %s (the environment variable %s)', [O.Keystore,
+        KeystorePasswordVar]));
+      Exit;
+    end;
+  end;
+  if O.RtlDir = '' then
+  begin
+    Lines.Add('Fatal: the Android runtime (Delphi 7''s Source\Android) is not installed');
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TSdBuildJob.CheckApk: string;
+begin
+  Result := TempFolder + 'D7StudioCheck\' + ChangeFileExt(ExtractFileName(FProject.FileName), '.apk');
+end;
+
+function TSdBuildJob.CheckAndroid(Messages: TStrings; out Summary: string): Boolean;
+var
+  O: TDroidBuildOptions;
+  R: TDroidBuildResult;
+  Lines: TStringList;
+begin
+  Result := False;
+  Summary := '';
+  Lines := TStringList.Create;
+  try
+    if not AndroidOptions(O, Lines, True) then
+    begin
+      Messages.Add('fatal'#9#9'0'#9'0'#9 + Copy(Lines[0], Length('Fatal: ') + 1, MaxInt));
+      Exit;
+    end;
+  finally
+    Lines.Free;
+  end;
+  ForceDirectories(ExtractFilePath(O.OutApk));
+  R := DroidBuild(O);
+  Result := R.Ok;
+  if Result then
+    Summary := Format('%s compiled: classes.dex %d bytes, package %d bytes', [ExtractFileName(FProject.FileName),
+      R.DexSize, R.ApkSize])
+  else
+  begin
+    if R.ErrorFile <> '' then
+      Messages.Add(Format('error'#9'%s'#9'%d'#9'0'#9'%s', [R.ErrorFile, R.ErrorLine, R.ErrorText]))
+    else
+      Messages.Add('fatal'#9#9'0'#9'0'#9 + R.ErrorText);
+    Summary := ExtractFileName(FProject.FileName) + ' failed to compile';
+  end;
+end;
+
+function TSdBuildJob.CompileAndroid: Boolean;
+var
+  P: TSdProject;
+  O: TDroidBuildOptions;
+  Lines: TStringList;
+begin
+  P := FProject;
+  Lines := TStringList.Create;
+  try
+    if not AndroidOptions(O, Lines, False) then
+    begin
+      Result := FBuilder.Compiler.Fail(Lines, FolderArg(P.Dir));
+      Exit;
+    end;
+    O.Progress := AndroidProgress;
+    FDroid := O;
+    FDroidLines := Lines;
+    { the build events (Project | Options | Build Events) around the compile, in its dialog; then AfterBuild }
+    QueueEvents;
+    if Assigned(AfterBuild) then FBuilder.Compiler.ThenNextRun(AfterBuild);
+    try
+      Result := FBuilder.Host.RunCompiler(Self, '', '', FolderArg(P.Dir), AndroidWork);
+    finally
+      FDroidLines := nil;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function TSdBuildJob.AndroidProgress(const FileName: string; Line, TotalLines: Integer): Boolean;
+begin
+  Result := FBuilder.Compiler.Reached(FileName, Line, TotalLines);
+end;
+
+procedure TSdBuildJob.QueueEvents;
+var
+  Event: TSdBuildEvent;
+  Commands: TStringList;
+begin
+  Commands := TStringList.Create;
+  try
+    for Event := Low(TSdBuildEvent) to High(TSdBuildEvent) do
+      if EventCommands(Event, Commands) then FBuilder.Compiler.CommandsNextRun(Event, Commands, FolderArg(FProject.Dir));
+  finally
+    Commands.Free;
+  end;
+end;
+
+function TSdBuildJob.AndroidWork: Boolean;
+var
+  R: TDroidBuildResult;
+  Dir: string;
+begin
+  Dir := FolderArg(FProject.Dir);
+  R := DroidBuild(FDroid);
+  if not R.Ok then
+  begin
+    if R.ErrorFile <> '' then
+      FDroidLines.Add(Format('%s(%d) Error: %s', [R.ErrorFile, R.ErrorLine, R.ErrorText]))
+    else
+      FDroidLines.Add('Fatal: ' + R.ErrorText);
+    Result := FBuilder.Compiler.Report(FDroidLines, Dir, False, '');
+  end
+  else
+    Result := FBuilder.Compiler.Report(FDroidLines, Dir, True, Format('%s: classes.dex %d bytes, %s %d bytes',
+      [ExtractFileName(FProject.FileName), R.DexSize, ExtractFileName(FDroid.OutApk), R.ApkSize]));
+end;
+
+function TSdBuildJob.AndroidSource(const FileName: string; out Text: string): Boolean;
+var
+  Pas: string;
+begin
+  Text := '';
+  if SameText(ExtractFileExt(FileName), '.dfm') then
+  begin
+    Pas := ChangeFileExt(FileName, '.pas');
+    if FBuilder.Host.Holds(Pas) then Text := FBuilder.Host.HeldForm(Pas);
+    Result := Text <> '';
+  end
+  else
+  begin
+    Result := FBuilder.Host.Holds(FileName) and FBuilder.Host.HeldModified(FileName);
+    if Result then Text := FBuilder.Host.HeldBytes(FileName);
   end;
 end;
 

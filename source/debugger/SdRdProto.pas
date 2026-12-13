@@ -144,9 +144,10 @@ type
   private
     FSocket: TSocket;
     FPeer: string;
+  public
+    { Size bytes sent or received whole; False when the connection failed }
     function SendAll(const Buf; Size: Integer): Boolean;
     function RecvAll(var Buf; Size: Integer): Boolean;
-  public
     constructor Create(ASocket: TSocket);
     destructor Destroy; override;
     procedure Close;

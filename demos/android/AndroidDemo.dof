@@ -1,0 +1,10 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.androiddemo
+Label=Android Demo
+
+[FileVersion]
+Version=6.0
+

@@ -19,9 +19,9 @@
 
 [Setup]
 AppName=RAD Studio
-AppVerName=RAD Studio 1.9.5.7
+AppVerName=RAD Studio 1.9.6.0
 AppId={{3DD5CDA0-651E-436C-8E93-9EFD39F13E7E}
-AppVersion=1.9.5.7
+AppVersion=1.9.6.0
 AppPublisher=rad6studio
 SetupIconFile=..\source\RAD_Logo.ico
 AppPublisherURL=https://github.com/tony2u/rad6studio
@@ -29,7 +29,7 @@ AppSupportURL=https://github.com/tony2u/rad6studio/issues
 AppUpdatesURL=https://github.com/tony2u/rad6studio/releases
 DefaultDirName={code:BcbDir}
 DefaultGroupName=RAD Studio
-OutputBaseFilename=RADStudio-1.9.5.7-setup
+OutputBaseFilename=RADStudio-1.9.6.0-setup
 OutputDir=..\dist
 UninstallDisplayIcon={app}\Bin\RAD6Studio.exe
 UninstallDisplayName=RAD Studio
@@ -85,6 +85,8 @@ Filename: "{app}\Bin\RAD6Studio.exe"; Description: "{cm:LaunchProgram,RAD Studio
 Name: "{autodesktop}\RAD Studio"; Filename: "{app}\Bin\RAD6Studio.exe"; WorkingDir: "{app}\Bin"; Comment: "RAD Studio for Delphi 6 and C++Builder 6"; IconFilename: "{app}\Bin\RAD6Studio.exe"
 ; the command-line build's document, in the Start menu
 Name: "{group}\RAD Studio Command-Line Build"; Filename: "{app}\Bin\CB6BUILD.md"
+; the Android programs guide, in the Start menu
+Name: "{group}\Android Programs with RAD Studio"; Filename: "{app}\Bin\ANDROID.md"
 
 [UninstallDelete]
 ; the files RAD Studio writes beside itself: its settings, a crash log and its report

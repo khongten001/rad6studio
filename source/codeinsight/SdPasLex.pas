@@ -79,6 +79,8 @@ type
   TTokenArray = array of TToken;
 
   TLexIncludeEvent = function(const IncName: string; var Text: string): Boolean of object;
+  { a directive the lexer does not act on itself ($R, $APPTYPE, $J ...): its name in capitals, its argument }
+  TLexDirectiveEvent = procedure(const Name, Arg: string) of object;
 
   TCondState = record
     ParentActive: Boolean;
@@ -115,6 +117,7 @@ type
     FInComment: Boolean;
     FInString: Boolean;
     FOnInclude: TLexIncludeEvent;
+    FOnDirective: TLexDirectiveEvent;
     FIncStack: array of TIncState;
     FIncDepth: Integer;
     FIncKeep: array of string;
@@ -158,6 +161,7 @@ type
     property EndedInComment: Boolean read FInComment;
     property EndedInString: Boolean read FInString;
     property OnInclude: TLexIncludeEvent read FOnInclude write FOnInclude;
+    property OnDirective: TLexDirectiveEvent read FOnDirective write FOnDirective;
   end;
 
   { A text's tokens in an array. Create: every token of ASrc as source editing sees it -
@@ -255,7 +259,77 @@ type
     property Count: Integer read FCount;
   end;
 
+  { a part of a string literal: a quoted part (Quoted, Text with its doubled quotes made one) or a character's code
+    (#13, #$0D: Code) }
+  TLiteralPart = record
+    Quoted: Boolean;
+    Text: string;
+    Code: Integer;
+  end;
+  TLiteralParts = array of TLiteralPart;
+
+{ the parts of a string literal's text ('it''s'#13#10'x'), in order; what lies between them (+, blanks) is skipped }
+function LiteralParts(const S: string): TLiteralParts;
+
 implementation
+
+function LiteralParts(const S: string): TLiteralParts;
+var
+  P, Q, N: Integer;
+  Part: string;
+
+  procedure AddPart(Quoted: Boolean; const Text: string; Code: Integer);
+  begin
+    SetLength(Result, N + 1);
+    Result[N].Quoted := Quoted;
+    Result[N].Text := Text;
+    Result[N].Code := Code;
+    Inc(N);
+  end;
+
+begin
+  Result := nil;
+  N := 0;
+  P := 1;
+  while P <= Length(S) do
+    if S[P] = '''' then
+    begin
+      Inc(P);
+      Part := '';
+      while P <= Length(S) do
+        if S[P] <> '''' then
+        begin
+          Part := Part + S[P];
+          Inc(P);
+        end
+        else if (P < Length(S)) and (S[P + 1] = '''') then
+        begin
+          Part := Part + '''';
+          Inc(P, 2);
+        end
+        else
+        begin
+          Inc(P);
+          Break;
+        end;
+      AddPart(True, Part, 0);
+    end
+    else if S[P] = '#' then
+    begin
+      Q := P + 1;
+      if (Q <= Length(S)) and (S[Q] = '$') then
+      begin
+        Inc(Q);
+        while (Q <= Length(S)) and (S[Q] in ['0'..'9', 'A'..'F', 'a'..'f']) do Inc(Q);
+      end
+      else
+        while (Q <= Length(S)) and (S[Q] in ['0'..'9']) do Inc(Q);
+      AddPart(False, '', StrToIntDef(Copy(S, P + 1, Q - P - 1), -1));
+      P := Q;
+    end
+    else
+      Inc(P);
+end;
 
 const
   DirectiveNames: array[TDirective] of string = ('',
@@ -972,6 +1046,7 @@ var
   B: PChar;
   I, N: Integer;
   Name: string;
+  Switch: Boolean;
 begin
   B := FBuf;
   N := 0;
@@ -984,6 +1059,8 @@ begin
   if N = 0 then Exit;
   SetString(Name, B + BodyStart, N);
   Name := UpperCase(Name);
+  { $I+ / $I-: the switch of the I/O checks, no include file }
+  Switch := (Name = 'I') and (I < BodyEnd) and (B[I] in ['+', '-']);
   case Name[1] of
     'I':
       if (Name = 'I') or (Name = 'INCLUDE') then
@@ -1027,6 +1104,10 @@ begin
           Defines.Delete(N);
       end;
   end;
+  if Assigned(FOnDirective) and not FSkipping and ((Name <> 'I') or Switch) and (Name <> 'INCLUDE') and
+    (Copy(Name, 1, 2) <> 'IF') and (Name <> 'ELSE') and (Name <> 'ELSEIF') and (Name <> 'ENDIF') and
+    (Name <> 'DEFINE') and (Name <> 'UNDEF') then
+    FOnDirective(Name, DirArg(I, BodyEnd));
 end;
 
 { the line break at P (#10 or #13; a CR LF counts once, at its #10): P after it, the line counted }

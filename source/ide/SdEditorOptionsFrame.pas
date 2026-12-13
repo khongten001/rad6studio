@@ -195,6 +195,10 @@ type
     cbInspStringBytes: TCheckBox;
     cbInspExtended: TCheckBox;
     cbInspWin64Missing: TCheckBox;
+    tsInspAndroid: TTabSheet;
+    lblAndroidInspections: TLabel;
+    gbInspAndroid: TGroupBox;
+    cbInspDroidJumps: TCheckBox;
     tsInspPatterns: TTabSheet;
     lblPatternsNote: TLabel;
     lvPatterns: TListView;
@@ -1669,15 +1673,17 @@ begin
   btnPatDelete.Enabled := lvPatterns.Selected <> nil;
 end;
 
-{ the Inspections page's General and Win64 tabs: an inspection's check box, the one of their groups whose Tag is the
-  inspection }
+{ the Inspections page's General, Win64 and Android tabs: an inspection's check box, the one of their groups whose Tag
+  is the inspection }
 function TEditorOptionsFrame.InspectionBox(K: TInspection): TCheckBox;
 var
   I, J: Integer;
   G: TWinControl;
   Page: TTabSheet;
 begin
-  if K in Win64Inspections then Page := tsInspWin64 else Page := tsInspGeneral;
+  if K in Win64Inspections then Page := tsInspWin64
+  else if K in AndroidInspections then Page := tsInspAndroid
+  else Page := tsInspGeneral;
   for I := 0 to Page.ControlCount - 1 do
     if Page.Controls[I] is TGroupBox then
     begin

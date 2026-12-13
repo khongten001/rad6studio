@@ -35,7 +35,9 @@ type
   TInspection = (inFreeOutsideTry, inRaiseCast, inFormatArgs, inEmptyExcept, inResultNotSet, inMissingInherited,
     inDestroyCalled, inExitInFinally, inCompareBool, inSelfAssign, inEmptyStatement, inWith,
     { Win64 and Unicode: code that compiles with dcc64 but does the wrong thing, or that dcc64 refuses }
-    inPtrCast, inWindowLong, inAsm, inStringBytes, inExtended, inWin64Missing);
+    inPtrCast, inWindowLong, inAsm, inStringBytes, inExtended, inWin64Missing,
+    { Android: what the Android compiler refuses (SdDroidRules) }
+    inDroidJumps);
   TInspections = set of TInspection;
   TInspectionKinds = array of TInspection;
 
@@ -63,6 +65,8 @@ const
   { the inspections of a Win64 build's code: they run only while code insight has dcc64's symbols (WIN64: the
     project's target platform is Win64) }
   Win64Inspections = [inPtrCast..inWin64Missing];
+  { ... of an Android program's: while code insight has the Android compiler's symbols (ANDROID) }
+  AndroidInspections = [inDroidJumps];
   { the Options page's names, in the order of the type }
   InspectionCaptions: array[TInspection] of string = (
     'An object freed outside try ... finally', 'raise of a typecast, not of a new exception',
@@ -75,12 +79,13 @@ const
     'Assembler: an asm block inside a Pascal routine, an x86 assembler routine',
     'Bytes of a string counted by Length; SizeOf(Char) taken as 1',
     'Extended in a record (10 bytes in Delphi 6, 8 for Win64); Set8087CW',
-    'A routine or value of the modernized RTL/VCL that RAD Studio does not have');
+    'A routine or value of the modernized RTL/VCL that RAD Studio does not have',
+    'asm and exports');
   { the settings' keys }
   InspectionKeys: array[TInspection] of string = ('FreeOutsideTry', 'RaiseCast', 'FormatArgs', 'EmptyExcept',
     'ResultNotSet', 'MissingInherited', 'DestroyCalled', 'ExitInFinally', 'CompareBool', 'SelfAssign',
     'EmptyStatement', 'WithStatement', 'Win64PointerCast', 'Win64WindowLong', 'Win64Asm', 'Win64StringBytes',
-    'Win64Extended', 'Win64Missing');
+    'Win64Extended', 'Win64Missing', 'AndroidJumps');
 
 { the inspections on, by the settings' keys of those off (',' between them); and those keys of the inspections not in
   Enabled }
@@ -100,7 +105,7 @@ function InspectionFix(const Source: string; const W: TCIError; out Fix: TInspec
 implementation
 
 uses
-  StrUtils, SdHash, SdStructSearch;
+  StrUtils, SdHash, SdStructSearch, SdPasCheck, SdDroidRules;
 
 const
   { the warnings' messages, each with one name or text where '%s' is }
@@ -244,15 +249,35 @@ const
   { each inspection's messages: its warning's, and a second kind of it ('' none) }
   Templates: array[TInspection] of string = (SFreeOutsideTry, SRaiseCast, SFormatCount, SEmptyExcept,
     SResultNotSet, SMissingInherited, SDestroyCalled, SExitInFinally, SCompareBool, SSelfAssign, SEmptyStatement,
-    SWith, SPtrCast, SWindowLong, SAsmBlock, SLengthBytes, SExtendedField, SWin64Missing);
+    SWith, SPtrCast, SWindowLong, SAsmBlock, SLengthBytes, SExtendedField, SWin64Missing, '');
   OtherTemplates: array[TInspection] of string = ('', '', SFormatKind, '', '', '', '', '', '', '', '', '',
-    SIntToPtr, '', SAsmRoutine, SCharSize, S8087CW, '');
+    SIntToPtr, '', SAsmRoutine, SCharSize, S8087CW, '', '');
+  { the Android inspection of each refusal of the Android compiler, whose message is the warning's }
+  DroidInspections: array[TDroidRefusal] of TInspection = (inDroidJumps, inDroidJumps, inDroidJumps);
+
+type
+  { a platform's inspections, which run only while code insight has its compiler's symbol Define }
+  TPlatformInspections = record
+    Define: string;
+    Kinds: TInspections;
+  end;
+
+const
+  PlatformInspections: array[0..1] of TPlatformInspections = (
+    (Define: 'WIN64'; Kinds: Win64Inspections), (Define: 'ANDROID'; Kinds: AndroidInspections));
 
 function InspectionOf(const Msg: string; out Kind: TInspection): Boolean;
 var
   K: TInspection;
+  R: TDroidRefusal;
 begin
   Result := True;
+  for R := Succ(arNone) to High(R) do
+    if Msg = DroidRefusalMsgs[R] then
+    begin
+      Kind := DroidInspections[R];
+      Exit;
+    end;
   for K := Low(K) to High(K) do
     if MatchesTemplate(Msg, Templates[K]) or ((OtherTemplates[K] <> '') and MatchesTemplate(Msg, OtherTemplates[K])) then
     begin
@@ -335,46 +360,14 @@ end;
 { the value of a string token: 'it''s' and #13#10'x' }
 function LiteralValue(const S: string): string;
 var
-  I, N: Integer;
+  Parts: TLiteralParts;
+  I: Integer;
 begin
   Result := '';
-  I := 1;
-  while I <= Length(S) do
-    if S[I] = '''' then
-    begin
-      Inc(I);
-      while I <= Length(S) do
-      begin
-        if S[I] = '''' then
-        begin
-          if (I < Length(S)) and (S[I + 1] = '''') then
-          begin
-            Result := Result + '''';
-            Inc(I, 2);
-            Continue;
-          end;
-          Inc(I);
-          Break;
-        end;
-        Result := Result + S[I];
-        Inc(I);
-      end;
-    end
-    else if S[I] = '#' then
-    begin
-      Inc(I);
-      N := 0;
-      while (I <= Length(S)) and (S[I] in ['0'..'9']) do
-      begin
-        N := N * 10 + Ord(S[I]) - Ord('0');
-        Inc(I);
-      end;
-      Result := Result + Chr(N and $FF);
-    end
-    else
-      Inc(I);
+  Parts := LiteralParts(S);
+  for I := 0 to High(Parts) do
+    if Parts[I].Quoted then Result := Result + Parts[I].Text else Result := Result + Chr(Parts[I].Code and $FF);
 end;
-
 { the blanks a line begins with }
 function LineIndent(const S: string; LS: Integer): string;
 var
@@ -469,6 +462,10 @@ type
     function IntoSlot(K: Integer): Boolean;
     procedure Win64Body(A, B: Integer; const Name: string);
     procedure Win64Records;
+    procedure Android;
+    procedure DroidRefusal(R: TDroidRefusal; Tok: Integer);
+  private
+    Tree: TPasCheck;            // Android: the text's syntax tree, while it is walked
   end;
 
 constructor TInspector.Create;
@@ -1200,6 +1197,28 @@ begin
   end;
 end;
 
+{ --- Android --- }
+
+{ what the Android compiler refuses, in the code its symbols (ANDROID ...) leave active: the places of the text's syntax
+  tree that SdDroidRules finds, each with the compiler's own message }
+procedure TInspector.Android;
+begin
+  Tree := TPasCheck.Create;
+  try
+    if Tree.Parse(Src, CI.Defines, nil) then FindDroidRefusals(Tree, DroidRefusal);
+  finally
+    FreeAndNil(Tree);
+  end;
+end;
+
+procedure TInspector.DroidRefusal(R: TDroidRefusal; Tok: Integer);
+var
+  T: PToken;
+begin
+  T := Tree.Token(Tok);
+  Add(DroidInspections[R], T.Start, T.Len, DroidRefusalMsgs[R]);
+end;
+
 { the warnings of the routines: their bodies' tokens; a function that never names its Result; an override without
   inherited }
 procedure TInspector.Routines;
@@ -1363,8 +1382,10 @@ begin
     Ins.CI := Snap.CI;
     Ins.FileName := Snap.FileName;
     Ins.Src := Snap.Source;
-    { the Win64 ones only while code insight has dcc64's symbols: the project's target platform is Win64 }
-    if Snap.CI.Defines.IndexOf('WIN64') < 0 then Enabled := Enabled - Win64Inspections;
+    { a platform's only while code insight has its compiler's symbols: the project's target platform is that one }
+    for K := Low(PlatformInspections) to High(PlatformInspections) do
+      if Snap.CI.Defines.IndexOf(PlatformInspections[K].Define) < 0 then
+        Enabled := Enabled - PlatformInspections[K].Kinds;
     Ins.Enabled := Enabled;
     Ins.RT := Snap.Tokens;
     Ins.Bl := Snap.Blocks;
@@ -1393,6 +1414,7 @@ begin
     Ins.Routines;
     Ins.TryParts;
     if Win64 then Ins.Win64Records;
+    if Enabled * AndroidInspections <> [] then Ins.Android;
     Ins.Patterns;
     Ins.SortWarnings;
     Result := Ins.Res;

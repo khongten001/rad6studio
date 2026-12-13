@@ -45,6 +45,8 @@ unit AiCompile;
   RAD Studio keeps no .cfg: its dcc32 or dcc64 - the project's platform - gets the options of the project's active
   build configuration (RadCfgText), its files in UTF-8 with a byte order mark (it prints names in the system code
   page: the short paths stay), a scratch folder of each platform's own.
+  An Android program open in D6 Studio is compiled by D6 Studio's Android compiler instead, as the IDE holds its files,
+  into a scratch package (IKitStudioAndroid.CheckAndroid), in the main thread.
 
   build_project builds an open project with the IDE's own compiler into the project's own output
   (Project | Compile, Project | Build); when that fails, the compile above gives the messages with
@@ -68,7 +70,7 @@ function BuildableProject(Input: TJson; const Debugging: string; out P: IOTAProj
 implementation
 
 uses
-  Windows, SysUtils, Classes, AiText, AiIde, AiCompileCore, AiProcess;
+  Windows, SysUtils, Classes, AiText, AiIde, AiCompileCore, AiProcess, AiStudioTools;
 
 const
   GroupName = 'AI Harness';
@@ -99,8 +101,13 @@ type
     FEnded: TKitRunEnd;
     FResultText: string;
     FSummary: string;
+    FAndroid: Boolean;        // FProjFile is an Android program's: D6 Studio's compiler (CompileAndroid)
+    FAndroidLines: TStringList;
+    FAndroidSummary: string;
     procedure Mirror(const F, Text: string; FE: IOTAFormEditor);
     procedure Prepare;
+    procedure CompileAndroid;
+    procedure ReadMessages(Msgs: TAiCompilerMessages);
     procedure Report;
     function OriginalOf(const FileName: string): string;
   public
@@ -424,10 +431,12 @@ begin
   FBack := TStringList.Create;
   FFound := TStringList.Create;
   FNotIncluded := TStringList.Create;
+  FAndroidLines := TStringList.Create;
 end;
 
 destructor TCompileTool.Destroy;
 begin
+  FAndroidLines.Free;
   FMap.Free;
   FBack.Free;
   FFound.Free;
@@ -484,7 +493,8 @@ begin
     Exit;
   end;
   Context.Status('Compiling ' + IdeToUtf8(ExtractFileName(FProjFile)) + ' ...');
-  FExitCode := RunConsole(FCmd, FRunDir, FOutput, CompileTimeout * 1000, Context.Cancelled, FEnded);
+  if FAndroid then Context.RunInMainThread(CompileAndroid)
+  else FExitCode := RunConsole(FCmd, FRunDir, FOutput, CompileTimeout * 1000, Context.Cancelled, FEnded);
   if Context.Cancelled or (FEnded = reCancelled) then
   begin
     Res.Fail('The compile was stopped.');
@@ -742,6 +752,8 @@ begin
     end;
   end;
   FOther := IsOtherProject(FProjFile);
+  FAndroid := (P <> nil) and AndroidProjectFile(FProjFile, Front);
+  if FAndroid then Exit;
   Ext := LowerCase(ExtractFileExt(FProjFile));
   if (Ext <> '.dpr') and (Ext <> '.dpk') then
   begin
@@ -901,6 +913,44 @@ begin
 end;
 
 { main thread: the messages read, shown in the IDE, and the result written }
+procedure TCompileTool.CompileAndroid;
+var
+  S: IKitStudioAndroid;
+begin
+  FAndroidLines.Clear;
+  FAndroidSummary := '';
+  FEnded := reExited;
+  if StudioAndroid(S) and S.CheckAndroid(FProjFile, FAndroidLines, FAndroidSummary) then FExitCode := 0
+  else FExitCode := 1;
+end;
+
+{ the compile's messages: D6 Studio's Android compiler's lines ('kind'#9'file'#9'line'#9'column'#9'text'), else
+  dcc32's output, their files the originals of the scratch copies }
+procedure TCompileTool.ReadMessages(Msgs: TAiCompilerMessages);
+var
+  I: Integer;
+  F: TStringList;
+begin
+  if not FAndroid then
+  begin
+    ParseCompilerOutput(SystemToIde(FOutput), Msgs);
+    for I := 0 to Msgs.Count - 1 do Msgs[I].FileName := OriginalOf(Msgs[I].FileName);
+    Exit;
+  end;
+  F := TStringList.Create;
+  try
+    for I := 0 to FAndroidLines.Count - 1 do
+    begin
+      AiSplitFields(FAndroidLines[I], #9, F);
+      while F.Count < 5 do F.Add('');
+      F[0] := UpperCase(Copy(F[0], 1, 1)) + Copy(F[0], 2, MaxInt);
+      Msgs.Add(F[1], StrToIntDef(F[2], 0), F[0], F[4]);
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
 procedure TCompileTool.Report;
 var
   Msgs: TAiCompilerMessages;
@@ -914,8 +964,7 @@ begin
   Msgs := TAiCompilerMessages.Create;
   B := TStringList.Create;
   try
-    ParseCompilerOutput(SystemToIde(FOutput), Msgs);
-    for I := 0 to Msgs.Count - 1 do Msgs[I].FileName := OriginalOf(Msgs[I].FileName);
+    ReadMessages(Msgs);
     Errors := Msgs.CountOf('Error') + Msgs.CountOf('Fatal');
     Warnings := Msgs.CountOf('Warning');
     Hints := Msgs.CountOf('Hint');
@@ -939,7 +988,10 @@ begin
       B.Add(Format('Compiled %s successfully: %d errors, %d warnings, %d hints.', [FProjFile, Errors, Warnings, Hints]))
     else
       B.Add(Format('The compile of %s failed: %d errors, %d warnings, %d hints.', [FProjFile, Errors, Warnings, Hints]));
-    if FIncluded > 0 then B.Add(Format('The unsaved changes of %d file(s) were compiled.', [FIncluded]));
+    if FAndroid then
+      B.Add('An Android program, compiled by D6 Studio''s Android compiler from the files as the IDE holds them - ' +
+        'unsaved changes included - into a scratch package: ' + FAndroidSummary + '.')
+    else if FIncluded > 0 then B.Add(Format('The unsaved changes of %d file(s) were compiled.', [FIncluded]));
     for I := 0 to FNotIncluded.Count - 1 do
       B.Add('Unsaved changes in ' + FNotIncluded[I] + ' were not compiled (the project file does not name it): ' +
         'save it first (save_files) to include them.');

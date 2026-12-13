@@ -348,7 +348,7 @@ A list shows the units in three groups:
 | Move to the implementation | Units of the interface's uses clause that only the implementation names. Checked. |
 | Keep (reason) | Units that look unused but stay, with the reason: their source is not found, or a program of the group would lose their initialization code or a resource they link. Not checked; check one to remove it anyway. |
 
-Delphi 6's own units are left as they are and not listed. Clean Uses refuses a program or a package, and a uses clause with compiler directives between its units.
+Delphi 6's own units - in an Android project the Android runtime's - are left as they are and not listed. Clean Uses refuses a program or a package, and a uses clause with compiler directives between its units.
 
 Tip: To see why a unit uses another, open the unit's Diagram tab in Units mode. See [[diagram_tab]].
 

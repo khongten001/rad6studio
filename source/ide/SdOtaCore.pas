@@ -204,6 +204,13 @@ type
     { editor text S of the file FileName as an IDE string: converted from the encoding of its page, or of the file
       when it is not open (SourceOf gives such a file's text in its own encoding) }
     function StudioFromEditor(const FileName, S: string): string; virtual; abstract;
+    { D6 Studio's Android programs for its own experts (SdOtaStudio): the project of ProjectFile - the group's, one
+      beside it, '' the active one - when it is an Android program (nil: none, or no Android program); the project
+      compiled as a check (TSdBuildJob.CheckAndroid); the active project run on the device as Run runs it - built,
+      installed, started, under the debugger with Debug -, the compile's and adb's lines into Lines }
+    function StudioAndroidProject(const ProjectFile: string): TSdProject; virtual; abstract;
+    function StudioCheckAndroid(P: TSdProject; Messages: TStrings; out Summary: string): Boolean; virtual; abstract;
+    function StudioRunAndroid(Debug: Boolean; Lines: TStrings): Boolean; virtual; abstract;
   end;
 
   { a call of one notifier: N is the interface Each asked for (cast it: IOTAFormNotifier(N)),

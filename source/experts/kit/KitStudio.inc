@@ -9,8 +9,8 @@
 {**********************************************************}
 
 { D6 Studio's services for its own experts, beside the Open Tools API: code insight, Error Insight, the
-  Rename refactoring, the Test Explorer (IKitStudioServices) and the code editor shown, for an expert's inline
-  completion (IKitStudioEditor). D6 Studio's BorlandIDEServices answers them (Supports(BorlandIDEServices,
+  Rename refactoring, the Test Explorer (IKitStudioServices), the code editor shown, for an expert's inline
+  completion (IKitStudioEditor), and its Android programs (IKitStudioAndroid). D6 Studio's BorlandIDEServices answers them (Supports(BorlandIDEServices,
   IKitStudioServices, S)); Delphi 6's IDE does not, so an expert that uses them leaves those features out there.
   Both sides include this file in a unit's interface (it needs Classes): D6 Studio's SdOtaStudio, the AI
   harness's AiStudioTools. Each GUID names its interface; a declaration may only grow at its end.
@@ -99,4 +99,24 @@ type
       insight's declarations of the names near the caret, the most similar lines of the other open files -, Pascal
       text with comments that say where each part comes from ('' none) }
     function EditorContext(First, Last: Integer): string;
+  end;
+
+  { D6 Studio's Android programs, an interface of its own as IKitStudioEditor is. An Android project (Project | Options |
+    Application's platform) is compiled by D6 Studio's own compiler into a package (.apk) - Delphi 6 Pascal without
+    pointers, on the runtime units of AndroidRuntime -, and its Run installs it on the device adb reaches and starts it }
+  IKitStudioAndroid = interface
+    ['{1946C449-9DE5-460B-94DA-53292D3F9A0F}']
+    { the project ProjectFile - the group's or one beside it, '' the active one - is an Android program: Package the file
+      its build writes }
+    function AndroidProject(const ProjectFile: string; out Package: string): Boolean;
+    { that project compiled as a check, from the files as the IDE holds them - unsaved changes included -, into a
+      package of a scratch folder (the project's own is not written; no build events): Messages its lines
+      'error|fatal'#9'file'#9'line'#9'column'#9'text', Summary its result; False when it failed or is no Android program }
+    function CheckAndroid(const ProjectFile: string; Messages: TStrings; out Summary: string): Boolean;
+    { the active project run on the device as Run runs it - built, installed and started, with Debug under the IDE's
+      debugger -: the compile's and adb's lines into Lines; False when a step failed }
+    function RunAndroid(Debug: Boolean; Lines: TStrings): Boolean;
+    { the folder of the runtime's units every Android program is compiled with: System, SysUtils, Classes, Forms and
+      the VCL's other names on Android's views ('' not installed) }
+    function AndroidRuntime: string;
   end;

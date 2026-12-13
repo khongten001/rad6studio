@@ -13,7 +13,8 @@ unit AiStudioTools;
 { The harness's tools that D6 Studio's own services make possible (IKitStudioServices of the kit's
   KitStudio.inc, which D6 Studio's BorlandIDEServices answers): find_declaration and find_references
   (code insight), get_diagnostics (Error Insight, without a compile), rename_symbol (D6 Studio's Rename,
-  shown in its Refactorings view for the user to apply) and run_tests (the Test Explorer). In Delphi 6's
+  shown in its Refactorings view for the user to apply) and run_tests (the Test Explorer); D6 Studio's Android
+  programs for the other tools (IKitStudioAndroid: compile_project, run_program, the units' folders). In Delphi 6's
   IDE there are no such services, and the tools are left out (AddStudioTools adds none). A place is a file,
   a line and the name on it. }
 
@@ -30,6 +31,12 @@ procedure AddStudioTools(List: TAiToolList);
 function StudioServices(out S: IKitStudioServices): Boolean;
 { D6 Studio's code editor, for inline completion; False in another IDE or a D6 Studio without it }
 function StudioEditor(out S: IKitStudioEditor): Boolean;
+{ D6 Studio's Android programs; False in another IDE or a D6 Studio without them }
+function StudioAndroid(out S: IKitStudioAndroid): Boolean;
+{ the project file (an IDE string) is an Android program's, D6 Studio's: Package the .apk its build writes }
+function AndroidProjectFile(const ProjectFile: string; out Package: string): Boolean;
+{ the folder of D6 Studio's Android runtime units ('' none: another IDE, or not installed) }
+function AndroidRuntimeFolder: string;
 
 implementation
 
@@ -117,6 +124,26 @@ end;
 function StudioEditor(out S: IKitStudioEditor): Boolean;
 begin
   Result := (BorlandIDEServices <> nil) and Supports(BorlandIDEServices, IKitStudioEditor, S);
+end;
+
+function StudioAndroid(out S: IKitStudioAndroid): Boolean;
+begin
+  Result := (BorlandIDEServices <> nil) and Supports(BorlandIDEServices, IKitStudioAndroid, S);
+end;
+
+function AndroidProjectFile(const ProjectFile: string; out Package: string): Boolean;
+var
+  S: IKitStudioAndroid;
+begin
+  Package := '';
+  Result := (ProjectFile <> '') and StudioAndroid(S) and S.AndroidProject(ProjectFile, Package);
+end;
+
+function AndroidRuntimeFolder: string;
+var
+  S: IKitStudioAndroid;
+begin
+  if StudioAndroid(S) then Result := S.AndroidRuntime else Result := '';
 end;
 
 procedure AddStudioTools(List: TAiToolList);

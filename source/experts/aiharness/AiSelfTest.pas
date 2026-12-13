@@ -74,6 +74,7 @@ type
     procedure TestFind;
     procedure TestHelp;
     procedure TestStudioTools;
+    procedure TestAndroidTools;
     procedure TestIdeCommands;
     procedure TestTranscriptLinks;
     procedure TestTranscriptBlocks;
@@ -708,6 +709,7 @@ begin
   TestServerBlocks;
   TestInline;
   TestStudioTools;
+  TestAndroidTools;
   TestTranscriptLinks;
   TestTranscriptBlocks;
   TestIdeCommands;
@@ -2248,6 +2250,69 @@ begin
     Has('1 tests: 1 passed, 0 failed'), 'run_tests: one test by the name the results give');
   Check(Tool('run_tests', '{"project":' + JPath(Place) + ',"test":"TTestSample"}') and
     Has('2 tests: 1 passed, 1 failed') and not Has('not run'), 'run_tests: a class');
+end;
+
+{ D6 Studio's Android programs (IKitStudioAndroid): a scratch program of the Android platform added to the group as
+  the active project -
+  compile_project through D6 Studio's Android compiler, an error at its line, build_project's package, find_unit and
+  search_code in its runtime; with AIHARNESS_SELFTEST_ANDROID (run.ps1 -Android) run_program on the device, alone and
+  under the debugger to a breakpoint -, then the scratch project again }
+procedure TSelfTest.TestAndroidTools;
+const
+  Src = 'program Droid1;'#13#10#13#10'uses'#13#10'  SysUtils;'#13#10#13#10'var'#13#10'  N: Integer;'#13#10#13#10 +
+    'begin'#13#10'  N := 6 * 7;'#13#10'  Writeln(IntToStr(N));'#13#10'end.'#13#10;
+  WriteLine = 11;            // the line of Writeln in Src
+var
+  S: IKitStudioAndroid;
+  Dir, Dpr, Apk: string;
+begin
+  if FTools = nil then FTools := NewTools;
+  if not StudioAndroid(S) or (S.AndroidRuntime = '') then
+  begin
+    Say('no Android programs in this IDE: their tools not checked');
+    Exit;
+  end;
+  Dir := FDir + 'droid\';
+  Dpr := Dir + 'Droid1.dpr';
+  ForceDirectories(Dir);
+  WriteFileBytes(Dpr, Src);
+  WriteFileBytes(Dir + 'Droid1.dof', '[D6 Studio]'#13#10'Platform=Android'#13#10);
+  DeleteFile(Dir + 'Droid1.apk');
+  { in the group, which is not closed: D6 Studio would ask about its unsaved changes in a box of Windows' own }
+  Check(Tool('open_project', '{"path":' + JPath(Dpr) + ',"add_to_group":true}') and (ActiveProject <> nil) and
+    SameText(KitProjectFile(ActiveProject), Dpr), 'an Android program open');
+  CheckD(AndroidProjectFile(Dpr, Apk) and SameText(ExtractFileExt(Apk), '.apk') and
+    SameText(ProjectOutputFile(ActiveProject), Apk), 'an Android program''s output is its package', Apk);
+  Check(Tool('compile_project', '{}') and Has('successfully') and Has('Android compiler'),
+    'compile_project of an Android program');
+  CheckD(not FileExists(Apk), 'compile_project leaves the Android program''s package alone', Apk);
+  SetFileText(Dpr, StringReplace(Src, 'IntToStr', 'IntToStrX', []), feAnsi);
+  Check(Tool('compile_project', '{}') and Has('failed') and Has(Format('Droid1.dpr(%d)', [WriteLine])) and
+    Has('IntToStrX'), 'compile_project: the Android program''s error at its line');
+  SetFileText(Dpr, Src, feAnsi);
+  Check(Tool('build_project', '{}') and FileExists(Apk), 'build_project of an Android program writes its package');
+  if GetEnvironmentVariable('AIHARNESS_SELFTEST_ANDROID') <> '' then
+  begin
+    Check(Tool('run_program', '{}') and Has('installed it on the device and started it'),
+      'run_program: the Android program on the device');
+    Check(Tool('debug_breakpoint', Format('{"action":"add","path":"Droid1.dpr","line":%d}', [WriteLine])),
+      'debug_breakpoint in the Android program');
+    Check(Tool('run_program', '{"debug":true,"timeout_seconds":120}') and Has(Format('Droid1.dpr(%d)', [WriteLine])),
+      'run_program: the Android program under the debugger stops at the breakpoint');
+    Check(Tool('debug_state', '{}') and Has('is stopped'), 'debug_state of the Android program');
+    Check(Tool('debug_evaluate', '{"expression":"N"}') and Has('42'), 'debug_evaluate in the Android program');
+    Check(Tool('debug_control', '{"action":"reset","timeout_seconds":60}') and Has('The program ended'),
+      'debug_control reset of the Android program');
+    Check(Tool('debug_breakpoint', Format('{"action":"remove","path":"Droid1.dpr","line":%d}', [WriteLine])),
+      'debug_breakpoint removed from the Android program');
+  end;
+  Check(Tool('find_unit', '{"unit":"StdCtrls"}') and Has(IdeToUtf8(IncludeTrailingPathDelimiter(S.AndroidRuntime))),
+    'find_unit: the Android runtime''s unit');
+  Check(Tool('search_code', '{"text":"TComboBox = class","scope":"library"}') and Has('StdCtrls.pas'),
+    'search_code library: the Android runtime');
+  Check(Tool('save_files', '{}') or Has('None of these'), 'save_files after the Android program');
+  Check(Tool('open_project', '{"path":' + JPath(FDir + 'Project1.dpr') + '}') and (ActiveProject <> nil) and
+    SameText(KitProjectFile(ActiveProject), FDir + 'Project1.dpr'), 'the scratch project active again');
 end;
 
 { A turn of the scripted backend's (an edit of Unit1.pas, allowed) told to the assistant's window as it happens: the

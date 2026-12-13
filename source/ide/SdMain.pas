@@ -436,6 +436,7 @@ type
     aBugReport: TAction;
     aReleaseNotes: TAction;
     aFeatures: TAction;
+    aAndroidGuide: TAction;
     aPaneLeft: TAction;
     aPaneFloat: TAction;
     aPaneRight: TAction;
@@ -864,6 +865,7 @@ type
     miHelpCOM: TMenuItem;
     miWinSDKSeparator: TMenuItem;
     HelpWinSDKItem: TMenuItem;
+    miAndroidGuide: TMenuItem;
     HelpProgGuideSeparater: TMenuItem;
     HelpAboutSeparator: TMenuItem;
     HelpAboutItem: TMenuItem;
@@ -1516,7 +1518,10 @@ type
     FGroup: TSdProjectGroup; // the project group: its projects loaded, FProject the active one; the packages beside it
     FNewProjectMode: TOpenMode; // Add New Project: the project New Items makes joins the group
     FDebugProject: TSdProject; // the project whose program the debug session runs (nil: none, an attach)
+    FDeployProject: TSdProject; // an Android Run's project while it compiles: DeployToDevice follows the compile ...
+    FDeployDebug: Boolean;      // ... the program waits for the debugger
     FCIProject: TSdProject; // the project code insight is configured for (the page shown's)
+    FPaletteAndroid: Boolean; // the palette offers the Android runtime's components only (UpdatePaletteFilter)
     FBuildHost: TSdBuildHost; // what the compiles take from the IDE: its pages, forms, unsaved resources
     FBuilder: TSdBuilder; // the compiles (SdBuildRun): FCompiler, FScratch and FUnitCache are its
     FCompiler: TSdCompiler;
@@ -1701,7 +1706,7 @@ type
     function AskNewProject(const Kind, Ext: string; var FileName, ProjName: string): Boolean;
     function AskSaveName(const Title, Filter, DefaultExt: string; var FileName: string): Boolean;
     function AskProjectFile(Groups: Boolean; out FileName: string): Boolean;
-    procedure NewApplication(const FileName: string);
+    procedure NewApplication(const FileName: string; Platform: TSdPlatform = spWin32);
 {$IFDEF RAD6}
     { File | New | C++Builder Application: the .bpr, WinMain and one form unit }
     procedure NewCppApplication(const FileName: string);
@@ -2043,7 +2048,7 @@ type
     procedure BuildConfigExecute(Sender: TObject);
     procedure ActivateBuildConfigOf(P: TSdProject; const Name: string);
     procedure BuildConfigChanged;
-    procedure OpenNewProject(const FileName: string);
+    procedure OpenNewProject(const FileName: string; Platform: TSdPlatform = spWin32);
     procedure ShowBuildConfigs(P: TSdProject);
     function BuildAllConfigsOf(P: TSdProject): Boolean;
     { breakpoints are kept per project (the settings' Breakpoints:<project file>): a breakpoint
@@ -2116,6 +2121,8 @@ type
     procedure LoadCompTemplates;
     procedure CreateCompTemplate;
     function RunWithoutDebugging: Boolean;
+    function RunOnDevice(Debug: Boolean): Boolean;
+    function DeployToDevice: Boolean;
     { debugger callbacks }
     procedure DebugLocation(const FileName: string; Line: Integer);
     procedure DebugDeclaredTypes(const FileName: string; Line: Integer; Exprs, Types: TStrings;
@@ -2265,8 +2272,9 @@ type
     function ReleaseNotesFile: string;
     { Help | Release Notes: they on their Preview tab at this version's heading }
     procedure OpenReleaseNotes;
-    { Help | D6 Studio in a Nutshell: FEATURES.md beside the EXE on its Preview tab }
-    procedure OpenFeatures;
+    { a guide Setup installs beside the EXE on its Preview tab: Help | D6 Studio in a Nutshell (FEATURES.md),
+      Help | Android Programs with D6 Studio (ANDROID.md) }
+    procedure OpenGuide(const Name: string);
     { a file Setup installs beside the EXE is not there: an error box that says so }
     procedure ReportMissingFile(const FileName: string);
     { Help | Create Bug Report: bugreport.txt of the crash log, opened in the editor }
@@ -2365,6 +2373,7 @@ type
     procedure SetProjectSourceOf(P: TSdProject; const Source: string);
     procedure RefreshProjectTree;
     procedure ConfigureCodeInsight;
+    procedure UpdatePaletteFilter(P: TSdProject);
     procedure GetComponentClasses(Classes, Pages: TStrings);
     procedure LoadImportInfo(ActiveX: Boolean; var Info: TImportTLBInfo; Pages, Added: TStrings);
     procedure SaveImportInfo(ActiveX: Boolean; const Info: TImportTLBInfo; Added: TStrings; Chosen: Boolean);
@@ -2416,7 +2425,7 @@ var
 implementation
 
 uses
-  ShlObj, WindowsEx, SdDbgTD32, SdCompInfoDlg, SdNewItemsDlg, SdNewThreadDlg, SdCppNew, SdCppSrc,
+  ShlObj, WindowsEx, SdDbgTD32, SdDroidBuild, SdDroidForms, SdCompInfoDlg, SdNewItemsDlg, SdNewThreadDlg, SdCppNew, SdCppSrc,
   SdCppPackages, SdTarget,
   SdPrintDlg, SdPasLex, SdDfmText, SdWatchEditDlg, TypInfo, FileCtrl, CommCtrl, PropertyCategories,
   SdFormatter, SdFormatterOptions, ToolsAPI, SdOtaModules, SdOtaServices,
@@ -2431,8 +2440,11 @@ type
   TIdeBuildHost = class(TSdBuildHost)
   private
     FMain: TAppBuilder;
+    FPasswords: TStringList;       // the keystores' passwords given in this session: path=password
   public
     constructor Create(Main: TAppBuilder);
+    destructor Destroy; override;
+    function KeystorePassword(const Keystore: string; out Password: WideString): Boolean; override;
     procedure HeldFiles(Files: TStrings); override;
     function Holds(const FileName: string): Boolean; override;
     function HeldText(const FileName: string; out E: TSdEncoding): string; override;
@@ -2441,7 +2453,8 @@ type
     function HeldBytes(const FileName: string): string; override;
     function HeldForm(const FileName: string): string; override;
     function UnsavedRes(const ProjectFile: string; Warnings: TStrings): string; override;
-    function RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string): Boolean; override;
+    function RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string; Work: TCompileWork = nil): Boolean;
+      override;
     procedure Busy(On: Boolean); override;
     procedure Note(const Line: string); override;
   end;
@@ -2611,6 +2624,9 @@ type
     function StudioProposeRename(const FileName, Source: string; Pos: Integer; const NewName: string;
       out Summary, Problem: string): Boolean; override;
     function StudioStartTests(const ProjectFile, Test: string; out Problem: string): Boolean; override;
+    function StudioAndroidProject(const ProjectFile: string): TSdProject; override;
+    function StudioCheckAndroid(P: TSdProject; Messages: TStrings; out Summary: string): Boolean; override;
+    function StudioRunAndroid(Debug: Boolean; Lines: TStrings): Boolean; override;
     function StudioTestsDone: Boolean; override;
     procedure StudioTestResults(Results: TStrings; out Summary: string); override;
     function StudioFromEditor(const FileName, S: string): string; override;
@@ -3052,6 +3068,41 @@ end;
 function TOtaMainHost.StudioStartTests(const ProjectFile, Test: string; out Problem: string): Boolean;
 begin
   Result := FMain.FTests.StartForExpert(ProjectFile, Test, Problem);
+end;
+
+function TOtaMainHost.StudioAndroidProject(const ProjectFile: string): TSdProject;
+begin
+  if ProjectFile = '' then
+    Result := FMain.FProject
+  else
+  begin
+    Result := FMain.ProjectOfFile(ProjectFile);
+    if (Result <> nil) and not SameText(Result.FileName, ProjectFile) then
+      Result := nil;
+  end;
+  if not IsAndroid(Result) then
+    Result := nil;
+end;
+
+function TOtaMainHost.StudioCheckAndroid(P: TSdProject; Messages: TStrings; out Summary: string): Boolean;
+var
+  Job: TSdBuildJob;
+begin
+  Job := TSdBuildJob.Create(FMain.FBuilder, P);
+  try
+    Result := Job.CheckAndroid(Messages, Summary);
+  finally
+    Job.Free;
+  end;
+end;
+
+function TOtaMainHost.StudioRunAndroid(Debug: Boolean; Lines: TStrings): Boolean;
+var
+  I: Integer;
+begin
+  Result := FMain.RunOnDevice(Debug);
+  for I := 0 to FMain.FCompiler.MessageCount - 1 do
+    Lines.Add(FMain.FCompiler.Messages[I].Text);
 end;
 
 function TOtaMainHost.StudioTestsDone: Boolean;
@@ -6876,15 +6927,15 @@ begin
     ReportMissingFile(Notes);
 end;
 
-procedure TAppBuilder.OpenFeatures;
+procedure TAppBuilder.OpenGuide(const Name: string);
 var
-  Features: string;
+  FileName: string;
 begin
-  Features := InstalledDocument('FEATURES.md');
-  if FileExistsU(Features) then
-    OpenPreview(Features, '')
+  FileName := InstalledDocument(Name);
+  if FileExistsU(FileName) then
+    OpenPreview(FileName, '')
   else
-    ReportMissingFile(Features);
+    ReportMissingFile(FileName);
 end;
 
 procedure TAppBuilder.ReportMissingFile(const FileName: string);
@@ -7251,6 +7302,7 @@ var
   It: TPaletteItem;
   Pt: TPoint;
   Done: Boolean;
+  Dv: TDbgVar;
 
   { the modifiers of an argument: c = Ctrl, s = Shift, a = Alt }
   function ShiftOf(const Mods: string): TShiftState;
@@ -7563,6 +7615,36 @@ begin
       Names.Free;
     end;
   end
+  else if Verb = 'evaluate' then // evaluate <file> <expr>: Evaluate/Modify's value of expr ('error: ' and why)
+  begin
+    Names := TStringList.Create;
+    try
+      if FDebug.DialogEvaluate(A2, Dv, S) then
+        Names.Text := Dv.Value
+      else
+        Names.Text := 'error: ' + S;
+      Names.SaveToFile(A1);
+    finally
+      Names.Free;
+    end;
+  end
+  else if Verb = 'modify' then // modify <expr>=<value>: Evaluate/Modify's Modify (5: refused)
+  begin
+    P := Pos('=', Arg);
+    if (P = 0) or not FDebug.ModifyValue(Trim(Copy(Arg, 1, P - 1)), Trim(Copy(Arg, P + 1, MaxInt)), S) then
+      FTestResult := 5;
+  end
+  else if Verb = 'bpprops' then // bpprops <pass count> <condition>: the last breakpoint's, as its Properties dialog
+  begin // sets them (3: no breakpoint)
+    if FDebug.BreakpointCount = 0 then
+      FTestResult := 3
+    else
+    begin
+      FDebug.Breakpoint(FDebug.BreakpointCount - 1).PassCount := StrToIntDef(A1, 0);
+      FDebug.Breakpoint(FDebug.BreakpointCount - 1).Condition := A2;
+      FDebug.BreakpointsChanged;
+    end;
+  end
   else if Verb = 'writedlg' then // writedlg <dialog> <file>: the dialog as laid out, as .dfm text
     WriteDialogText(A1, A2)
   else if Verb = 'paste' then // paste <file>: form text into the designer, as Paste
@@ -7577,6 +7659,8 @@ begin
   end
   else if Verb = 'newapp' then // newapp <file.dpr>: File | New | Application without
     NewApplication(Arg) // its Save dialog
+  else if Verb = 'newandroidapp' then // newandroidapp <file.dpr>: New Items' Android
+    NewApplication(Arg, spAndroid) // Application without its Save dialog
   else if Verb = 'addnewapp' then // addnewapp <file.dpr>: Project | Add New Project's
   begin // Application without New Items and its Save dialog
     FNewProjectMode := omAddToGroup;
@@ -15698,6 +15782,34 @@ begin
   { completion's names of the units on the paths: read while the IDE is idle, before the first list wants them }
   if Changed and (P <> nil) then
     SweepUnitIndex(P.FileName);
+  UpdatePaletteFilter(P);
+end;
+
+{ the palette of the forms of project P (the page shown's): an Android program's offers only the components its
+  runtime has }
+procedure TAppBuilder.UpdatePaletteFilter(P: TSdProject);
+var
+  Android, Changed: Boolean;
+  L: TStringList;
+begin
+  Android := IsAndroid(P);
+  if Android = FPaletteAndroid then
+    Exit;
+  FPaletteAndroid := Android;
+  if Android then
+  begin
+    L := TStringList.Create;
+    try
+      AndroidComponentClasses(AndroidRtlDir, L);
+      Changed := SetPaletteOnly(L);
+    finally
+      L.Free;
+    end;
+  end
+  else
+    Changed := SetPaletteOnly(nil);
+  if Changed then
+    FPalette.PaletteChanged;
 end;
 
 { the Code Lens counts and the completion index of project P (nil: none) in use: kept from when its files were
@@ -16316,19 +16428,19 @@ begin
   Result := FMain.FRes.Unsaved(ProjectFile, Warnings);
 end;
 
-function TIdeBuildHost.RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string): Boolean;
+function TIdeBuildHost.RunCompiler(Job: TSdBuildJob; const Dcc, Args, WorkDir: string; Work: TCompileWork): Boolean;
 begin
   if EnvOptions.ShowCompilerProgress then
     { Delphi's "Compiling" dialog; before a run, in a batch of compiles and after any compile with Auto close on
       successful compile, it closes by itself when all went well }
     Result := CompileWithProgress(FMain, Job.Builder.Compiler, Job.Project.FileName, Job.ConfigText, Dcc, Args, WorkDir,
       Job.Project.SearchPathList, Job.ForDebug or Job.ForRun or (FMain.FCompileBatch > 0) or FMain.FCompileNoWait or
-      EnvOptions.AutoCloseCompilerProgress)
+      EnvOptions.AutoCloseCompilerProgress, Work)
   else
   begin
     Busy(True);
     try
-      Result := inherited RunCompiler(Job, Dcc, Args, WorkDir);
+      Result := inherited RunCompiler(Job, Dcc, Args, WorkDir, Work);
     finally
       Busy(False);
     end;
@@ -16346,6 +16458,40 @@ end;
 procedure TIdeBuildHost.Note(const Line: string);
 begin
   FMain.AddMessage(Line, nil);
+end;
+
+destructor TIdeBuildHost.Destroy;
+begin
+  FPasswords.Free;
+  inherited Destroy;
+end;
+
+{ the environment's password, else the one given for the keystore in this session, else asked for: kept in memory
+  only, never written }
+function TIdeBuildHost.KeystorePassword(const Keystore: string; out Password: WideString): Boolean;
+var
+  S: string;
+  I: Integer;
+begin
+  Result := inherited KeystorePassword(Keystore, Password);
+  if Result then Exit;
+  if FPasswords = nil then
+  begin
+    FPasswords := TStringList.Create;
+    FPasswords.CaseSensitive := False;
+  end;
+  I := FPasswords.IndexOfName(Keystore);
+  if I >= 0 then S := ValueFromIndex(FPasswords, I)
+  else
+  begin
+    S := '';
+    if not InputSecret(FMain, 'Keystore Password', 'Password of ' + ExtractFileName(Keystore) + ':', S) or
+      (S = '') then
+      Exit;
+    FPasswords.Values[Keystore] := S;
+  end;
+  Password := UTF8Decode(S);
+  Result := True;
 end;
 
 function TAppBuilder.FirstNameOf(const FileName: string; const Names: array of string): Integer;
@@ -16657,6 +16803,9 @@ begin
     { Apply Code Changes' shadow build; Run's compile gives the program its room for it }
     Job.ShadowDir := FEnc.ShadowDir;
     Job.EncRoom := True;
+    { an Android Run: the package deployed in the compile's dialog }
+    if (FDeployProject = P) and (P.Platform = spAndroid) then
+      Job.AfterBuild := DeployToDevice;
     if not Job.Start(Err, Status) then
     begin
       Refuse(Err, Status);
@@ -17390,6 +17539,11 @@ var
   P: TSdProject;
 begin
   Result := False;
+  if IsAndroid(FProject) then
+  begin
+    Result := RunOnDevice(DebuggerOptions.Integrated);
+    Exit;
+  end;
   if (FProject = nil) or not RunTarget(Host) then
     Exit;
   { Debugger Options | Integrated debugging off: the program runs on its own }
@@ -19141,8 +19295,9 @@ begin
 end;
 
 { File | New | Application at FileName (the project is closed already): the .dpr, a form unit and
-  the project's .res; the project is opened }
-procedure TAppBuilder.NewApplication(const FileName: string);
+  the project's .res; the project is opened, for Platform (New Items' Android Application: Android, the .res's
+  icon its launcher icon) }
+procedure TAppBuilder.NewApplication(const FileName: string; Platform: TSdPlatform);
 var
   Dir, ProjName, UnitName, FormName, Def, Pas, Dfm, Cls, Src: string;
   E: TSdEncoding;
@@ -19171,7 +19326,7 @@ begin
   begin
     FormName := 'Form1';
     WriteFileU(Dir + UnitName + '.pas', NewFormUnitSource(UnitName, 'Form1'));
-    WriteFileU(Dir + UnitName + '.dfm', FormFileText(NewFormDfm('Form1'))); // New forms as text
+    WriteFileU(Dir + UnitName + '.dfm', FormFileText(NewFormDfm('Form1', Platform = spAndroid))); // New forms as text
   end;
   FFormMapStale := True;
   Src := NewApplicationSource(ProjName, UnitName, FormName);
@@ -19180,7 +19335,7 @@ begin
     DprRenameCreateForm(Src, '', FormName, Cls, FormName);
   WriteFileU(Dir + ProjName + '.dpr', Src);
   NewProjectRes(Dir + ProjName + '.dpr');
-  OpenNewProject(Dir + ProjName + '.dpr');
+  OpenNewProject(Dir + ProjName + '.dpr', Platform);
 end;
 
 {$IFDEF RAD6}
@@ -19387,6 +19542,9 @@ begin
 {$ENDIF}
       nkApplication:
         ActNewApp(FileNewVclApplicationCommand);
+      nkAndroidApplication:
+        if AskNewProject('Android Application', 'dpr', N, TName) then
+          NewApplication(N, spAndroid);
       nkConsole:
         ActNewConsole(aNewConsole);
       nkPackage:
@@ -19838,7 +19996,7 @@ begin
   begin
     RootName := UniqueRootName('Form');
     Code := NewFormUnitSource(UnitName, RootName);
-    Dfm := NewFormDfm(RootName);
+    Dfm := NewFormDfm(RootName, IsAndroid(FProject));
     Comment := RootName;
   end;
   AddFormUnit(Src, UnitName, RootName, Code, Dfm, Comment, Sender <> FileNewVclFrameCommand);
@@ -22776,10 +22934,10 @@ begin
 end;
 
 { a project File | New made (New Application, a project of one file, a project template of the
-  repository), opened as FNewProjectMode says; its Target Windows written into its .dof
+  repository), opened as FNewProjectMode says, for Platform; its Target Windows written into its .dof
   (TSdProject.InitNewProject); with Environment Options | Preferences | New projects get Debug and Release
   configurations it gets them }
-procedure TAppBuilder.OpenNewProject(const FileName: string);
+procedure TAppBuilder.OpenNewProject(const FileName: string; Platform: TSdPlatform);
 var
   P: TSdProject;
 begin
@@ -22788,6 +22946,8 @@ begin
   if P = nil then
     Exit;
   try
+    if Platform <> spWin32 then
+      P.SetPlatform(Platform);
     P.InitNewProject;
     if EnvOptions.NewProjectConfigs then
       AddDebugAndRelease(P);
@@ -22795,8 +22955,11 @@ begin
     on E: EInOutError do
       OptionsNotSaved(Self, E);
   end;
-  if EnvOptions.NewProjectConfigs then
+  { the code insight of the platform's units, its program's name at the project and in the title bar }
+  if EnvOptions.NewProjectConfigs or (Platform <> spWin32) then
     BuildConfigChanged;
+  if Platform <> spWin32 then
+    UpdateCaption;
 end;
 
 { Build All Configurations - of the Project menu (the active project) and of the Project Manager (the
@@ -23461,11 +23624,98 @@ var
   Process: THandle;
 begin
   Result := False;
+  if IsAndroid(FProject) then
+  begin
+    Result := RunOnDevice(False);
+    Exit;
+  end;
   if (FProject = nil) or not RunTarget(Exe) or not DoCompile(False, False, False, True) then
     Exit;
   Result := StartProgram(FProject, Exe, Process);
   if Process <> 0 then
     CloseHandle(Process);
+end;
+
+{ an Android project's Run: its package built and deployed in the compile's dialog (DeployToDevice, the job's
+  AfterBuild) }
+function TAppBuilder.RunOnDevice(Debug: Boolean): Boolean;
+var
+  P: TSdProject;
+begin
+  P := FProject;
+  Result := False;
+  if P = nil then
+    Exit;
+  FDeployProject := P;
+  FDeployDebug := Debug;
+  try
+    Result := DoCompile(False, Debug, False, True) and (FProject = P);
+  finally
+    FDeployProject := nil;
+  end;
+end;
+
+{ an Android Run's steps after its compile, in the Compiling dialog: the package installed on the device adb reaches,
+  its activity started - Debug: waiting for the debugger, whose session attaches (TDebugController.RunAndroid);
+  adb's lines are the compile's messages, a command that fails fails it; Cancel stops it between the steps }
+function TAppBuilder.DeployToDevice: Boolean;
+var
+  P: TSdProject;
+  Adb, Dir: string;
+  Commands, Titles, One, Lines, Dirs: TStringList;
+  I: Integer;
+begin
+  Result := False;
+  P := FDeployProject;
+  Dir := FolderArg(P.Dir);
+  Commands := TStringList.Create;
+  Titles := TStringList.Create;
+  One := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    Adb := AdbExe;
+    if Adb = '' then
+    begin
+      Lines.Add('Fatal: Android''s adb.exe was found neither on the PATH nor in the Android SDK''s platform-tools: ' +
+        'install Android''s platform tools to run the program on a device (the package is ' + P.ExeName + ')');
+      FCompiler.Append(Lines, Dir);
+      Exit;
+    end;
+    AdbRunCommands(Adb, P.ExeName, AndroidPackage(P), FDeployDebug, Commands, Titles);
+    for I := 0 to Commands.Count - 1 do
+    begin
+      if not FCompiler.Stage('Deploying:', Titles[I]) then
+        Exit;
+      One.Clear;
+      One.Add(Commands[I]);
+      if not FCompiler.RunCommands('Run on device', One, Dir, Lines) then
+      begin
+        FCompiler.Append(Lines, Dir);
+        Exit;
+      end;
+    end;
+    FCompiler.Append(Lines, Dir);
+    if not FDeployDebug then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if not FCompiler.Stage('Deploying:', 'Attaching the debugger') then
+      Exit;
+    FDebugProject := P;
+    Dirs := TStringList.Create;
+    try
+      SourceSearchDirs(P, Dirs);
+      Result := FDebug.RunAndroid(Adb, AndroidPackage(P), ExtractFileName(P.ExeName), Dirs);
+    finally
+      Dirs.Free;
+    end;
+  finally
+    Lines.Free;
+    One.Free;
+    Titles.Free;
+    Commands.Free;
+  end;
 end;
 
 procedure TAppBuilder.ActRun(Sender: TObject);
@@ -23481,7 +23731,7 @@ begin
   FCpuStepping := FDebug.Paused and FCpuView.DisasmFocused;
   { Edit and Continue: the code changed while the program stands applied before it runs or steps (Debugger Options |
     Apply code changes before run or step) }
-  if FDebug.Paused and DebuggerOptions.ApplyOnRun and ((Sender = RunRunCommand) or (Sender = RunStepOverCommand) or
+  if FDebug.Paused and not FDebug.DroidActive and DebuggerOptions.ApplyOnRun and ((Sender = RunRunCommand) or (Sender = RunStepOverCommand) or
     (Sender = RunTraceIntoCommand) or (Sender = RunTraceToSourceCommand) or (Sender = RunGotoCursorCommand) or
     (Sender = RunUntilReturnCommand)) and FEnc.CodeChanged and not FEnc.Apply(True) then
     Exit;
@@ -23955,7 +24205,9 @@ begin
   else if Sender = aReleaseNotes then
     OpenReleaseNotes
   else if Sender = aFeatures then
-    OpenFeatures;
+    OpenGuide('FEATURES.md')
+  else if Sender = aAndroidGuide then
+    OpenGuide('ANDROID.md');
 end;
 
 { Edit | Format Source (Ctrl+D) and Project | Format Project Sources }

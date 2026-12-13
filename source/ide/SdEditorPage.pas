@@ -5542,9 +5542,9 @@ begin
   UnusedTimer.Enabled := False;
   if not ErrorsWanted or not (EditorOptions.FadeUnused or EditorOptions.Inspections) or not FEditor.Shown or
     (FErrorsVersion <> FTextVersion) or (FErrorCount > 0) then Exit;
-  { Delphi's own units are left alone: nil when code insight cannot read it }
+  { the platform's own units are left alone: nil when code insight cannot read it }
   R := nil;
-  if EditorOptions.FadeUnused then R := FindUnusedIn(Snapshot, nil, DelphiRoot);
+  if EditorOptions.FadeUnused then R := FindUnusedIn(Snapshot, nil, Snapshot.CI.StdDir);
   FUnused.Free;
   FUnused := R;
   FInspect.Free;

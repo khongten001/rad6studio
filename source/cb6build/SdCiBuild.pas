@@ -47,7 +47,7 @@ type
     Make: Boolean;                // only what changed (dcc32's make); else everything (-B)
     Config: string;               // the build configuration ('' each project's active one)
     AllConfigs: Boolean;          // every configuration of each project
-    Platform: string;             // the target platform, Win32 or Win64 ('' each project's own)
+    Platform: string;             // the target platform, Win32, Win64 or Android ('' each project's own)
     Tests: Boolean;               // the DUnit tests of the test projects run after their build
     Coverage: Boolean;            // ... with the coverage of the project's other units
     JUnit, Cobertura: string;     // the reports' files ('' none)
@@ -121,7 +121,7 @@ begin
   CiWrite('  -make              compile only what changed (default: build everything)');
   CiWrite('  -config <name>     build the configuration <name> of each project (default: its active one)');
   CiWrite('  -all-configs       build every configuration of each project');
-  CiWrite('  -platform <p>      build for Win32 or Win64 (default: each project''s target platform)');
+  CiWrite('  -platform <p>      build for Win32, Win64 or Android (default: each project''s target platform)');
   CiWrite('  -tests             run the DUnit tests of the test projects after their build');
   CiWrite('  -coverage          ... and measure the coverage of their projects'' other units');
   CiWrite('  -junit <file>      write the test results as JUnit XML (runs the tests)');
@@ -143,6 +143,7 @@ var
   A, Name: string;
   F: TCiFormat;
   Found: Boolean;
+  Plat: TSdPlatform;
 
   function Value(out S: string): Boolean;
   begin
@@ -185,12 +186,10 @@ begin
       else if Name = 'platform' then
       begin
         if not Value(Opt.Platform) then Exit;
-        if SameText(Opt.Platform, PlatformNames[spWin32]) then Opt.Platform := PlatformNames[spWin32]
-        else if SameText(Opt.Platform, PlatformNames[spWin64]) then
-          Opt.Platform := PlatformNames[spWin64]
+        if PlatformByName(Opt.Platform, Plat) then Opt.Platform := PlatformNames[Plat]
         else
         begin
-          CiWrite('cb6build: unknown platform ' + Opt.Platform + ' (Win32 or Win64)', True);
+          CiWrite('cb6build: unknown platform ' + Opt.Platform + ' (Win32, Win64 or Android)', True);
           Exit;
         end;
       end
@@ -435,6 +434,7 @@ var
   Active, Name, Host: string;
   I, Total, Failed, Errors, Skipped: Integer;
   Run: TCiTestRun;
+  Plat: TSdPlatform;
 begin
   Result := ExitOk;
   P := TSdProject.Create;
@@ -456,8 +456,7 @@ begin
     KeepFile(Kept, ChangeFileExt(P.FileName, '.res'));
     try
       { -platform: the project built for it, its .dof written back afterwards as every other change }
-      if Opt.Platform = PlatformNames[spWin64] then P.SetPlatform(spWin64)
-      else if Opt.Platform = PlatformNames[spWin32] then P.SetPlatform(spWin32);
+      if PlatformByName(Opt.Platform, Plat) then P.SetPlatform(Plat);
       Active := ActiveBuildConfig(P);
       if Opt.AllConfigs then BuildConfigNames(P, Configs)
       else if Opt.Config <> '' then

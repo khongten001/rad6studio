@@ -68,7 +68,7 @@ const
 implementation
 
 uses
-  SysUtils, ToolsAPI, AiText, AiCore, AiIde, AiCommands, AiCodeTools;
+  SysUtils, ToolsAPI, AiText, AiCore, AiIde, AiCommands, AiCodeTools, AiStudioTools;
 
 const
   { the names looked for in each folder, in this order }
@@ -153,6 +153,17 @@ begin
       'anonymous methods and no Unicode string type: string is AnsiString. Use what Delphi 6''s RTL and VCL ' +
       'provide, and what the project''s own units provide.');
     {$ENDIF}
+    if AndroidRuntimeFolder <> '' then
+      L.Add('- An Android project (Project | Options | Application, platform Android) is compiled by D6 Studio''s own ' +
+        'Android compiler, not by dcc32: Delphi 7 Pascal without asm, pointers and pointer arithmetic (^, @, ' +
+        'Pointer, PChar arithmetic), absolute, untyped var or const parameters, GetMem / FreeMem, Move / FillChar on ' +
+        'structured types, variant records'' overlay, Variant and goto, and without the Windows API. Its units are ' +
+        'D6 Studio''s Android runtime in ' + AndroidRuntimeFolder + ' - System, SysUtils, Classes, Contnrs, Math, ' +
+        'StrUtils, DateUtils, IniFiles, Graphics, Controls, StdCtrls, ExtCtrls, Menus, Forms, Dialogs (the VCL''s ' +
+        'names on Android''s views) and AndroidApi -, not Delphi''s RTL and VCL: before you use a class, routine or ' +
+        'property there, find it in those units (find_unit, read_file, search_code), as they hold less than Delphi''s. ' +
+        'compile_project, build_project and run_program work on it as on any project; run_program installs it on the ' +
+        'Android device and starts it there, under the debugger with debug true.');
     L.Add('- Source files use CR LF line ends. Keep the style of the code around a change: indentation, naming, ' +
       'comments.');
     L.Add('- The project''s options (folders, search path, conditional defines, compiler switches, warnings, ' +

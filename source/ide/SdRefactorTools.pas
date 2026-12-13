@@ -620,7 +620,7 @@ begin
   Stays := TStringList.Create;
   try
     if not CleanUsesTarget(R, CodeInsight, P.FileName, P.GetSource, FRefFiles, Items, Kept, Error, nil,
-      DelphiRoot) then Exit;
+      CodeInsight.StdDir) then Exit;
     { what goes and moves checked; what stays for a reason unchecked, to take anyway }
     for I := 0 to Items.Count - 1 do
     begin

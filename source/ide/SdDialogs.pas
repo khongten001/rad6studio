@@ -192,6 +192,8 @@ function InputDialog(AOwner: TComponent; const ACaption, Prompt: string; var Val
   Check: TInputCheck = nil): Boolean;
 { ... with Unicode text (a WideString property) }
 function InputDialogWide(AOwner: TComponent; const ACaption, Prompt: string; var Value: WideString): Boolean;
+{ a password, its characters hidden }
+function InputSecret(AOwner: TComponent; const ACaption, Prompt: string; var Value: string): Boolean;
 function ListDialog(AOwner: TComponent; const ACaption: string; Items: TStrings; var Index: Integer): Boolean;
 { component classes to choose one from (the list dialog, each row with its class's palette icon): Classes' lines
   are the rows, their objects the classes; the class chosen by the button OKCaption, nil when none. OKCaption '':
@@ -234,10 +236,10 @@ procedure WriteDialogText(const Which, FileName: string);
 { Runs the compiler behind Delphi's "Compiling" dialog (Environment Options | Preferences |
   Show compiler progress). AutoClose: the dialog closes by itself after a successful compile
   (Run); otherwise it waits for Close. NoLines: the compiler reports no positions (a C++Builder
-  make). Suffix follows the project's file (the compile's platform and configuration).
-  Returns the compiler's result. }
+  make). Suffix follows the project's file (the compile's platform and configuration). Work: a
+  compile in this process (the Android compiler) in place of Dcc32's. Returns the compiler's result. }
 function CompileWithProgress(AOwner: TComponent; Compiler: TSdCompiler; const ProjectFile, Suffix, Dcc32, Args,
-  WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean = False): Boolean;
+  WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean = False; Work: TCompileWork = nil): Boolean;
 
 { Delphi 6's dialogs of the main window's commands }
 function AlignDialog(AOwner: TComponent; var H, V: Integer): Boolean;
@@ -1444,6 +1446,11 @@ begin
   Result := TInputDlg.ExecuteWide(AOwner, ACaption, Prompt, Value);
 end;
 
+function InputSecret(AOwner: TComponent; const ACaption, Prompt: string; var Value: string): Boolean;
+begin
+  Result := TInputDlg.ExecuteSecret(AOwner, ACaption, Prompt, Value);
+end;
+
 function InputDialog(AOwner: TComponent; const ACaption, Prompt: string; var Value: string;
   Check: TInputCheck): Boolean;
 begin
@@ -1538,10 +1545,10 @@ begin
 end;
 
 function CompileWithProgress(AOwner: TComponent; Compiler: TSdCompiler; const ProjectFile, Suffix, Dcc32, Args,
-  WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean): Boolean;
+  WorkDir, SearchPath: string; AutoClose: Boolean; NoLines: Boolean; Work: TCompileWork): Boolean;
 begin
   Result := TCompileDlg.Execute(AOwner, Compiler, ProjectFile, Suffix, Dcc32, Args, WorkDir, SearchPath,
-    AutoClose, NoLines);
+    AutoClose, NoLines, Work);
 end;
 
 

@@ -911,16 +911,16 @@ The model in the status line is the one of the next message. Click it to choose 
 | list_project_files, read_file, search_code, list_folder | Read the project's files and folders; an open file from its editor. search_code finds plain text or a regular expression, also in every folder of the library and browsing paths | No |
 | list_packages | Lists the design packages installed in the IDE and the components each registers | No |
 | find_component | Follows a component class to its unit, that unit's source, its package, its palette page and its ancestors | No |
-| find_unit | Finds a unit's source - or its compiled unit - by its name, on the project's search path, the library path, the browsing path and in Delphi's Source | No |
+| find_unit | Finds a unit's source - or its compiled unit - by its name, on the project's search path, the library path, the browsing path and in Delphi's Source; for an Android program, in its folders and the Android runtime | No |
 | open_file | Shows a file at a line in the Code editor | No |
 | edit_file, insert_text | Change text in the editor, which shows the change | Yes |
 | create_file | Creates a file, optionally added to the project. Not a project or form file: new_project and new_module make those | Yes |
 | save_files | Saves files with unsaved changes; the project's afterSave hooks run for them | Yes |
 | remember | Adds a note to the Notes of the project's AGENTS.md or your own | Yes |
 | use_skill | Reads one of your skills | No |
-| compile_project | Compiles the project with unsaved changes into a scratch folder and lists the messages in the Messages view; a project file that is not open is compiled from disk | No |
-| build_project | Builds the project into its own output folder, as Project\|Compile or Project\|Build | Yes |
-| run_program | Builds and runs the program, on its own or under the integrated debugger (Run\|Run) | Yes |
+| compile_project | Compiles the project with unsaved changes into a scratch folder and lists the messages in the Messages view; a project file that is not open is compiled from disk. An Android program is compiled by D6 Studio's Android compiler | No |
+| build_project | Builds the project into its own output folder, as Project\|Compile or Project\|Build; an Android program into its package (.apk) | Yes |
+| run_program | Builds and runs the program, on its own or under the integrated debugger (Run\|Run). An Android program is installed on the device and started there, as Run does | Yes |
 | run_command | Runs a command line with cmd.exe and gives back its exit code and output | Yes, unless your rules allow it; never when they deny it |
 | The project's tools | The tools of the settings files, each a command line with parameters | Only when the tool says so; never when the deny lists deny it |
 | web_search | Searches the web with the provider's own search (Claude, OpenAI) | No |
@@ -951,6 +951,8 @@ The model in the status line is the one of the next message. Click it to choose 
 The last five work with D6 Studio's code insight, Error Insight, refactorings and Test Explorer; in Delphi 6's IDE the AI Assistant has no such tools.
 
 `compile_project` never writes the project's own output: it compiles into a folder under `%TEMP%\D7AiHarness`. `build_project` and `run_program` build with the IDE, into the project's output folder.
+
+For an Android program the AI Assistant knows D6 Studio's Android compiler and its runtime: it compiles the program with that compiler, looks up units and classes in the runtime's units, and `run_program` installs the program on the device and starts it, under the debugger too, where `debug_state`, `debug_evaluate` and `debug_control` work as for a Windows program. An Android program runs as the active project only.
 
 Note: The git tools read the files on disk, not the unsaved changes in the editor. They need Git for Windows: the git.exe of **Git executable** in Settings, else the one on the PATH or in Git for Windows' folder.
 

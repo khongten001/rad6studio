@@ -59,6 +59,47 @@ type
   { the structured types with members }
   TPasBodyKind = (bkClass, bkObject, bkInterface, bkDispInterface);
   TPasKeywords = set of TKeyword;
+
+  { The syntax tree Parse builds: a node per construct, by the tokens it spans. What a node does not
+    hold as a child - names, operators, reserved words, directives - are its tokens between its children.
+    An expression (pnExpr) is its operands with the operators between them, precedence not applied. }
+  TPasNodeKind = (pnNone,
+    { the file }
+    pnUnit, pnProgram, pnPackage, pnUses, pnUnitRef, pnInterface, pnImplementation, pnInitialization,
+    pnFinalization, pnBlock,
+    { declarations: a constant (untyped: an expression; typed: a type, then its value), a resource string, a
+      type, variables, a routine or method (its parameters, its result type, its local declarations, its body), a
+      parameter group (its type, its default), labels, exports }
+    pnConst, pnResStr, pnTypeDecl, pnVar, pnRoutine, pnParams, pnParam, pnLabels, pnExports,
+    { types }
+    pnTypeName, pnSubrange, pnEnum, pnEnumItem, pnSetType, pnArrayType, pnRecordType, pnField, pnVariant,
+    pnClassType, pnClassRef, pnObjectType, pnInterfaceType, pnHeritage, pnProperty, pnProcType, pnPointerType,
+    pnStringType, pnFileType, pnOpenArray,
+    { typed constants: a record's '(Field: Value; ...)', an array's '(Value, ...)', one field's value }
+    pnRecordValue, pnArrayValue, pnFieldValue,
+    { expressions: a designator is its first name (or inherited, string, file) and its parts - a member, an
+      index, a dereference, a call with its arguments }
+    pnExpr, pnNumber, pnString, pnDesig, pnMember, pnIndex, pnDeref, pnCall, pnArg, pnNil, pnNot, pnUnary,
+    pnAddr, pnParen, pnSetCons, pnRange,
+    { statements: an assignment or a call (pnSimple: a designator, then an expression after ':='); if: conditions
+      and statements in turn, an else's statement last; case: the selector, its items (labels, a statement), an
+      else; for: the variable, the bounds, the statement; try: its statements, then except (handlers or
+      statements) or finally }
+    pnCompound, pnSimple, pnIf, pnCase, pnCaseItem, pnElse, pnFor, pnWhile, pnRepeat, pnWith, pnTry, pnExcept,
+    pnFinally, pnOn, pnRaise, pnGoto, pnAsm, pnEmpty, pnLabeled);
+
+  TPasNode = record
+    Kind: TPasNodeKind;
+    First, Last: Integer;          // its tokens; Last < First: none
+    Parent, Child, Next: Integer;  // -1: none
+    LastChild: Integer;
+  end;
+
+  { a directive the lexer does not act on, before token Token }
+  TPasDirective = record
+    Name, Arg: string;
+    Token: Integer;
+  end;
   { a step of the parse: an item of a list, a declaration of a section }
   TPasStep = procedure of object;
 
@@ -74,6 +115,7 @@ type
     FOnInclude: TLexIncludeEvent;
     FIncFailed: Boolean;
     FIncSkipAt: Integer;         // the first token after an include file that was not read (MaxInt: none)
+    FMethodArg: Integer;         // the token of New's or Dispose's constructor or destructor: a name of the pointee's type
     FLocal: Integer;             // the depth of routine bodies
     FDepth: Integer;             // the depth of the recursion
     FResynced: Boolean;
@@ -81,6 +123,14 @@ type
     FErrMsg: string;
     FCommentAt, FCommentLen: Integer;   // a comment the text ends in (-1: none)
     FReachedEnd: Boolean;
+    FTreeOn: Boolean;            // Parse: build the tree, keep the tokens
+    FStack: array of Integer;
+    FTop: Integer;
+    procedure Open(K: TPasNodeKind);
+    procedure Close;
+    procedure Retag(K: TPasNodeKind);
+    procedure LexDirective(const Name, Arg: string);
+    procedure ResStrBody;
     function GetIncludeMissed: Boolean;
     procedure Tokenize(Defines: TStrings);
     function LexInclude(const IncName: string; var Text: string): Boolean;
@@ -217,6 +267,11 @@ type
     ErrorCount: Integer;
     Names: TPasNames;      // in source order
     NameCount: Integer;
+    { the tree of Parse, node 0 the file; the tokens, kept until the next Check or Parse }
+    Nodes: array of TPasNode;
+    NodeCount: Integer;
+    Directives: array of TPasDirective;
+    DirectiveCount: Integer;
     { checks Source (a unit, program, library or package) with conditional compilation applied
       (Defines; OnInclude reads include files, nil: an include is skipped); WantNames: fill Names }
     procedure Check(const Source: string; Defines: TStrings; OnInclude: TLexIncludeEvent; WantNames: Boolean);
@@ -225,6 +280,14 @@ type
     property ReachedEnd: Boolean read FReachedEnd;
     { an include file of the last check was not read: no error after its place is reported }
     property IncludeMissed: Boolean read GetIncludeMissed;
+    destructor Destroy; override;
+    { Check, building the tree: True when the text has no error and was parsed to its end }
+    function Parse(const Source: string; Defines: TStrings; OnInclude: TLexIncludeEvent): Boolean;
+    function TokenCount: Integer;
+    function Token(I: Integer): PToken;
+    function TokenStr(I: Integer): string;
+    { the directive Name right before token Tok, its argument; False: none }
+    function DirectiveAt(Tok: Integer; const Name: string; out Arg: string): Boolean;
   end;
 
 implementation
@@ -263,12 +326,17 @@ begin
   FOnInclude := OnInclude;
   FSource := Source;
   FIncSkipAt := MaxInt;
+  FMethodArg := -1;
   FResynced := False;
   FLocal := 0;
   FDepth := 0;
   FCommentAt := -1;
   FReachedEnd := False;
   FN := 0;
+  NodeCount := 0;
+  DirectiveCount := 0;
+  FTop := 0;
+  FreeAndNil(FLexer);
   try
     try
       Tokenize(Defines);
@@ -278,10 +346,110 @@ begin
       // nothing leaves the check
     end;
   finally
-    FreeAndNil(FLexer);
-    FSource := '';
+    if not FTreeOn then
+    begin
+      FreeAndNil(FLexer);
+      FSource := '';
+    end;
     FOnInclude := nil;
   end;
+end;
+
+destructor TPasCheck.Destroy;
+begin
+  FLexer.Free;
+  inherited;
+end;
+
+function TPasCheck.Parse(const Source: string; Defines: TStrings; OnInclude: TLexIncludeEvent): Boolean;
+begin
+  FTreeOn := True;
+  try
+    Check(Source, Defines, OnInclude, False);
+  finally
+    FTreeOn := False;
+  end;
+  Result := (ErrorCount = 0) and FReachedEnd;
+end;
+
+function TPasCheck.TokenCount: Integer;
+begin
+  Result := FN;
+end;
+
+function TPasCheck.Token(I: Integer): PToken;
+begin
+  Result := @FToks[I];
+end;
+
+function TPasCheck.TokenStr(I: Integer): string;
+begin
+  SetString(Result, FToks[I].Ptr, FToks[I].PLen);
+end;
+
+function TPasCheck.DirectiveAt(Tok: Integer; const Name: string; out Arg: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := DirectiveCount - 1 downto 0 do
+    if (Directives[I].Token = Tok) and (Directives[I].Name = Name) then
+    begin
+      Arg := Directives[I].Arg;
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+procedure TPasCheck.LexDirective(const Name, Arg: string);
+begin
+  if DirectiveCount = Length(Directives) then SetLength(Directives, DirectiveCount * 2 + 8);
+  Directives[DirectiveCount].Name := Name;
+  Directives[DirectiveCount].Arg := Arg;
+  Directives[DirectiveCount].Token := FN;
+  Inc(DirectiveCount);
+end;
+
+{ the tree: a node opened at the current token, a child of the one open; closed at the token before the current
+  one. Nothing without Parse. }
+procedure TPasCheck.Open(K: TPasNodeKind);
+var
+  P: Integer;
+begin
+  if not FTreeOn then Exit;
+  if NodeCount = Length(Nodes) then SetLength(Nodes, NodeCount * 2 + 256);
+  with Nodes[NodeCount] do
+  begin
+    Kind := K;
+    First := FI;
+    Last := FI - 1;
+    Child := -1;
+    Next := -1;
+    LastChild := -1;
+    if FTop > 0 then Parent := FStack[FTop - 1] else Parent := -1;
+  end;
+  P := Nodes[NodeCount].Parent;
+  if P >= 0 then
+  begin
+    if Nodes[P].LastChild < 0 then Nodes[P].Child := NodeCount else Nodes[Nodes[P].LastChild].Next := NodeCount;
+    Nodes[P].LastChild := NodeCount;
+  end;
+  if FTop = Length(FStack) then SetLength(FStack, FTop * 2 + 64);
+  FStack[FTop] := NodeCount;
+  Inc(FTop);
+  Inc(NodeCount);
+end;
+
+procedure TPasCheck.Close;
+begin
+  if not FTreeOn or (FTop = 0) then Exit;
+  Dec(FTop);
+  Nodes[FStack[FTop]].Last := FI - 1;
+end;
+
+procedure TPasCheck.Retag(K: TPasNodeKind);
+begin
+  if FTreeOn and (FTop > 0) then Nodes[FStack[FTop - 1]].Kind := K;
 end;
 
 { every token of the text, with conditional compilation applied and the include files read; the
@@ -293,6 +461,7 @@ begin
   FLexer.AutoAsm := True;
   FLexer.AddDefines(Defines);
   FLexer.OnInclude := LexInclude;
+  if FTreeOn then FLexer.OnDirective := LexDirective;
   if Length(FToks) < 1024 then SetLength(FToks, 1024);
   repeat
     FIncFailed := False;
@@ -669,7 +838,7 @@ end;
 
 procedure TPasCheck.AddName(J: Integer; Use: TPasNameUse);
 begin
-  if not FWantNames or (FToks[J].Len = 0) or FToks[J].Uncertain or (J >= FIncSkipAt) then Exit;
+  if not FWantNames or (FToks[J].Len = 0) or FToks[J].Uncertain or (J >= FIncSkipAt) or (J = FMethodArg) then Exit;
   if NameCount >= Length(Names) then SetLength(Names, NameCount * 2 + 256);
   Names[NameCount].Start := FToks[J].Start;
   Names[NameCount].Len := FToks[J].Len;
@@ -787,12 +956,14 @@ end;
 { a type named by an identifier, qualified or not }
 procedure TPasCheck.TypeRef;
 begin
+  Open(pnTypeName);
   NameRef(nuName);
   while IsSym(syDot) do
   begin
     Next;
     MemberName;
   end;
+  Close;
 end;
 
 { the name a heading declares: an identifier, dotted names accepted }
@@ -809,6 +980,7 @@ end;
 { a unit of a uses or contains clause, with its file }
 procedure TPasCheck.UnitItem;
 begin
+  Open(pnUnitRef);
   DeclName;
   if IsKw(kwIn) then
   begin
@@ -816,6 +988,7 @@ begin
     if T.Kind <> tkString then Expected('string constant');
     Next;
   end;
+  Close;
 end;
 
 procedure TPasCheck.ExprItem;
@@ -826,12 +999,14 @@ end;
 { a value or a range of values: a case label, a variant's label, a set's element }
 procedure TPasCheck.RangeItem;
 begin
+  Open(pnRange);
   Expr(True);
   if IsSym(syDotDot) then
   begin
     Next;
     Expr(True);
   end;
+  Close;
 end;
 
 { a label: a name or a number }
@@ -863,41 +1038,54 @@ end;
 
 procedure TPasCheck.UnitFile;
 begin
+  Open(pnUnit);
   Next;
   DeclName;
   Hints;
   ExpectSemicolon;
   ExpectKw(kwInterface);
+  Open(pnInterface);
   if IsKw(kwUses) then UsesClause;
   DeclList(dpInterface);
+  Close;
   // the compiler passes over an 'end' here
   if IsKw(kwEnd) then Next;
   ExpectKw(kwImplementation);
+  Open(pnImplementation);
   if IsKw(kwUses) then UsesClause;
   DeclList(dpImplementation);
+  Close;
   if IsKw(kwBegin) then
   begin
     Next;
+    Open(pnInitialization);
     StmtList([kwEnd], kwEnd);
+    Close;
   end
   else
   begin
     if IsKw(kwInitialization) then
     begin
       Next;
+      Open(pnInitialization);
       StmtList([kwFinalization, kwEnd], kwEnd);
+      Close;
     end;
     if IsKw(kwFinalization) then
     begin
       Next;
+      Open(pnFinalization);
       StmtList([kwEnd], kwEnd);
+      Close;
     end;
   end;
   FileEnd;
+  Close;
 end;
 
 procedure TPasCheck.ProgramFile;
 begin
+  Open(pnProgram);
   if IsKw(kwProgram) or IsKw(kwLibrary) then
   begin
     Next;
@@ -916,19 +1104,24 @@ begin
   if IsKw(kwBegin) then
   begin
     Next;
+    Open(pnBlock);
     StmtList([kwEnd], kwEnd);
+    Close;
   end;
   FileEnd;
+  Close;
 end;
 
 procedure TPasCheck.PackageFile;
 begin
+  Open(pnPackage);
   Next;
   DeclName;
   ExpectSemicolon;
   if IsDir(dvRequires) then ListSection(DeclName);
   if IsDir(dvContains) then ListSection(UnitItem);
   FileEnd;
+  Close;
 end;
 
 { the 'end.' of a file: what follows it is not read }
@@ -940,10 +1133,12 @@ end;
 
 procedure TPasCheck.UsesClause;
 begin
+  Open(pnUses);
   Next;
   CommaList(UnitItem);
   if not IsSym(sySemicolon) then Expected(''','' or '';''');
   Next;
+  Close;
 end;
 
 { platform, deprecated, library after a declaration }
@@ -1004,8 +1199,18 @@ begin
     kwType: Section(TypeDecl);
     kwVar, kwThreadvar: Section(VarDecl);
     kwProcedure, kwFunction, kwConstructor, kwDestructor, kwClass: RoutineDecl(Place);
-    kwLabel: ListSection(LabelItem);
-    kwExports: ListSection(ExportItem);
+    kwLabel:
+      begin
+        Open(pnLabels);
+        ListSection(LabelItem);
+        Close;
+      end;
+    kwExports:
+      begin
+        Open(pnExports);
+        ListSection(ExportItem);
+        Close;
+      end;
   else
     Result := False;
   end;
@@ -1032,20 +1237,29 @@ end;
 { a constant: Name = Value, or Name: Type = Value }
 procedure TPasCheck.ConstDecl;
 begin
+  Open(pnConst);
   if not SymAt(1, syColon) then
+    ResStrBody
+  else
   begin
-    ResStrDecl;
-    Exit;
+    ExpectIdent;
+    Next;
+    ParseType;
+    ExpectSym(syEqual, '''=''');
+    TypedConstValue;
+    Hints;
   end;
-  ExpectIdent;
-  Next;
-  ParseType;
-  ExpectSym(syEqual, '''=''');
-  TypedConstValue;
-  Hints;
+  Close;
 end;
 
 procedure TPasCheck.ResStrDecl;
+begin
+  Open(pnResStr);
+  ResStrBody;
+  Close;
+end;
+
+procedure TPasCheck.ResStrBody;
 begin
   ExpectIdent;
   ExpectSym(syEqual, '''=''');
@@ -1055,15 +1269,18 @@ end;
 
 procedure TPasCheck.TypeDecl;
 begin
+  Open(pnTypeDecl);
   ExpectIdent;
   ExpectSym(syEqual, '''=''');
   if IsKw(kwType) then Next;
   ParseType;
   if (FToks[FI - 1].Kind = tkKeyword) and (FToks[FI - 1].Keyword = kwEnd) then HintsOnly else Hints;
+  Close;
 end;
 
 procedure TPasCheck.VarDecl;
 begin
+  Open(pnVar);
   IdentList;
   ParseType;
   Hints;
@@ -1078,6 +1295,7 @@ begin
     TypedConstValue;
   end;
   HintsOnly;
+  Close;
 end;
 
 procedure TPasCheck.ExportItem;
@@ -1110,6 +1328,7 @@ var
   IsFunc, HasBody: Boolean;
 begin
   Enter;
+  Open(pnRoutine);
   if IsKw(kwClass) then
   begin
     Next;
@@ -1130,6 +1349,7 @@ begin
       ExpectSym(syEqual, '''=''');
       ExpectIdent;
       ExpectSemicolon;
+      Close;
       Dec(FDepth);
       Exit;
     end;
@@ -1167,6 +1387,7 @@ begin
     Dec(FLocal);
     ExpectSemicolon;
   end;
+  Close;
   Dec(FDepth);
 end;
 
@@ -1245,13 +1466,16 @@ procedure TPasCheck.ParamList(Close: TSymbolId);
 var
   Modified: Boolean;
 begin
+  Open(pnParams);
   Next;
   if IsSym(Close) then
   begin
     Next;
+    Self.Close;
     Exit;
   end;
   repeat
+    Open(pnParam);
     Modified := IsKw(kwVar) or IsKw(kwConst) or (IsDir(dvOut) and IdentAt(1));
     if Modified then Next;
     CommaList(ExpectIdent);
@@ -1267,32 +1491,55 @@ begin
     end
     else if not Modified then
       Fail('Missing parameter type');
+    Self.Close;
     if not IsSym(sySemicolon) then Break;
     Next;
   until False;
   if not IsSym(Close) then
     if Close = syRParen then Expected(''';'', '')'' or ''=''') else Expected(''';'', '']'' or ''=''');
   Next;
+  Self.Close;
 end;
 
 procedure TPasCheck.ParamType;
 begin
   if IsKw(kwArray) then
   begin
+    Open(pnOpenArray);
     Next;
     ExpectKw(kwOf);
     if IsKw(kwConst) then
+      Next
+    else if IsKw(kwFile) then
     begin
+      Open(pnTypeName);
       Next;
-      Exit;
-    end;
-  end;
-  if IsKw(kwString) or IsKw(kwFile) then Next else TypeRef;
+      Close;
+    end
+    else
+      ResultType;
+    Close;
+  end
+  else if IsKw(kwFile) then
+  begin
+    Open(pnTypeName);
+    Next;
+    Close;
+  end
+  else
+    ResultType;
 end;
 
 procedure TPasCheck.ResultType;
 begin
-  if IsKw(kwString) then Next else TypeRef;
+  if IsKw(kwString) then
+  begin
+    Open(pnTypeName);
+    Next;
+    Close;
+  end
+  else
+    TypeRef;
 end;
 
 { the value of a typed constant or an initialised variable: an expression, a record's fields
@@ -1304,22 +1551,28 @@ begin
     Expr(True)
   else if IdentAt(1) and SymAt(2, syColon) then
   begin
+    Open(pnRecordValue);
     Next;
     repeat
       if IsSym(syRParen) then Break;
+      Open(pnFieldValue);
       ExpectIdent;
       ExpectSym(syColon, ''':''');
       TypedConstValue;
+      Close;
       if not IsSym(sySemicolon) then Break;
       Next;
     until False;
     ExpectSym(syRParen, ''')''');
+    Close;
   end
   else
   begin
+    Open(pnArrayValue);
     Next;
     if not IsSym(syRParen) then CommaList(TypedConstValue);
     ExpectSym(syRParen, ''')''');
+    Close;
     // a value in parentheses may go on as an expression: (1 + 2) * 3
     Postfix;
     while IsBinOp(True) do
@@ -1350,18 +1603,22 @@ begin
         kwArray: ArrayType;
         kwSet:
           begin
+            Open(pnSetType);
             Next;
             ExpectKw(kwOf);
             OrdinalType;
+            Close;
           end;
         kwFile:
           begin
+            Open(pnFileType);
             Next;
             if IsKw(kwOf) then
             begin
               Next;
               ParseType;
             end;
+            Close;
           end;
         kwRecord: RecordType;
         kwClass: ClassType;
@@ -1370,6 +1627,7 @@ begin
         kwProcedure, kwFunction: ProcType;
         kwString:
           begin
+            Open(pnStringType);
             Next;
             if IsSym(syLBracket) then
             begin
@@ -1377,6 +1635,7 @@ begin
               Expr(True);
               ExpectSym(syRBracket, ''']''');
             end;
+            Close;
           end;
         kwNot, kwNil, kwInherited:
           SubrangeOrRef;
@@ -1388,8 +1647,10 @@ begin
         syLParen: EnumType;
         syCaret:
           begin
+            Open(pnPointerType);
             Next;
             ResultType;
+            Close;
           end;
         syMinus, syPlus, syAt, syLBracket:
           SubrangeOrRef;
@@ -1417,6 +1678,7 @@ var
   Simple: Boolean;
 begin
   A := FI;
+  Open(pnSubrange);
   Expr(False);
   if IsSym(syDotDot) then
   begin
@@ -1437,28 +1699,35 @@ begin
       Inc(J);
     end;
     if not Simple then Expected('''..''');
+    Retag(pnTypeName);
   end;
+  Close;
 end;
 
 procedure TPasCheck.EnumType;
 begin
+  Open(pnEnum);
   Next;
   CommaList(EnumItem);
   ExpectSym(syRParen, ''','' or '')''');
+  Close;
 end;
 
 procedure TPasCheck.EnumItem;
 begin
+  Open(pnEnumItem);
   ExpectIdent;
   if IsSym(syEqual) then
   begin
     Next;
     Expr(False);
   end;
+  Close;
 end;
 
 procedure TPasCheck.ArrayType;
 begin
+  Open(pnArrayType);
   Next;
   if IsSym(syLBracket) then
   begin
@@ -1467,14 +1736,18 @@ begin
     ExpectSym(syRBracket, ''']''');
   end;
   ExpectKw(kwOf);
-  if IsKw(kwConst) then Next else ParseType;
+  { array of const only as a parameter's type (ParamType): elsewhere dcc32's "Type expected but 'CONST' found" }
+  ParseType;
+  Close;
 end;
 
 procedure TPasCheck.RecordType;
 begin
+  Open(pnRecordType);
   Next;
   FieldList(False);
   ExpectKw(kwEnd);
+  Close;
 end;
 
 { the fields of a record, or of a variant in parentheses, and its variant part }
@@ -1488,6 +1761,7 @@ end;
   variant (InParens) may leave out }
 procedure TPasCheck.FieldDecl(InParens: Boolean);
 begin
+  Open(pnField);
   IdentList;
   ParseType;
   HintsOnly;
@@ -1495,11 +1769,13 @@ begin
     Next
   else if not (IsKw(kwEnd) or IsKw(kwCase) or (InParens and IsSym(syRParen))) then
     Expected(''';''');
+  Close;
 end;
 
 procedure TPasCheck.VariantPart;
 begin
   Enter;
+  Open(pnVariant);
   Next;
   if IsIdent and SymAt(1, syColon) then
   begin
@@ -1516,57 +1792,66 @@ begin
     ExpectSym(syRParen, ''')''');
     if IsSym(sySemicolon) then Next;
   until IsKw(kwEnd) or IsSym(syRParen) or (T.Kind = tkEOF);
+  Close;
   Dec(FDepth);
 end;
 
 { the ancestor in parentheses - a class's interfaces too (Several) }
 procedure TPasCheck.Heritage(Several: Boolean);
 begin
+  Open(pnHeritage);
   Next;
   if Several then CommaList(TypeRef) else TypeRef;
   ExpectSym(syRParen, ''')''');
+  Close;
 end;
 
 procedure TPasCheck.ClassType;
 begin
+  Open(pnClassType);
   Next;
   if IsKw(kwOf) then
   begin
+    Retag(pnClassRef);
     Next;
     TypeRef;
-    Exit;
-  end;
-  if IsSym(sySemicolon) then Exit;   // a forward declaration
-  if IsSym(syLParen) then
+  end
+  else if not IsSym(sySemicolon) then   // else a forward declaration
   begin
-    Heritage(True);
-    if IsSym(sySemicolon) then Exit;   // TFoo = class(TBar);
+    if IsSym(syLParen) then Heritage(True);
+    if not IsSym(sySemicolon) then ClassBody(bkClass);   // else TFoo = class(TBar);
   end;
-  ClassBody(bkClass);
+  Close;
 end;
 
 procedure TPasCheck.ObjectType;
 begin
+  Open(pnObjectType);
   Next;
   if IsSym(syLParen) then Heritage(False);
   ClassBody(bkObject);
+  Close;
 end;
 
 procedure TPasCheck.InterfaceType;
 var
   Kind: TPasBodyKind;
 begin
+  Open(pnInterfaceType);
   if IsKw(kwDispinterface) then Kind := bkDispInterface else Kind := bkInterface;
   Next;
-  if IsSym(sySemicolon) then Exit;   // a forward declaration
-  if IsSym(syLParen) then Heritage(False);
-  if IsSym(syLBracket) then
+  if not IsSym(sySemicolon) then   // else a forward declaration
   begin
-    Next;
-    Expr(True);
-    ExpectSym(syRBracket, ''']''');
+    if IsSym(syLParen) then Heritage(False);
+    if IsSym(syLBracket) then
+    begin
+      Next;
+      Expr(True);
+      ExpectSym(syRBracket, ''']''');
+    end;
+    ClassBody(Kind);
   end;
-  ClassBody(Kind);
+  Close;
 end;
 
 { the members of a class, object or interface and their end; in a visibility section the fields
@@ -1608,6 +1893,7 @@ var
   Typed: Boolean;
   Access: Integer;
 begin
+  Open(pnProperty);
   Next;
   ExpectIdent;
   if IsSym(syLBracket) then ParamList(syRBracket);
@@ -1665,6 +1951,7 @@ begin
     Next;
     Next;
   end;
+  Close;
 end;
 
 { the field or method a property reads or writes }
@@ -1685,6 +1972,7 @@ var
   IsFunc: Boolean;
   N: PToken;
 begin
+  Open(pnProcType);
   IsFunc := IsKw(kwFunction);
   Next;
   if IsSym(syLParen) then ParamList(syRParen);
@@ -1713,6 +2001,7 @@ begin
     else
       Break;
   until False;
+  Close;
 end;
 
 { ---- expressions ---- }
@@ -1752,6 +2041,7 @@ end;
   relational operators too - not in a type, where '=' follows a typed constant's type }
 procedure TPasCheck.Expr(Rel: Boolean);
 begin
+  Open(pnExpr);
   Operand;
   while IsBinOp(Rel) do
   begin
@@ -1759,6 +2049,7 @@ begin
     Operand;
   end;
   CheckOperatorMissing;
+  Close;
 end;
 
 procedure TPasCheck.Operand;
@@ -1766,36 +2057,54 @@ begin
   Enter;
   case T.Kind of
     tkNumber:
-      Next;
+      begin
+        Open(pnNumber);
+        Next;
+        Close;
+      end;
     tkString:
       begin
+        Open(pnString);
         Next;
         StringTail;
+        Close;
       end;
     tkIdent:
       begin
+        Open(pnDesig);
         NameRef(nuName);
         Postfix;
+        Close;
       end;
     tkKeyword:
       case T.Keyword of
         kwNil:
-          Next;
+          begin
+            Open(pnNil);
+            Next;
+            Close;
+          end;
         kwNot:
           begin
+            Open(pnNot);
             Next;
             Operand;
+            Close;
           end;
         kwInherited:
           begin
+            Open(pnDesig);
             Next;
             if T.Kind = tkIdent then NameRef(nuInherited);
             Postfix;
+            Close;
           end;
         kwString, kwFile:
           begin
+            Open(pnDesig);
             Next;
             Postfix;
+            Close;
           end;
       else
         Expected('Expression');
@@ -1804,26 +2113,36 @@ begin
       case T.Symbol of
         syLParen:
           begin
+            Open(pnParen);
             Next;
             Expr(True);
             ExpectSym(syRParen, ''')''');
             ParenPostfix;
+            Close;
           end;
         syLBracket:
           SetConstructor;
         syAt:
           begin
+            Open(pnAddr);
             Next;
             if IsSym(syAt) then Next;
             Operand;
+            Close;
           end;
         syMinus, syPlus:
           begin
+            Open(pnUnary);
             Next;
             Operand;
+            Close;
           end;
         syCaret:
-          if ControlChar then StringTail else Expected('Expression');
+          begin
+            Open(pnString);
+            if ControlChar then StringTail else Expected('Expression');
+            Close;
+          end;
       else
         Expected('Expression');
       end;
@@ -1878,17 +2197,25 @@ begin
     case T.Symbol of
       syDot:
         begin
+          Open(pnMember);
           Next;
           MemberName;
+          Close;
         end;
       syLBracket:
         begin
+          Open(pnIndex);
           Next;
           CommaList(ExprItem);
           ExpectSym(syRBracket, ''']''');
+          Close;
         end;
       syCaret:
-        Next;
+        begin
+          Open(pnDeref);
+          Next;
+          Close;
+        end;
       syLParen:
         ArgList(WidthsCall);
     else
@@ -1917,21 +2244,34 @@ begin
 end;
 
 { a call's arguments: named ones of dispatch calls (Name := Value), field widths (X:10:2) when
-  Widths }
+  Widths; New's and Dispose's second one a constructor or destructor of the pointee's type (New(P, Init)), whose
+  name is not one of the scope's }
 procedure TPasCheck.ArgList(Widths: Boolean);
+var
+  P: PToken;
+  Methods: Boolean;
+  Arg: Integer;
 begin
+  P := @FToks[FI - 1];
+  Methods := (P.Kind = tkIdent) and (SameTextP(P.Ptr, P.PLen, 'NEW') or SameTextP(P.Ptr, P.PLen, 'DISPOSE'));
+  Arg := 0;
+  Open(pnCall);
   Next;
   if IsSym(syRParen) then
   begin
     Next;
+    Close;
     Exit;
   end;
   repeat
+    Open(pnArg);
     if IsIdent and SymAt(1, syAssign) then
     begin
       Next;
       Next;
     end;
+    if Methods and (Arg = 1) and IsIdent then FMethodArg := FI;
+    Inc(Arg);
     Expr(True);
     if Widths and IsSym(syColon) then
     begin
@@ -1943,17 +2283,21 @@ begin
         Expr(True);
       end;
     end;
+    Close;
     if not IsSym(syComma) then Break;
     Next;
   until False;
   ExpectSym(syRParen, ''')''');
+  Close;
 end;
 
 procedure TPasCheck.SetConstructor;
 begin
+  Open(pnSetCons);
   Next;
   if not IsSym(syRBracket) then CommaList(RangeItem);
   ExpectSym(syRBracket, ''']''');
+  Close;
 end;
 
 { ---- statements ---- }
@@ -1984,9 +2328,11 @@ begin
       if SymAt(1, syColon) then
       begin
         // a label
+        Open(pnLabeled);
         Next;
         Next;
         Statement;
+        Close;
       end
       else if T.Kind = tkIdent then
         SimpleStatement
@@ -2007,19 +2353,29 @@ begin
         kwRaise: RaiseStatement;
         kwGoto:
           begin
+            Open(pnGoto);
             Next;
             LabelItem;
+            Close;
           end;
         kwAsm: AsmBlock;
         kwInherited, kwString: SimpleStatement;
         kwNot, kwNil: ValueStatement;
-        kwEnd, kwElse, kwUntil, kwExcept, kwFinally: ;   // an empty statement
+        kwEnd, kwElse, kwUntil, kwExcept, kwFinally:   // an empty statement
+          begin
+            Open(pnEmpty);
+            Close;
+          end;
       else
         Expected('Statement');
       end;
     tkSymbol:
       case T.Symbol of
-        sySemicolon: ;
+        sySemicolon:
+          begin
+            Open(pnEmpty);
+            Close;
+          end;
         syLParen, syAt: SimpleStatement;
       else
         Expected('Statement');
@@ -2031,6 +2387,7 @@ end;
 { an assignment or a call: a designator, then ':=' and an expression or nothing }
 procedure TPasCheck.SimpleStatement;
 begin
+  Open(pnSimple);
   Operand;
   if IsSym(syAssign) then
   begin
@@ -2041,6 +2398,7 @@ begin
     Expected(''':=''')
   else if IsBinOp(True) then
     ExprStatement('');
+  Close;
 end;
 
 { an expression where a statement belongs, its first operand parsed (Typ: its type, '' not known):
@@ -2084,46 +2442,60 @@ end;
 
 procedure TPasCheck.Compound;
 begin
+  Open(pnCompound);
   Next;
   StmtList([kwEnd], kwEnd);
   Next;
+  Close;
 end;
 
 { if ... then ... else if ...: the chain of else-ifs without recursion }
 procedure TPasCheck.IfStatement;
 begin
+  Open(pnIf);
   repeat
     Next;
     Expr(True);
     if not IsKw(kwThen) then Expected('''THEN''');
     Next;
-    if not IsKw(kwElse) then Statement;
-    if not IsKw(kwElse) then Exit;
+    if not IsKw(kwElse) then
+      Statement
+    else
+    begin
+      Open(pnEmpty);
+      Close;
+    end;
+    if not IsKw(kwElse) then Break;
     Next;
     if not IsKw(kwIf) then
     begin
       Statement;
-      Exit;
+      Break;
     end;
   until False;
+  Close;
 end;
 
 procedure TPasCheck.CaseStatement;
 begin
+  Open(pnCase);
   Next;
   Expr(True);
   if not IsKw(kwOf) then Expected('''OF''');
   Next;
   repeat
+    Open(pnCaseItem);
     CommaList(RangeItem);
     if not IsSym(syColon) then Expected(''','' or '':''');
     Next;
     Statement;
+    Close;
     if not IsSym(sySemicolon) then Break;
     Next;
   until IsKw(kwElse) or IsKw(kwEnd);
   ElseEnd;
   Next;
+  Close;
 end;
 
 { the else part of a case statement or of exception handlers, and the end it comes to }
@@ -2131,45 +2503,57 @@ procedure TPasCheck.ElseEnd;
 begin
   if IsKw(kwElse) then
   begin
+    Open(pnElse);
     Next;
     StmtList([kwEnd], kwEnd);
+    Close;
   end;
   if not IsKw(kwEnd) then StatementEnd(kwEnd);
 end;
 
 procedure TPasCheck.ForStatement;
 begin
+  Open(pnFor);
   Next;
   if T.Kind = tkNumber then Fail('For loop control variable must be simple local variable');
+  Open(pnDesig);
   NameRef(nuName);
+  Close;
   ExpectSym(syAssign, ''':=''');
   Expr(True);
   if not (IsKw(kwTo) or IsKw(kwDownto)) then Expected('''TO''');
   Next;
   Expr(True);
   DoPart;
+  Close;
 end;
 
 procedure TPasCheck.WhileStatement;
 begin
+  Open(pnWhile);
   Next;
   Expr(True);
   DoPart;
+  Close;
 end;
 
 procedure TPasCheck.RepeatStatement;
 begin
+  Open(pnRepeat);
   Next;
   StmtList([kwUntil], kwUntil);
   Next;
   Expr(True);
+  Close;
 end;
 
 procedure TPasCheck.WithStatement;
 begin
+  Open(pnWith);
   Next;
   CommaList(ExprItem);
   DoPart;
+  Close;
 end;
 
 { 'do' and the statement after it }
@@ -2184,12 +2568,16 @@ procedure TPasCheck.TryStatement;
 var
   IsExcept: Boolean;
 begin
+  Open(pnTry);
   Next;
   StmtList([kwExcept, kwFinally], kwTry);
   IsExcept := IsKw(kwExcept);
   Next;
+  if IsExcept then Open(pnExcept) else Open(pnFinally);
   if IsExcept and IsDir(dvOn) and IdentAt(1) then Handlers else StmtList([kwEnd], kwEnd);
+  Close;
   ExpectKw(kwEnd);
+  Close;
 end;
 
 { the exception handlers 'on [E:] T do Statement' and their else part }
@@ -2197,6 +2585,7 @@ procedure TPasCheck.Handlers;
 begin
   repeat
     if not (IsDir(dvOn) and IdentAt(1)) then Expected('''END''');
+    Open(pnOn);
     Next;
     if IsIdent and SymAt(1, syColon) then
     begin
@@ -2205,6 +2594,7 @@ begin
     end;
     TypeRef;
     DoPart;
+    Close;
     if not IsSym(sySemicolon) then Break;
     Next;
   until IsKw(kwElse) or IsKw(kwEnd);
@@ -2213,23 +2603,29 @@ end;
 
 procedure TPasCheck.RaiseStatement;
 begin
+  Open(pnRaise);
   Next;
-  if IsSym(sySemicolon) or (T.Kind = tkEOF) or ((T.Kind = tkKeyword) and (T.Keyword in BlockEnds + [kwElse])) then
-    Exit;
-  Expr(True);
-  if IsDir(dvAt) then
+  if not (IsSym(sySemicolon) or (T.Kind = tkEOF) or
+    ((T.Kind = tkKeyword) and (T.Keyword in BlockEnds + [kwElse]))) then
   begin
-    Next;
     Expr(True);
+    if IsDir(dvAt) then
+    begin
+      Next;
+      Expr(True);
+    end;
   end;
+  Close;
 end;
 
 { asm ... end: the assembler is not checked }
 procedure TPasCheck.AsmBlock;
 begin
+  Open(pnAsm);
   Next;
   while T.InAsm and (T.Kind <> tkEOF) do Next;
   ExpectKw(kwEnd);
+  Close;
 end;
 
 end.

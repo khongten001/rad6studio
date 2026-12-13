@@ -7,6 +7,36 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [1.9.6.0] - 2026-12-13
+
+The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0).
+
+This port stays on the 1.9.6.x version, not 2.0.0.0. Android is complete on the **Delphi page** -
+RAD Studio opens, builds, runs and debugs Android programs from Delphi 6 Pascal exactly as D6 Studio
+does - but the **C++ page does not build Android yet**. 2.0.0.0 will be the family's version only
+when both pages do, so that the version does not promise Android for C++ projects before it is there.
+
+### Added
+
+- **Android programs (Delphi projects)**: *File | New | Other...* has *Android Application*, and
+  *Project | Options | Application*'s *Target platform* has *Android*. RAD Studio's own compiler
+  turns a Delphi 6 program and its units into Android's bytecode (DEX) and writes and signs the
+  package (`.apk`); it needs neither RAD Studio, nor Free Pascal, nor Android's SDK. `adb` installs
+  and starts the program on the device, and the integrated debugger attaches to it (breakpoints,
+  stepping, the Call Stack, watches, Evaluate/Modify). The *Android* tab of Editor Options'
+  Inspections page warns of what the compiler refuses. Setup installs the Android runtime's sources
+  into C++Builder 6's `Source\Android`, the guide `ANDROID.md` (*Help | Android Programs with RAD
+  Studio*) and the Android demo. C++ projects are unaffected: their *Target platform* is still Win32
+  or Win64 only.
+- **cb6build**: `-platform Android` builds the package as the IDE does; a release keystore's
+  password comes from the environment variable `D6BUILD_KEYSTORE_PASSWORD`.
+
+### Changed
+
+- The shared IDE changes of D6 Studio 1.9.6.0 come with this release - the Android subsystem, and
+  its changes to the form designer, code insight, the debugger and the AI Assistant. See
+  [RELEASE-NOTES.md](RELEASE-NOTES.md) and [source/FEATURES.md](source/FEATURES.md).
+
 ## [1.9.5.7] - 2026-12-13
 
 The shared source tree is D6 Studio 1.9.5.5's (d7studio 1.9.5.4).

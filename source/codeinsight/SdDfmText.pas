@@ -115,7 +115,7 @@ function JoinDfmRoot(const Header: string; Texts: TStrings; const Rest: string):
 implementation
 
 uses
-  Windows, SysUtils, Utf8Mode;
+  Windows, SysUtils, Utf8Mode, SdPasLex;
 
 const
   IdChars = ['A'..'Z', 'a'..'z', '0'..'9', '_'];
@@ -161,51 +161,14 @@ end;
 
 function DfmDecode(const Raw: string): WideString;
 var
-  P, L, Q, N: Integer;
-  Part: string;
+  Parts: TLiteralParts;
+  I: Integer;
 begin
   Result := '';
-  P := 1;
-  L := Length(Raw);
-  while P <= L do
-    case Raw[P] of
-      '''':
-        begin
-          Inc(P);
-          Part := '';
-          while P <= L do
-            if Raw[P] = '''' then
-            begin
-              if (P < L) and (Raw[P + 1] = '''') then
-              begin
-                Part := Part + '''';
-                Inc(P, 2);
-              end
-              else
-              begin
-                Inc(P);
-                Break;
-              end;
-            end
-            else
-            begin
-              Part := Part + Raw[P];
-              Inc(P);
-            end;
-          Result := Result + DfmTextWide(Part);
-        end;
-      '#':
-        begin
-          Q := P + 1;
-          if (Q <= L) and (Raw[Q] = '$') then Inc(Q);
-          while (Q <= L) and (Raw[Q] in ['0'..'9', 'A'..'F', 'a'..'f']) do Inc(Q);
-          N := StrToIntDef(Copy(Raw, P + 1, Q - P - 1), -1);
-          if (N >= 0) and (N <= $FFFF) then Result := Result + WideChar(N);
-          P := Q;
-        end;
-    else
-      Inc(P);                       // + and the white space between the parts
-    end;
+  Parts := LiteralParts(Raw);
+  for I := 0 to High(Parts) do
+    if Parts[I].Quoted then Result := Result + DfmTextWide(Parts[I].Text)
+    else if (Parts[I].Code >= 0) and (Parts[I].Code <= $FFFF) then Result := Result + WideChar(Parts[I].Code);
 end;
 
 function DfmQuote(const S: WideString): string;

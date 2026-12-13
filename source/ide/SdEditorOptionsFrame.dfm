@@ -1673,6 +1673,39 @@ object EditorOptionsFrame: TEditorOptionsFrame
             end
           end
         end
+        object tsInspAndroid: TTabSheet
+          Caption = 'Android'
+          object lblAndroidInspections: TLabel
+            Left = 9
+            Top = 9
+            Width = 594
+            Height = 45
+            AutoSize = False
+            Caption = 
+              'Code that RAD Studio''s Android compiler refuses, with the message its build would give. They a' +
+              're looked for while the active project''s target platform is Android, in the code an Android ' +
+              'build compiles; Code inspections above switches them off with the others.'
+            WordWrap = True
+          end
+          object gbInspAndroid: TGroupBox
+            Left = 9
+            Top = 60
+            Width = 594
+            Height = 45
+            Caption = ' Android '
+            TabOrder = 0
+            object cbInspDroidJumps: TCheckBox
+              Tag = 18
+              Left = 9
+              Top = 18
+              Width = 574
+              Height = 19
+              Caption = '&asm and exports'
+              TabOrder = 0
+            end
+
+          end
+        end
         object tsInspPatterns: TTabSheet
           Caption = 'Your Inspections'
           object lblPatternsNote: TLabel

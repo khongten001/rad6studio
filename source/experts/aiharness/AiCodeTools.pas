@@ -57,7 +57,8 @@ function ReadFileExcerpt(const F: string; Offset, Limit: Integer; out Text, Summ
 implementation
 
 uses
-  Windows, SysUtils, Contnrs, Masks, ToolsAPI, AiText, AiIde, AiRegex, AiCommandTools, AiPrompt, AiCommands;
+  Windows, SysUtils, Contnrs, Masks, ToolsAPI, AiText, AiIde, AiRegex, AiCommandTools, AiPrompt, AiCommands,
+  AiStudioTools;
 
 const
   DefaultReadLines = 2000;
@@ -492,7 +493,8 @@ begin
     'in their editor buffers. Use it to find declarations, the uses of an identifier, or where something is ' +
     'implemented. With scope "folder" it searches the Pascal files below a folder (e.g. Delphi''s Source or a ' +
     'library on the search path); with scope "library" those of every folder on the library path and the browsing ' +
-    'path - the installed components'' sources -, Delphi''s own folders only with include_delphi.';
+    'path - the installed components'' sources -, Delphi''s own folders only with include_delphi; for an Android ' +
+    'program (D6 Studio) the folder of its runtime units instead.';
 end;
 
 procedure TSearchTool.DefineInput(Schema: TJson);
@@ -650,7 +652,11 @@ begin
       { each folder a path names, not the folders below it }
       Folders := TStringList.Create;
       try
-        UnitFolders(nil, Input.Bool('include_delphi', False), Folders);
+        { an Android program's library is D6 Studio's runtime, which its compiler builds it with }
+        if (ActiveProject <> nil) and AndroidProjectFile(KitProjectFile(ActiveProject), F) then
+          Folders.Add(AndroidRuntimeFolder)
+        else
+          UnitFolders(nil, Input.Bool('include_delphi', False), Folders);
         for I := 0 to Folders.Count - 1 do FindFiles(Folders[I], Masks, Files, False);
       finally
         Folders.Free;

@@ -410,7 +410,7 @@ The misspelled words are listed in the [[search_results]] window, each as File(l
 
 In a unit without errors, D6 Studio draws faded what nothing uses:
 
-- units of the uses clauses that nothing needs (not Delphi 6's own units: its RTL, VCL and packages);
+- units of the uses clauses that nothing needs (not Delphi 6's own units - its RTL, VCL and packages - nor, in an Android project, the Android runtime's);
 - local variables that are never used, or only assigned;
 - private fields, methods and properties that nothing in the unit names;
 - routines of the implementation that nothing calls.
@@ -1231,11 +1231,11 @@ The page is unavailable when Windows has no spell checker: it needs Windows 8 or
 @see editor_options; code_inspections; quick_fixes
 @f1 TEditorOptionsFrame.tsInspections; TEditorOptionsFrame.tsInspGeneral
 
-Use the Inspections page of Editor Options to choose the warnings of [[code_inspections]]: code that compiles but is likely wrong or unclear. Its tabs: *General*, the checks below; *Win64*, the checks of code for 64-bit programs ([[ed_win64_inspections]]); *Your Inspections*, your structural patterns as inspections ([[ed_patterns]]).
+Use the Inspections page of Editor Options to choose the warnings of [[code_inspections]]: code that compiles but is likely wrong or unclear. Its tabs: *General*, the checks below; *Win64*, the checks of code for 64-bit programs ([[ed_win64_inspections]]); *Android*, the checks of code for Android programs ([[ed_android_inspections]]); *Your Inspections*, your structural patterns as inspections ([[ed_patterns]]).
 
 | Option | Description |
 |---|---|
-| Code inspections | Turns every inspection on or off, those of the three tabs. |
+| Code inspections | Turns every inspection on or off, those of the four tabs. |
 
 # Likely bugs
 
@@ -1284,6 +1284,18 @@ Use the Win64 tab of Editor Options' Inspections page to choose the warnings of 
 | Extended in a record (10 bytes in Delphi 6, 8 for Win64); Set8087CW | Warns of an `Extended` field, which changes the record's layout, and of `Set8087CW` and `Get8087CW`, which do nothing in a 64-bit program. |
 | A routine or value of the modernized RTL/VCL that RAD Studio does not have | Warns of a name such as `ScaleForDpi`, `GetControlDpi` or `PerMonitorDpiScaling`, which a Win64 build does not find, and names what RAD Studio has in its place. |
 
+@topic ed_android_inspections
+@title Android Inspections
+@where Tools|Editor Options|Inspections
+@keywords Android Inspections, Editor Options; Android, inspections; Android programs, warnings
+@see editor_options; ed_inspections; code_inspections; target_platform
+@f1 TEditorOptionsFrame.tsInspAndroid
+
+Use the Android tab of Editor Options' Inspections page to choose the warnings of code that D6 Studio's Android compiler refuses. Each warning says what the compiler's error would say, so you see it as you type rather than at the next build. They are looked for while the active project's [[target_platform]] is Android, and only in the code an Android build compiles: a part under `{$IFNDEF ANDROID}` is left alone. *Code inspections* above the tabs turns them off with the others.
+
+| Check box | When checked |
+|---|---|
+| asm and exports | Warns of `asm` blocks and routines and of an `exports` clause. |
 @topic code_templates_dialog
 @title Code Templates dialog box
 @where Tools|Editor Options|Source Options

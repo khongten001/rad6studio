@@ -108,7 +108,8 @@ function IdeBrowsingPath: string;
 function ProjectSearchPath(P: IOTAProject): string;
 { the folders a unit is looked for in, each once and existing, into L: P's folder and its search path (none for P
   nil), the library path, then the browsing path - the compiler's order, then the sources the IDE browses -; with
-  WithDelphi also those inside Delphi's own folder, else they are left out }
+  WithDelphi also those inside Delphi's own folder, else they are left out. An Android program's (D6 Studio's) are its
+  folder, its search path and D6 Studio's Android runtime, which its compiler builds it with instead of the library }
 procedure UnitFolders(P: IOTAProject; WithDelphi: Boolean; L: TStrings);
 { the command-line compiler of Platform: Delphi 6's dcc32; RAD Studio's dcc32 (Win32) or dcc64 (Win64); '' for another
   platform }
@@ -124,7 +125,8 @@ function ProjectOptionsOf(P: IOTAProject): IOTAProjectOptions;
 function OptionText(const Options: IOTAOptions; const Name: string): string;
 
 { the file a build of P writes: its program (.exe) or library (.dll) in its output folder, its
-  package (.bpl) in its package output folder (the IDE's when it names none); '' for no project }
+  package (.bpl) in its package output folder (the IDE's when it names none), an Android program's package (.apk, D7
+  Studio's); '' for no project }
 function ProjectOutputFile(P: IOTAProject): string;
 
 { the process the IDE's debugger runs (its current one); nil when it runs none }
@@ -144,7 +146,7 @@ procedure SetFileText(const FileName, Utf8: string; NewEncoding: TKitFileEncodin
 implementation
 
 uses
-  Variants, Messages, StdCtrls, ComCtrls, CommCtrl, ImgList, AiCompileCore, AiUI;
+  Variants, Messages, StdCtrls, ComCtrls, CommCtrl, ImgList, AiCompileCore, AiUI, AiStudioTools;
 
 {$I ..\kit\KitIde.inc}
 
@@ -643,7 +645,7 @@ end;
 procedure UnitFolders(P: IOTAProject; WithDelphi: Boolean; L: TStrings);
 var
   Parts: TStringList;
-  Root, S: string;
+  Root, S, Package: string;
   I: Integer;
 
   procedure AddFolder(const Folder: string);
@@ -667,6 +669,13 @@ begin
       AddFolder(ExtractFilePath(P.FileName));
       AiSplitList(ProjectSearchPath(P), Parts);
       for I := 0 to Parts.Count - 1 do AddFolder(Trim(Parts[I]));
+      if AndroidProjectFile(KitProjectFile(P), Package) then
+      begin
+        { D6 Studio's own units, wherever they lie }
+        Root := '';
+        AddFolder(AndroidRuntimeFolder);
+        Exit;
+      end;
     end;
     Parts.Clear;
     AiSplitList(IdeLibraryPath + ';' + IdeBrowsingPath, Parts);
@@ -755,7 +764,7 @@ var
   FromEditor, Modified: Boolean;
 begin
   Result := '';
-  if P = nil then Exit;
+  if (P = nil) or AndroidProjectFile(KitProjectFile(P), Result) then Exit;
   if SameText(ExtractFileExt(KitProjectFile(P)), '.dpk') then
   begin
     Ext := '.bpl';

@@ -19,6 +19,10 @@ uses
   SysUtils, Classes, Forms, StdCtrls, ExtCtrls, ActnList, SdDbgEval, SdDbgEngine;
 
 type
+  { Expr's value with calls and visualizers, as Evaluate shows it; Value given to Expr }
+  TEvalFunc = function(const Expr: string; out V: TDbgVar; out Err: string): Boolean of object;
+  TModifyFunc = function(const Expr, Value: string; out Err: string): Boolean of object;
+
   TEvalDlg = class(TForm)
     lblExpr: TLabel;
     lblResult: TLabel;
@@ -40,13 +44,14 @@ type
     procedure aModifyExecute(Sender: TObject);
     procedure ExprUpdate(Sender: TObject);
   private
-    FDebugger: TDebugger;
+    FEvaluate: TEvalFunc;
+    FModify: TModifyFunc;
     FOnModified: TNotifyEvent;
     FOnVisualize: TDbgVarsEvent;
   public
     { OnModified: a value of the program was changed (the debugger views show old values);
       OnVisualize: the IDE's part of the visualizers, on the result }
-    class procedure Execute(AOwner: TComponent; Debugger: TDebugger; const InitialExpr: string;
+    class procedure Execute(AOwner: TComponent; Evaluate: TEvalFunc; Modify: TModifyFunc; const InitialExpr: string;
       OnModified: TNotifyEvent; OnVisualize: TDbgVarsEvent);
   end;
 
@@ -77,7 +82,7 @@ var
   Err: string;
 begin
   if Trim(edExpr.Text) = '' then Exit;
-  if FDebugger.Evaluate(edExpr.Text, V, Err, True, True) then
+  if FEvaluate(edExpr.Text, V, Err) then
   begin
     CallVarsEvent(FOnVisualize, V);
     mmResult.Text := V.Value;
@@ -93,7 +98,7 @@ var
 begin
   if Trim(edExpr.Text) = '' then Exit;
   { with calls, as Evaluate: the expression is the one evaluated }
-  if FDebugger.Modify(edExpr.Text, edNewValue.Text, Err, True) then
+  if FModify(edExpr.Text, edNewValue.Text, Err) then
   begin
     aEvaluate.Execute;
     if Assigned(FOnModified) then FOnModified(Self);
@@ -102,14 +107,15 @@ begin
     mmResult.Text := Err;
 end;
 
-class procedure TEvalDlg.Execute(AOwner: TComponent; Debugger: TDebugger; const InitialExpr: string;
+class procedure TEvalDlg.Execute(AOwner: TComponent; Evaluate: TEvalFunc; Modify: TModifyFunc; const InitialExpr: string;
   OnModified: TNotifyEvent; OnVisualize: TDbgVarsEvent);
 var
   D: TEvalDlg;
 begin
   D := TEvalDlg.Create(AOwner);
   try
-    D.FDebugger := Debugger;
+    D.FEvaluate := Evaluate;
+    D.FModify := Modify;
     D.FOnModified := OnModified;
     D.FOnVisualize := OnVisualize;
     D.edExpr.Text := InitialExpr;

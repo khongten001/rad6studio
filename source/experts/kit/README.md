@@ -24,8 +24,9 @@ In RAD Studio a `WideChar` tested against a set of characters is compiled right,
 `KitStudio.inc` is a declaration alone, of no expert's unit names: the interface of D6 Studio's own services for
 its experts (`IKitStudioServices`: code insight, Error Insight, Rename into the Refactorings view, the Test
 Explorer; `IKitStudioEditor`: the code editor of the page shown, for an expert's inline completion - its events to the
-expert's `IKitEditorSink`, its text, caret, ghost text and what code insight knows of the caret). D6 Studio's
-`SdOtaStudio` implements both, the AI harness's `AiStudioTools` includes the file and finds each with
+expert's `IKitEditorSink`, its text, caret, ghost text and what code insight knows of the caret; `IKitStudioAndroid`:
+its Android programs - which project is one, a compile of it as a check, its Run on the device, the runtime's
+folder). D6 Studio's `SdOtaStudio` implements them, the AI harness's `AiStudioTools` includes the file and finds each with
 `Supports(BorlandIDEServices, ...)`; in Delphi 6's and RAD Studio's IDEs it leaves the services out and works on their
 editors through the Open Tools API instead (`AiEditorBridges`). Each GUID names its interface; a declaration may only grow
 at its end, and a new group of methods is a new interface, so that an older D6 Studio answers `Supports` with False

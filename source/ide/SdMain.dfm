@@ -14313,6 +14313,12 @@ object AppBuilder: TAppBuilder
       ImageIndex = 272
       OnExecute = ActTools
     end
+    object aAndroidGuide: TAction
+      Caption = 'Android &Programs with RAD Studio'
+      Hint = 'Show how RAD Studio builds, runs and debugs Android programs'
+      ImageIndex = 272
+      OnExecute = ActTools
+    end
     object aPaneLeft: TAction
       Category = 'Window'
       Caption = 'Dock &Left'
@@ -16291,6 +16297,9 @@ object AppBuilder: TAppBuilder
       end
       object HelpWinSDKItem: TMenuItem
         Action = HelpWinSDKCommand
+      end
+      object miAndroidGuide: TMenuItem
+        Action = aAndroidGuide
       end
       object HelpProgGuideSeparater: TMenuItem
         Caption = '-'

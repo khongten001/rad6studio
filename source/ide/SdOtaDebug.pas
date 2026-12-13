@@ -173,6 +173,7 @@ type
     FFrames: TDbgFrameArray;           // the call stack of the stand FFramesStand (Frames)
     FFramesStand: Integer;
     function Dbg: TDebugger;
+    function Sess: TDbgSession;
     function Paused: Boolean;
     function Select(out Old: TDbgInspection): Boolean;
     procedure Unselect(const Old: TDbgInspection);
@@ -242,7 +243,7 @@ type
     FThreadRefs: TInterfaceList;      // ... their references, in the same order
     FModules: TStringList;            // the modules seen (their paths; Objects: TSdOtaProcessModule) ...
     FModuleRefs: TInterfaceList;      // ... as IOTAProcessModule, in the same order
-    FSynced: Integer;                 // the time it stood (the engine's StandCount) whose threads and modules were taken
+    FSynced: Integer;                 // the time it stood (the session's StandCount) whose threads and modules were taken
     FStops: Integer;                  // the stop told to the current thread last ...
     FRunning: Boolean;                // ... and whether nrRunning was told since
     FCurrent: Cardinal;               // the current thread: the one that stopped last, or was chosen
@@ -299,6 +300,12 @@ var
 function SessionDbg(Session: Integer): TDebugger;
 begin
   if (Session = OtaSession) and SessionActive then Result := HostDbg else Result := nil;
+end;
+
+{ the program's session - the engine's or an Android program's - while session Session goes on; nil once it ended }
+function SessionOf(Session: Integer): TDbgSession;
+begin
+  if (Session = OtaSession) and SessionActive then Result := HostCtl.Session else Result := nil;
 end;
 
 { ---------------------------------------------------------------- TSdOtaBreakpoint }
@@ -784,20 +791,25 @@ begin
   Result := SessionDbg(FSession);
 end;
 
-function TSdOtaThread.Paused: Boolean;
+function TSdOtaThread.Sess: TDbgSession;
 begin
-  Result := (Dbg <> nil) and (Dbg.State = dsPaused);
+  Result := SessionOf(FSession);
 end;
 
-{ this thread the one the engine inspects for a moment; Old: what the IDE inspected - its thread,
-  frame and exception context -, which Unselect puts back }
+function TSdOtaThread.Paused: Boolean;
+begin
+  Result := (Sess <> nil) and (Sess.SessionState = dsPaused);
+end;
+
+{ this thread the one inspected for a moment; Old: what the IDE inspected - its thread, frame and exception
+  context -, which Unselect puts back (nothing when it is the thread inspected) }
 function TSdOtaThread.Select(out Old: TDbgInspection): Boolean;
 begin
   FillChar(Old, SizeOf(Old), 0);
   Result := Paused;
-  if not Result then Exit;
+  if not Result or (Sess.CurrentThreadId = FId) then Exit;
   Old := Dbg.SaveInspection;
-  if Old.ThreadId <> FId then Result := Dbg.SelectThread(FId);
+  Result := Dbg.SelectThread(FId);
 end;
 
 procedure TSdOtaThread.Unselect(const Old: TDbgInspection);
@@ -811,11 +823,11 @@ end;
 function TSdOtaThread.Frames(out F: TDbgFrameArray): Boolean;
 var
   Old: TDbgInspection;
-  D: TDebugger;
+  S: TDbgSession;
 begin
   F := nil;
-  D := Dbg;
-  if (D <> nil) and (D.State = dsPaused) and (D.StandCount = FFramesStand) then
+  S := Sess;
+  if Paused and (S.StandCount = FFramesStand) then
   begin
     F := FFrames;
     Result := Length(F) > 0;
@@ -824,12 +836,12 @@ begin
   Result := Select(Old);
   if not Result then Exit;
   try
-    Result := D.GetCallStack(F);
+    Result := S.GetCallStack(F);
   finally
     Unselect(Old);
   end;
   FFrames := F;
-  FFramesStand := D.StandCount;
+  FFramesStand := S.StandCount;
 end;
 
 { a value as a number: the variable's bytes when it has four at most, else its text read as a
@@ -878,7 +890,7 @@ begin
   Expr := ExprStr;
   if (FormatSpecifiers <> nil) and (FormatSpecifiers^ <> #0) then Expr := Expr + ',' + FormatSpecifiers;
   try
-    Ok := Dbg.Evaluate(Expr, V, Err, AllowSideEffects);
+    Ok := Sess.Evaluate(Expr, V, Err, AllowSideEffects, False);
   finally
     Unselect(Old);
   end;
@@ -910,10 +922,10 @@ begin
   Result := erError;
   if (FLastExpr = '') or not Select(Old) then Exit;
   try
-    if Dbg.Modify(FLastExpr, ValueStr, Err, FLastCalls) then
+    if Sess.Modify(FLastExpr, ValueStr, Err, FLastCalls) then
     begin
       Result := erOK;
-      if Dbg.Evaluate(FLastExpr, V, Err, FLastCalls) then S := V.Value
+      if Sess.Evaluate(FLastExpr, V, Err, FLastCalls, False) then S := V.Value
       else S := ValueStr;
     end
     else
@@ -993,9 +1005,9 @@ end;
 
 function TSdOtaThread.GetState: TOTAThreadState;
 begin
-  if Dbg = nil then Result := tsNone
+  if Sess = nil then Result := tsNone
   else
-    case Dbg.State of
+    case Sess.SessionState of
       dsPaused: Result := tsStopped;
       dsRunning: Result := tsRunnable;
     else
@@ -1189,7 +1201,7 @@ end;
   with those seen - once each time it stands; the threads are listed without their stacks }
 procedure TSdOtaProcess.Sync;
 var
-  D: TDebugger;
+  S: TDbgSession;
   Threads: TDbgThreadArray;
   Mods: TDbgModuleArray;
   Now: TStringList;
@@ -1199,13 +1211,13 @@ var
   M: IOTAProcessModule;
   MO: TSdOtaProcessModule;
 begin
-  D := Dbg;
-  if (D = nil) or (D.State <> dsPaused) or (FSynced = D.StandCount) then Exit;
-  FSynced := D.StandCount;
+  S := SessionOf(FSession);
+  if (S = nil) or (S.SessionState <> dsPaused) or (FSynced = S.StandCount) then Exit;
+  FSynced := S.StandCount;
   Now := TStringList.Create;
   try
     { threads }
-    if D.GetThreads(Threads, False) then
+    if S.GetThreads(Threads) then
     begin
       for I := 0 to High(Threads) do Now.Add(IntToStr(Threads[I].ThreadId));
       for I := FThreadIds.Count - 1 downto 0 do
@@ -1228,8 +1240,8 @@ begin
           T := nil;
         end;
     end;
-    { modules }
-    if D.GetModules(Mods) then
+    { modules: the engine's (an Android program's are none) }
+    if (Dbg <> nil) and (Dbg.State = dsPaused) and Dbg.GetModules(Mods) then
     begin
       Now.Clear;
       for I := 0 to High(Mods) do Now.Add(Mods[I].Path);
@@ -1274,22 +1286,22 @@ end;
 procedure TSdOtaProcess.StateChanged;
 var
   C: TDebugController;
-  D: TDebugger;
+  S: TDbgSession;
 begin
-  D := Dbg;
+  S := SessionOf(FSession);
   C := HostCtl;
-  if (D = nil) or (C = nil) then Exit;
-  if FPid = 0 then FPid := D.ProcessId;
-  if (C.StopCount <> FStops) and (D.State = dsPaused) then
+  if (S = nil) or (C = nil) then Exit;
+  if FPid = 0 then FPid := S.ProcessId;
+  if (C.StopCount <> FStops) and (S.SessionState = dsPaused) then
   begin
     FStops := C.StopCount;
     if not FRunning then NotifyCurrent(nrRunning);
     FRunning := False;
     Sync;
-    if D.CurrentThreadId <> 0 then FCurrent := D.CurrentThreadId;
+    if S.CurrentThreadId <> 0 then FCurrent := S.CurrentThreadId;
     if C.StopReason <> srException then
       NotifyCurrent(nrStopped)
-    else if D.StopFault then
+    else if (Dbg.State = dsPaused) and Dbg.StopFault then
     begin
       NotifyCurrent(nrFault);
       NotifyCurrent(nrStopped);
@@ -1297,7 +1309,7 @@ begin
     else
       NotifyCurrent(nrException);
   end
-  else if (D.State = dsRunning) and not FRunning then
+  else if (S.SessionState = dsRunning) and not FRunning then
   begin
     FRunning := True;
     NotifyCurrent(nrRunning);
@@ -1349,11 +1361,11 @@ end;
 { the thread that stopped last, or the one chosen since (SetCurrentThread, Thread Status) }
 function TSdOtaProcess.GetCurrentThread: IOTAThread;
 var
-  D: TDebugger;
+  S: TDbgSession;
 begin
   Sync;
-  D := Dbg;
-  if (D <> nil) and (D.State = dsPaused) and (D.CurrentThreadId <> 0) then FCurrent := D.CurrentThreadId;
+  S := SessionOf(FSession);
+  if (S <> nil) and (S.CurrentThreadId <> 0) then FCurrent := S.CurrentThreadId;
   Result := ThreadObj(FCurrent);
 end;
 
@@ -1373,7 +1385,7 @@ end;
 
 function TSdOtaProcess.GetProcessId: LongWord;
 begin
-  if (FPid = 0) and (Dbg <> nil) then FPid := Dbg.ProcessId;
+  if (FPid = 0) and (SessionOf(FSession) <> nil) then FPid := SessionOf(FSession).ProcessId;
   Result := FPid;
 end;
 

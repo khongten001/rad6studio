@@ -241,10 +241,34 @@ type
     miKeyAdd: TMenuItem;
     miKeyRename: TMenuItem;
     miKeyDelete: TMenuItem;
+    tsAndroid: TTabSheet;
+    anGroupBox1: TGroupBox;
+    lblAndroidPackage: TLabel;
+    lblAndroidLabel: TLabel;
+    lblAndroidVersionCode: TLabel;
+    lblAndroidVersionName: TLabel;
+    lblAndroidMinSdk: TLabel;
+    lblAndroidTargetSdk: TLabel;
+    edAndroidPackage: TEdit;
+    edAndroidLabel: TEdit;
+    edAndroidVersionCode: TEdit;
+    edAndroidVersionName: TEdit;
+    edAndroidMinSdk: TEdit;
+    edAndroidTargetSdk: TEdit;
+    chkAndroidDebuggable: TCheckBox;
+    anGroupBox2: TGroupBox;
+    mmAndroidPermissions: TMemo;
+    anGroupBox3: TGroupBox;
+    lblAndroidKeystore: TLabel;
+    lblAndroidKeystoreNote: TLabel;
+    edAndroidKeystore: TEdit;
+    bpBrowseKeystore: TButton;
+    aBrowseKeystore: TAction;
     procedure FormsMoveExecute(Sender: TObject);
     procedure FormsMoveUpdate(Sender: TObject);
     procedure aLoadIconExecute(Sender: TObject);
     procedure aBrowseHelpExecute(Sender: TObject);
+    procedure aBrowseKeystoreExecute(Sender: TObject);
     procedure BrowseDirExecute(Sender: TObject);
     procedure EditListExecute(Sender: TObject);
     procedure aPkgAddExecute(Sender: TObject);
@@ -290,13 +314,13 @@ type
     destructor Destroy; override;
     { the options of Project (nil: none) with DprSource, the project source, once, when the dialog
       opens - its pages: 0 Forms, 1 Application, 2 Compiler, 3 Compiler Messages, 4 Linker,
-      5 Directories/Conditionals, 6 Build Events, 7 Version Info, 8 Packages; after OK the values
+      5 Directories/Conditionals, 6 Build Events, 7 Version Info, 8 Packages, 9 Android; after OK the values
       into the project and DprSource }
     procedure LoadOptions(Project: TSdProject; const DprSource: string);
     procedure SaveOptions(var DprSource: string);
     { Sheet is one of Project's pages: the default options (Project.IsDefaults, Project | Options without a
       project) have Application, Compiler, Compiler Messages, Linker, Directories/Conditionals and Packages, not
-      the pages that hold only a program's own (Forms, Build Events, Version Info); Application's title, help file
+      the pages that hold only a program's own (Forms, Build Events, Version Info, Android); Application's title, help file
       and icon, which are the project source's and the .res's, are greyed there }
     function PageShown(Sheet: TTabSheet; Project: TSdProject): Boolean;
     { the dialog's caption: Project Options for <program> (with ' - <name> configuration' when the project
@@ -313,7 +337,7 @@ implementation
 uses
   {$WARN UNIT_PLATFORM OFF} FileCtrl, {$WARN UNIT_PLATFORM ON}
   Graphics, SdUI, SdFormSrc, SdCppSrc, SdSettings, SdDiag, SdFileNames, SdDesignHost, SdDelphiDir, SdDialogs, SdEnvOptions,
-  SdFormDesigner, SdBuildConfigs;
+  SdFormDesigner, SdBuildConfigs, SdBuildRun, SdDroidBuild;
 
 {$R *.dfm}
 
@@ -497,11 +521,18 @@ begin
     bfOpenAny, '', '', ProjectBase);
 end;
 
+{ an Android release keystore, relative to the project's folder when it lies below it }
+procedure TProjOptionsFrame.aBrowseKeystoreExecute(Sender: TObject);
+begin
+  BrowseFile(edAndroidKeystore, 'Android Keystore', 'PKCS #12 keystores (*.p12;*.pfx;*.keystore;*.jks)|' +
+    '*.p12;*.pfx;*.keystore;*.jks|All files (*.*)|*.*', bfOpenAny, '', '', ProjectBase);
+end;
+
 { the folder relative names of the project's options start from ('' for the default options) }
 function TProjOptionsFrame.PageShown(Sheet: TTabSheet; Project: TSdProject): Boolean;
 begin
   Result := (Project = nil) or not Project.IsDefaults or
-    ((Sheet <> tsForms) and (Sheet <> tsBuildEvents) and (Sheet <> tsVersionInfo));
+    ((Sheet <> tsForms) and (Sheet <> tsBuildEvents) and (Sheet <> tsVersionInfo) and (Sheet <> tsAndroid));
 end;
 
 function TProjOptionsFrame.ProjectBase: string;
@@ -509,12 +540,23 @@ begin
   if (FProject <> nil) and not FProject.IsDefaults then Result := FProject.Dir else Result := '';
 end;
 
-{ Target Windows is a Win32 program's: greyed for Win64 (a Win64 program is Unicode already) }
+{ Target Windows is a Win32 program's: greyed for Win64 (a Win64 program is Unicode already); the extension, the
+  manifest's options and the execution level are a Windows program's: greyed for Android. A library or a package
+  runs in its host's process, whose manifest decides the DPI awareness and the execution level }
 procedure TProjOptionsFrame.cbPlatformChange(Sender: TObject);
 var
   Why: string;
+  Windows: Boolean;
 begin
   cbTargetWindows.Enabled := cbPlatform.ItemIndex = Ord(spWin32);
+  Windows := cbPlatform.ItemIndex <> Ord(spAndroid);
+  UIEnableChildren(tsAndroid, not Windows);
+  AppFileExt.Enabled := Windows;
+  chkThemes.Enabled := Windows;
+  cbDpiAwareness.Enabled := Windows and ((FProject = nil) or not FProject.IsLibrary and not FProject.IsPackage);
+  lblDpiAwareness.Enabled := cbDpiAwareness.Enabled;
+  cbExecLevel.Enabled := cbDpiAwareness.Enabled;
+  lblExecLevel.Enabled := cbDpiAwareness.Enabled;
   if (cbPlatform.ItemIndex = Ord(spWin64)) and (Dcc64Exe = '') and not FUpdating then
   begin
     Why := RadStudioMissing;
@@ -591,25 +633,9 @@ end;
 { ---------------------------------------------------------------- Version Info }
 
 procedure TProjOptionsFrame.IncludeVerInfoClick(Sender: TObject);
-var
-  On: Boolean;
-
-  procedure Enable(Parent: TWinControl);
-  var
-    K: Integer;
-  begin
-    for K := 0 to Parent.ControlCount - 1 do
-    begin
-      if Parent.Controls[K] = cbIncludeVerInfo then Continue;
-      Parent.Controls[K].Enabled := On;
-      if Parent.Controls[K] is TWinControl then Enable(TWinControl(Parent.Controls[K]));
-    end;
-  end;
-
 begin
   { everything of the page but the check box itself }
-  On := cbIncludeVerInfo.Checked;
-  Enable(tsVersionInfo);
+  UIEnableChildren(tsVersionInfo, cbIncludeVerInfo.Checked, cbIncludeVerInfo);
 end;
 
 function TProjOptionsFrame.VersionNums: string;
@@ -1072,6 +1098,7 @@ var
   OldClasses, OldVars, Keys: TStringList;
   I, K, V: Integer;
   HasSource: Boolean;
+  Android: TDroidBuildOptions;
 begin
   P := FProject;
   chkExceptReports.Enabled := not P.IsCpp;
@@ -1141,14 +1168,8 @@ begin
     cbPlatform.ItemIndex := Ord(P.Platform);
     chkThemes.Checked := P.OptInt(ThemeSection, ThemeKey, 1) <> 0;
     cbTargetWindows.ItemIndex := Ord(P.TargetWindows);
-    { a library or a package runs in its host's process, whose manifest decides the DPI awareness
-      and the execution level }
     cbDpiAwareness.ItemIndex := Ord(P.DpiAwareness);
-    cbDpiAwareness.Enabled := not P.IsLibrary and not P.IsPackage;
-    lblDpiAwareness.Enabled := cbDpiAwareness.Enabled;
     cbExecLevel.ItemIndex := Ord(P.ExecutionLevel);
-    cbExecLevel.Enabled := cbDpiAwareness.Enabled;
-    lblExecLevel.Enabled := cbDpiAwareness.Enabled;
     cbPlatformChange(nil);
     chkModernHeader.Checked := P.OptInt(ThemeSection, ModernHeaderKey, 1) <> 0;
     { Compiler }
@@ -1228,10 +1249,18 @@ begin
     { Build Events: a project's own - the default options have none }
     mmPreBuild.Lines.Text := P.BuildEvents(bePreBuild);
     mmPostBuild.Lines.Text := P.BuildEvents(bePostBuild);
-    for I := 0 to tsBuildEvents.ControlCount - 1 do
-      tsBuildEvents.Controls[I].Enabled := HasSource;
-    mmPreBuild.Enabled := HasSource;
-    mmPostBuild.Enabled := HasSource;
+    UIEnableChildren(tsBuildEvents, HasSource);
+    { Android: an Android project's own (the page is greyed for the other platforms: cbPlatformChange) }
+    ReadAndroidOptions(P, Android);
+    edAndroidPackage.Text := Android.Package;
+    edAndroidLabel.Text := Android.AppLabel;
+    edAndroidVersionCode.Text := IntToStr(Android.VersionCode);
+    edAndroidVersionName.Text := Android.VersionName;
+    edAndroidMinSdk.Text := IntToStr(Android.MinSdk);
+    edAndroidTargetSdk.Text := IntToStr(Android.TargetSdk);
+    chkAndroidDebuggable.Checked := Android.Debuggable;
+    mmAndroidPermissions.Lines.Text := Android.Permissions;
+    edAndroidKeystore.Text := Android.Keystore;
   finally
     Keys.Free;
     OldClasses.Free;
@@ -1262,6 +1291,7 @@ var
   NewClasses, NewVars: TStringList;
   I, K, Map, Objs: Integer;
   Src, Cls, S, Old: string;
+  Android: TDroidBuildOptions;
 begin
   P := FProject;
   Old := P.OptionsText;
@@ -1296,6 +1326,21 @@ begin
     Modern program header }
   P.SetOptStr(ThemeSection, 'TargetExt', Trim(AppFileExt.Text));
   P.SetPlatform(TSdPlatform(cbPlatform.ItemIndex));
+  { Android: written only into an Android project's options }
+  if (P.Platform = spAndroid) and not P.IsDefaults then
+  begin
+    ReadAndroidOptions(P, Android);
+    Android.Package := Trim(edAndroidPackage.Text);
+    Android.AppLabel := Trim(edAndroidLabel.Text);
+    Android.VersionCode := StrToIntDef(Trim(edAndroidVersionCode.Text), Android.VersionCode);
+    Android.VersionName := Trim(edAndroidVersionName.Text);
+    Android.MinSdk := StrToIntDef(Trim(edAndroidMinSdk.Text), Android.MinSdk);
+    Android.TargetSdk := StrToIntDef(Trim(edAndroidTargetSdk.Text), Android.TargetSdk);
+    Android.Debuggable := chkAndroidDebuggable.Checked;
+    Android.Permissions := mmAndroidPermissions.Lines.Text;
+    Android.Keystore := Trim(edAndroidKeystore.Text);
+    WriteAndroidOptions(P, Android);
+  end;
   P.SetOptInt(ThemeSection, ThemeKey, Ord(chkThemes.Checked));
   P.SetTargetWindows(TSdTargetWindows(cbTargetWindows.ItemIndex));
   if cbDpiAwareness.Enabled then

@@ -69,6 +69,8 @@ var
   UILayoutPass: Boolean = False;
 
 procedure UIPrepareForm(AForm: TCustomForm);
+{ every control inside Parent, at any depth, enabled (On) or greyed - but Keep and what it holds }
+procedure UIEnableChildren(Parent: TWinControl; On: Boolean; Keep: TControl = nil);
 { Windows' high-contrast mode is on }
 function UIHighContrast: Boolean;
 { Root's flat lines in cl3DLight (TShape: the line above the band of the buttons, the Options dialog's
@@ -3545,6 +3547,18 @@ begin
     end;
   end;
   FOldProc(Message);
+end;
+
+procedure UIEnableChildren(Parent: TWinControl; On: Boolean; Keep: TControl);
+var
+  I: Integer;
+begin
+  for I := 0 to Parent.ControlCount - 1 do
+  begin
+    if Parent.Controls[I] = Keep then Continue;
+    Parent.Controls[I].Enabled := On;
+    if Parent.Controls[I] is TWinControl then UIEnableChildren(TWinControl(Parent.Controls[I]), On, Keep);
+  end;
 end;
 
 procedure UIPrepareForm(AForm: TCustomForm);

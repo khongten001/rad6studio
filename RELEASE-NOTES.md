@@ -11,6 +11,66 @@ installing in [README.md](source/README.md).
 
 ## [Unreleased]
 
+## [1.9.6.0] - 2026-12-13
+
+> **Note on the version number.** This release carries the Android support that d7studio 2.0.0.0
+> has, and for Delphi it is complete. It stays on the 1.9.6.x line, below 2.0.0.0, until the C++
+> front end (RAD Studio's C++ page) is finished too, so that 2.0.0.0 keeps meaning "Android for
+> the whole family" rather than "Android for Delphi only".
+
+> **Experimental: Android programs.** D6 Studio now builds Delphi 6 Pascal and its forms into Android programs with a
+> compiler of its own, and runs and debugs them on the device - no RAD Studio, Free Pascal or Android SDK needed. This is
+> a first version: the compiler does not take all of Delphi 6's Pascal yet (`asm` and the Windows API
+> among it - the code inspections warn of `asm` as you type), and what it builds may change from one version to the next.
+
+### Added
+
+- **IDE**
+  - Android programs:
+    - *File | New | Other | Android Application*; Run installs the package on the device `adb` reaches and starts it.
+    - *Project | Options | Application | Target platform* Android: D6 Studio's own compiler builds Delphi 6 Pascal into
+      a signed `.apk` - no RAD Studio, Free Pascal or Android SDK; forms of Delphi 6's components run as Android's views
+      (labels, buttons, edits, memos, check and radio buttons, radio groups, list and combo boxes, group boxes, panels,
+      bevels, images, timers, main and popup menus; Align and Anchors), each text, mark and frame where the designer
+      draws it, in Material 3's look and the phone's own colours.
+    - *Project | Options | Android*: package name, label, versions, SDK levels, permissions, a release keystore.
+    - The Android runtime: `System`, `SysUtils`, `Types`, `Classes`, `Contnrs`, `Math`, `StrUtils`, `DateUtils`,
+      `IniFiles`, `Graphics`, `Controls`, `StdCtrls`, `ExtCtrls`, `Menus`, `Forms`, `Dialogs`.
+    - The Components view and the palette offer only the Android runtime's components for an Android project's forms.
+    - Code insight on the Android runtime: the Java classes' members complete; unused-unit hints leave the runtime's
+      units alone.
+    - *Editor Options | Inspections | Android*: warnings, as you type, of what the Android compiler refuses - `asm`,
+      `exports` - in its own words.
+    - Delphi 6's Pascal on Android: `goto` and labels, a routine's own types and typed constants, `SizeOf`, set subsets,
+      `var` parameters of method pointers, classes derived from Java classes, pointers (`New`, `P^`, `@`, `PChar` and
+      SysUtils' `Str*` routines, `Inc` of a typed pointer, `absolute`, `Integer(Obj)` and back, `@` of fields, memory read
+      as another type - `PByte(@I)^`, `absolute` over another type), `GetMem` /
+      `FreeMem` for typed pointers, `FillChar`, `Move` and `CompareMem` through Delphi 6's bytes, untyped `var` / `const`
+      parameters and the streams' untyped buffers, `Windows`' routines that need no Windows (`MulDiv`, `RGB`, `Sleep` ...),
+      `Variant` with the `Variants` unit (`varDate`, arrays of several dimensions),
+      `object` types (`TypeOf`, `New(P, Init)`), text, typed and untyped files (`IOResult`, `EInOutError`), variant
+      records - records in Delphi 6's layout.
+    - *Help | Android Programs with D6 Studio*: the guide to Android programs - the first program, forms, the language, debugging,
+      releasing; Setup installs it with a Start menu entry.
+    - d6build: `-platform Android`.
+- **Debugger**
+  - Android programs debugged on the device: breakpoints with conditions, pass counts and actions, steps, Pause, the call
+    stack, local variables, watches, Evaluate/Modify and changed values, a pointer with the value it points at, a variant
+    record's variant fields, stops at exceptions; the program's `Writeln` lines in the Event Log.
+- **Experts**
+  - AI Assistant: Android programs - compiled by D6 Studio's Android compiler, built into their package, run on the
+    device (under the debugger too); its units looked up in the Android runtime.
+- **Setup**
+  - The Android runtime's units into Delphi 6's `Source\Android`.
+- **Demos**
+  - AndroidDemo: an Android program showing every control of the Android runtime - buttons, text, choices, lists, a
+    radio group, a panel, a timer, menus; Setup installs it into Delphi 6's `Demos\AndroidDemo`.
+
+### Fixed
+
+- **Code editor**
+  - Error Insight: `New(P, Init)` and `Dispose(P, Done)` no longer report the constructor or destructor as undeclared.
+
 ## [1.9.5.5] - 2026-12-13
 
 ### Fixed
@@ -32,7 +92,7 @@ installing in [README.md](source/README.md).
 ### Changed
 
 - **Start-up screen**
-  - The start-up picture is 450 x 300, as D7 Studio's; the copyright is at its bottom right and the
+  - The start-up picture is 450 x 300, as D6 Studio's; the copyright is at its bottom right and the
     package loading at its bottom left.
 
 ## [1.9.5.2] - 2026-12-11
@@ -1830,7 +1890,8 @@ The first release.
   - Updates in place, keeping the settings.
   - Installs Microsoft's WinHelp viewer for Delphi 6's help.
 
-[Unreleased]: https://github.com/tony2u/d6studio/compare/v1.9.5.5...HEAD
+[Unreleased]: https://github.com/tony2u/d6studio/compare/v1.9.6.0...HEAD
+[1.9.6.0]: https://github.com/tony2u/d6studio/compare/v1.9.5.5...v1.9.6.0
 [1.9.5.5]: https://github.com/tony2u/d6studio/compare/v1.9.5.4...v1.9.5.5
 [1.9.5.4]: https://github.com/tony2u/d6studio/compare/v1.9.5.3...v1.9.5.4
 [1.9.5.3]: https://github.com/tony2u/d6studio/compare/v1.9.5.2...v1.9.5.3
