@@ -7386,6 +7386,41 @@ var
     end;
   end;
 
+  { cppandroidapp <cpp> <apk>: build a C++ Android program from a hand-written .cpp (SdDroidBuild.CppMixedBuild) - the
+    program's own main builds its UI in code; the runtime units (Forms, StdCtrls) come from the model. FTestResult:
+    1 ok, 3 no such file, 5 build failed }
+  procedure CppAndroidBuildProgram;
+  var
+    Src, Apk, CppText: string;
+    O: TDroidBuildOptions;
+    R: TDroidBuildResult;
+    D, A: Integer;
+    Sl: TStringList;
+  begin
+    Src := A1; Apk := A2;
+    if (Src = '') or not FileExists(Src) then begin FTestResult := 3; Exit; end;
+    Sl := TStringList.Create;
+    try
+      Sl.LoadFromFile(Src);
+      CppText := Sl.Text;
+    finally
+      Sl.Free;
+    end;
+    DroidDefaults(O);
+    O.Package := 'org.rad6studio.androidcppdemo';
+    O.OutApk := Apk;
+    O.RtlDir := AndroidRtlDir;
+    O.DebugKey := SettingsDir + 'android-debug.key';
+    O.AppLabel := ChangeFileExt(ExtractFileName(Src), '');
+    O.Debuggable := True;
+    R := CppMixedBuild(O, CppText, ExtractFileName(Src), 'Forms, StdCtrls', D, A);
+    if not R.Ok then
+    begin
+      BuildErr := R.ErrorText;
+      FTestResult := 5;
+    end;
+  end;
+
 begin
   P := Pos(' ', Cmd);
   if P = 0 then
@@ -7736,6 +7771,8 @@ begin
     CppAndroidRun(True)
   else if Verb = 'cppandroidlint' then // cppandroidlint <file>: scan a C++ file for the constructs Android refuses
     CppAndroidLint                     // (asm, exports, Windows API, message maps, templates) into <file>.lint.txt
+  else if Verb = 'cppandroidapp' then // cppandroidapp <cpp> <apk>: build a C++ Android program from a hand-written .cpp
+    CppAndroidBuildProgram             // (its main builds the UI in code; Forms/StdCtrls from the model)
   else if Verb = 'addnewapp' then // addnewapp <file.dpr>: Project | Add New Project's
   begin // Application without New Items and its Save dialog
     FNewProjectMode := omAddToGroup;
