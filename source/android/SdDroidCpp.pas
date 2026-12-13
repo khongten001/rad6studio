@@ -40,6 +40,7 @@ type
     procedure DeclareLocal(Sym: TSdSym);
     function StripMember(const Text: string): string;
     function TypeDesc(const Specs: string): string;
+    function IsByValueClass(const Specs: string): Boolean;   // Specs names a program class with no * or & (a copy)
     procedure Error(const Msg: string; Node: TSdAstNode);
   public
     constructor Create(Root: TSdAstNode; Sem: TSdCppSem);
@@ -131,6 +132,35 @@ begin
   Result := FSem.TypeDescOf(Specs);
 end;
 
+{ True when Specs names one of the program's classes with no pointer or reference - i.e. the value would be a copy of an
+  object, which the classes (each a single object reference) cannot do. 'Foo', 'const Foo' -> True; 'Foo *', 'Foo &' ->
+  False; 'int', 'TStrings' (an imported class) -> False. }
+function TSdCppCompile.IsByValueClass(const Specs: string): Boolean;
+var
+  S, W: string;
+  I: Integer;
+begin
+  Result := False;
+  if (Pos('*', Specs) > 0) or (Pos('&', Specs) > 0) then Exit;
+  S := Specs;
+  for I := 1 to Length(S) do
+    if not (S[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then S[I] := ' ';
+  { any word that is one of the program's class names makes this a by-value class type }
+  W := '';
+  for I := 1 to Length(S) + 1 do
+    if (I <= Length(S)) and not (S[I] = ' ') then W := W + S[I]
+    else
+    begin
+      if (W <> '') and not SameText(W, 'const') and not SameText(W, 'volatile') and not SameText(W, 'struct') and
+         not SameText(W, 'class') and (FSem.FindClass(W) <> nil) then
+      begin
+        Result := True;
+        Exit;
+      end;
+      W := '';
+    end;
+end;
+
 procedure TSdCppCompile.DeclareLocal(Sym: TSdSym);
 begin
   if Sym <> nil then FScope.Add(Sym);
@@ -190,6 +220,8 @@ begin
     begin
       P := Params.Kid(I);
       if P.Kind <> aParam then Continue;
+      if IsByValueClass(P.StrValue) then
+        Error('A class cannot be passed by value on Android: use a pointer', P);
       Sym := TSdSym.Create(skParam, P.Text, TypeDesc(P.StrValue));
       if Sym.Name = '' then Sym.Name := 'arg' + IntToStr(I);
       FCurMethod.AddParam(Sym);
@@ -235,6 +267,9 @@ begin
     RetDesc := TypeDesc(Node.StrValue);
     if RetDesc = '' then RetDesc := 'V';
   end;
+  { a function returning one of the program's classes by value would return a reference, not a copy - refuse it }
+  if (Sym.JvmName <> '<init>') and (Sym.JvmName <> '$dtor') and IsByValueClass(Node.StrValue) then
+    Error('A class cannot be passed by value on Android: use a pointer', Node);
   FCurMethod := FProg.AddMethod(Sym, nil);
   { an instance method's implicit 'this' is its first argument (v0 at ArgBase) }
   if not Sym.IsStatic then
