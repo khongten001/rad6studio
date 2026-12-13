@@ -20,7 +20,7 @@ unit SdDroidDebug;
 interface
 
 uses
-  Windows, SysUtils, Classes, ExtCtrls, SdDbgEngine, SdDbgJdwp, SdDroidSyms;
+  Windows, SysUtils, Classes, ExtCtrls, SdDbgEngine, SdDbgJdwp, SdDroidSyms, SdDroidCppExpr;
 
 type
   { a class of the program as the session knows it: its methods, their lines and variables read when first needed }
@@ -89,6 +89,8 @@ type
     FCurrent: Integer;
     FStands: Integer;                 // the stops so far (StandCount)
     FStopOnExceptions: Boolean;
+    FCppProgram: Boolean;             // the program is a C++ one: Evaluate/Modify use the C++ expression evaluator
+    FCppPlace: TSdCppPlace;           // the place the C++ evaluator found last (what Modify changes)
     FPascalThrow: TJdwpId;            // System's TPascalThrow, once prepared
     FLogPipe: THandle;
     FLogInfo: TProcessInformation;
@@ -184,6 +186,9 @@ type
     property State: TDbgState read FState;
     { stop at the exceptions Pascal code raises, caught or not (Java's uncaught exceptions always) }
     property StopOnExceptions: Boolean read FStopOnExceptions write FStopOnExceptions;
+    { the program is a C++Builder one: Evaluate/Modify evaluate C++ expressions (SdDroidCppExpr) instead of a Pascal
+      variable/field/element path }
+    property CppProgram: Boolean read FCppProgram write FCppProgram;
     property OnStop: TDbgStopEvent read FOnStop write FOnStop;
     property OnExit: TDbgExitEvent read FOnExit write FOnExit;
     property OnLog: TDbgLogEvent read FOnLog write FOnLog;
@@ -1311,18 +1316,167 @@ begin
   Result.TypeName := PascalType(T);
 end;
 
+{ the environment SdDroidCppExpr reads a C++ expression through: names/members/elements resolved to the frame's JDWP
+  values and places, so Evaluate/Modify work on C++ like on Pascal - and an lvalue's place is what Modify writes. It
+  reuses the session's own frame/field/global readers and places. }
+type
+  TDroidCppEvalEnv = class(TSdCppEvalEnv)
+  private
+    FS: TDroidDebugSession;
+  public
+    constructor Create(S: TDroidDebugSession);
+    function Name(const N: string; out V: TJdwpValue; out Sig: string; out Place: TSdCppPlace): Boolean; override;
+    function Field(const Recv: TJdwpValue; const RecvSig, N: string; out V: TJdwpValue; out Sig: string;
+      out Place: TSdCppPlace): Boolean; override;
+    function Element(const Arr: TJdwpValue; const ArrSig: string; Idx: Integer; out V: TJdwpValue; out Sig: string;
+      out Place: TSdCppPlace): Boolean; override;
+    function MakeString(const S: string): TJdwpValue; override;
+    function StringEquals(const A, B: TJdwpValue): Boolean; override;
+  end;
+
+constructor TDroidCppEvalEnv.Create(S: TDroidDebugSession);
+begin
+  inherited Create;
+  FS := S;
+end;
+
+function TDroidCppEvalEnv.Name(const N: string; out V: TJdwpValue; out Sig: string; out Place: TSdCppPlace): Boolean;
+var
+  L: TDroidLocals;
+  I: Integer;
+begin
+  Result := False;
+  FillChar(V, SizeOf(V), 0);
+  Sig := '';
+  FillChar(Place, SizeOf(Place), 0);
+  Place.Kind := cpNone;
+  if not FS.FrameLocals(L) then Exit;
+  { a local (its name read from the DEX's variable table), or 'this' - the frame's Self }
+  for I := 0 to High(L) do
+  begin
+    if N = 'this' then
+    begin
+      if L[I].Name <> 'Self' then Continue;
+    end
+    else if (L[I].Name = 'Self') or (L[I].Name <> N) then
+      Continue;
+    V := L[I].Value;
+    Sig := L[I].Signature;
+    if L[I].Slot >= 0 then begin Place.Kind := cpSlot; Place.Slot := L[I].Slot; end
+    else if L[I].Box <> 0 then begin Place.Kind := cpElement; Place.Obj := L[I].Box; Place.Index := 0; end;
+    Result := True;
+    Exit;
+  end;
+  { a member of this, named without it in a method }
+  for I := 0 to High(L) do
+    if L[I].Name = 'Self' then
+    begin
+      if (L[I].Value.Obj <> 0) and FS.FieldValue(L[I].Value.Obj, N, V, Sig) then
+      begin
+        Place.Kind := cpField;
+        Place.Obj := FS.FPlace.Obj;
+        Place.Field := FS.FPlace.Field;
+        Result := True;
+      end;
+      Exit;
+    end;
+  { a global of the frame's unit }
+  if FS.GlobalValue(N, V, Sig) then
+  begin
+    Place.Kind := cpStatic;
+    Place.Cls := FS.FPlace.Cls;
+    Place.Field := FS.FPlace.Field;
+    Result := True;
+  end;
+end;
+
+function TDroidCppEvalEnv.Field(const Recv: TJdwpValue; const RecvSig, N: string; out V: TJdwpValue; out Sig: string;
+  out Place: TSdCppPlace): Boolean;
+begin
+  Result := False;
+  FillChar(V, SizeOf(V), 0);
+  Sig := '';
+  FillChar(Place, SizeOf(Place), 0);
+  Place.Kind := cpNone;
+  { a class pointer/reference IS the object reference, so a.b and a->b are the same read }
+  if not JdwpIsObject(Recv.Tag) or (Recv.Obj = 0) then Exit;
+  if FS.FieldValue(Recv.Obj, N, V, Sig) then
+  begin
+    Place.Kind := cpField;
+    Place.Obj := FS.FPlace.Obj;
+    Place.Field := FS.FPlace.Field;
+    Result := True;
+  end;
+end;
+
+function TDroidCppEvalEnv.Element(const Arr: TJdwpValue; const ArrSig: string; Idx: Integer; out V: TJdwpValue;
+  out Sig: string; out Place: TSdCppPlace): Boolean;
+var
+  S: string;
+  Values: TJdwpValues;
+begin
+  Result := False;
+  FillChar(V, SizeOf(V), 0);
+  Sig := '';
+  FillChar(Place, SizeOf(Place), 0);
+  Place.Kind := cpNone;
+  if (Arr.Tag <> '[') or (Arr.Obj = 0) or (Idx < 0) or (Idx >= FS.FClient.ArrayLength(Arr.Obj)) then Exit;
+  S := ArrSig;
+  if (S = '') or (S[1] <> '[') then S := FS.FClient.ObjectSignature(Arr.Obj);
+  Values := FS.FClient.ArrayValues(Arr.Obj, Idx, 1);
+  if Length(Values) = 0 then Exit;
+  V := Values[0];
+  Sig := Copy(S, 2, MaxInt);
+  Place.Kind := cpElement;
+  Place.Obj := Arr.Obj;
+  Place.Index := Idx;
+  Result := True;
+end;
+
+function TDroidCppEvalEnv.MakeString(const S: string): TJdwpValue;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.Tag := 's';
+  Result.Obj := FS.FClient.CreateString(S);
+end;
+
+function TDroidCppEvalEnv.StringEquals(const A, B: TJdwpValue): Boolean;
+var
+  SA, SB: string;
+begin
+  if (A.Tag = 's') and (A.Obj <> 0) then SA := FS.FClient.StringValue(A.Obj) else SA := '';
+  if (B.Tag = 's') and (B.Obj <> 0) then SB := FS.FClient.StringValue(B.Obj) else SB := '';
+  Result := SA = SB;
+end;
+
 function TDroidDebugSession.Evaluate(const Expr: string; out V: TDbgVar; out Err: string; Calls,
   Visualize: Boolean): Boolean;
 var
   Value: TJdwpValue;
   Sig: string;
+  Env: TDroidCppEvalEnv;
+  Asg: Boolean;
+  CErr: string;
 begin
   Err := '';
   FillChar(V, SizeOf(V), 0);
   try
-    Result := Resolve(Trim(Expr), Value, Sig);
-    if Result then V := MakeVar(Trim(Expr), Trim(Expr), Sig, Value)
-    else Err := 'An Android program''s variables, their fields and elements can be evaluated, not expressions';
+    if FCppProgram then
+    begin
+      Env := TDroidCppEvalEnv.Create(Self);
+      try
+        Result := SdCppEval(Env, Trim(Expr), Value, Sig, FCppPlace, Asg, CErr);
+      finally
+        Env.Free;
+      end;
+      if Result then V := MakeVar(Trim(Expr), Trim(Expr), Sig, Value) else Err := CErr;
+    end
+    else
+    begin
+      Result := Resolve(Trim(Expr), Value, Sig);
+      if Result then V := MakeVar(Trim(Expr), Trim(Expr), Sig, Value)
+      else Err := 'An Android program''s variables, their fields and elements can be evaluated, not expressions';
+    end;
   except
     on E: EJdwp do
     begin
@@ -1463,9 +1617,37 @@ function TDroidDebugSession.Modify(const Expr, Value: string; out Err: string; C
 var
   Old, V: TJdwpValue;
   Sig: string;
+  Env: TDroidCppEvalEnv;
+  Cp: TSdCppPlace;
+  Asg: Boolean;
+  CErr: string;
 begin
   Result := False;
   try
+    if FCppProgram then
+    begin
+      { evaluate the expression to find its place; only a single assignable name/member/element can be changed }
+      Env := TDroidCppEvalEnv.Create(Self);
+      try
+        if not SdCppEval(Env, Trim(Expr), Old, Sig, Cp, Asg, CErr) then begin Err := CErr; Exit; end;
+      finally
+        Env.Free;
+      end;
+      if not Asg then
+      begin
+        Err := 'Only a variable, a field or an element can be changed';
+        Exit;
+      end;
+      if not ParseValue(Value, Sig, V, Err) then Exit;
+      case Cp.Kind of
+        cpSlot: FClient.SetFrameValue(FThread, FFrames[FCurrent].Id, Cp.Slot, V);
+        cpField: FClient.SetObjectValue(Cp.Obj, Cp.Field, V);
+        cpStatic: FClient.SetStaticValue(Cp.Cls, Cp.Field, V);
+        cpElement: FClient.SetArrayValue(Cp.Obj, Cp.Index, V);
+      end;
+      Result := True;
+      Exit;
+    end;
     if not Resolve(Trim(Expr), Old, Sig) or (FPlace.Kind = dpNone) then
     begin
       Err := 'Only a variable, a field or an element can be changed';

@@ -23815,7 +23815,7 @@ begin
     Dirs := TStringList.Create;
     try
       SourceSearchDirs(P, Dirs);
-      Result := FDebug.RunAndroid(Adb, AndroidPackage(P), ExtractFileName(P.ExeName), Dirs);
+      Result := FDebug.RunAndroid(Adb, AndroidPackage(P), ExtractFileName(P.ExeName), Dirs, P.IsCpp);
     finally
       Dirs.Free;
     end;

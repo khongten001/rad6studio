@@ -207,7 +207,7 @@ type
     procedure Detach;
     { an Android program waiting on the device for a debugger (am start -D): the session over adb and JDWP;
       SourceDirs where its sources are }
-    function RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings): Boolean;
+    function RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings; Cpp: Boolean = False): Boolean;
     { an Android program's session runs: the commands and views go to it }
     function DroidActive: Boolean;
     { the session the commands and the views go to: the Android program's while one runs, else the engine's }
@@ -654,7 +654,7 @@ begin
   Result := SessionState = dsPaused;
 end;
 
-function TDebugController.RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings): Boolean;
+function TDebugController.RunAndroid(const AdbExe, Package, Title: string; SourceDirs: TStrings; Cpp: Boolean): Boolean;
 var
   Error: string;
 begin
@@ -666,6 +666,7 @@ begin
     FDroid.OnLog := DbgLog;
     FDroid.OnStateChange := DbgStateChange;
   end;
+  FDroid.CppProgram := Cpp;
   if (FLog <> nil) and DebuggerOptions.LogClearOnRun then FLog.Items.Clear;
   FDroid.StopOnExceptions := DebuggerOptions.StopOnDelphi;
   Result := FDroid.Start(AdbExe, Package, Title, SourceDirs, Error);
