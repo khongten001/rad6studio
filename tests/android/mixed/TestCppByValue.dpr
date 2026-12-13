@@ -56,5 +56,7 @@ begin
     Cls + 'int use() { Foo x; x.a = 3; return x.a; }'#10, False);
   Expect('int param (ok)',
     'int add(int a, int b) { return a + b; }'#10, False);
+  Expect('operator by-value operand (ok)',
+    'class N { public: int f; N() { f = 0; } int operator+(N o) { return f + o.f; } };'#10, False);
   if Fail = 0 then Writeln('CPP BYVALUE OK') else begin Writeln('CPP BYVALUE FAIL ', Fail); Halt(1); end;
 end.

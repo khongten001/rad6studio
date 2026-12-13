@@ -220,7 +220,9 @@ begin
     begin
       P := Params.Kid(I);
       if P.Kind <> aParam then Continue;
-      if IsByValueClass(P.StrValue) then
+      { a class by value would be a copy: refuse it - but an operator's operand (e.g. 'int operator+(Num o)') is fine,
+        it only reads the operand and returns a basic type (the rewrite passes the reference, no copy is made) }
+      if (Copy(FuncNode.Text, 1, 8) <> 'operator') and IsByValueClass(P.StrValue) then
         Error('A class cannot be passed by value on Android: use a pointer', P);
       Sym := TSdSym.Create(skParam, P.Text, TypeDesc(P.StrValue));
       if Sym.Name = '' then Sym.Name := 'arg' + IntToStr(I);
