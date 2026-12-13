@@ -25,6 +25,7 @@ type
     FRoot: TSdAstNode;
     FScope: TList;             // TSdSym locals/params of the function being lowered
     FCurMethod: TSdIrMethod;
+    FCurOwner: string;         // the descriptor of the class being lowered ('' at file scope)
     procedure LowerUnit;
     procedure LowerFunction(Node: TSdAstNode; Owner: string);
     function LowerParams(FuncNode: TSdAstNode): string;   // returns the proto's parameter part, '(' .. ')'
@@ -187,8 +188,15 @@ begin
     Exit;
   end;
   FScope.Clear;
-  RetDesc := TypeDesc(Node.StrValue);
-  if RetDesc = '' then RetDesc := 'V';
+  FCurOwner := Owner;   { unqualified names may resolve to this class's fields }
+  { a constructor is a JVM <init> and must return void regardless of what the declaration's type text holds }
+  if Sym.JvmName = '<init>' then
+    RetDesc := 'V'
+  else
+  begin
+    RetDesc := TypeDesc(Node.StrValue);
+    if RetDesc = '' then RetDesc := 'V';
+  end;
   FCurMethod := FProg.AddMethod(Sym, nil);
   { an instance method's implicit 'this' is its first argument (v0 at ArgBase) }
   if not Sym.IsStatic then
@@ -214,6 +222,7 @@ begin
   end;
   FCurMethod.Body := IrBody;
   FCurMethod := nil;
+  FCurOwner := '';
 end;
 
 procedure TSdCppCompile.LowerUnit;
@@ -393,6 +402,7 @@ var
   Args, A: TSdAstNode;
   I: Integer;
   Name: string;
+  ThisNode: TSdIrNode;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -409,12 +419,29 @@ begin
       begin Result := TSdIrNode.Create(ikConstStr); Result.StrValue := Node.Text; Result.Desc := 'Ljava/lang/String;'; end;
     aIdent:
       begin
-        Result := TSdIrNode.Create(ikIdent);
-        Result.Text := Node.Text;
         Sym := FindScope(Node.Text);
         if Sym = nil then Sym := FSem.FindGlobal(Node.Text);
-        Result.Sym := Sym;
-        if Sym <> nil then Result.Desc := Sym.Desc;
+        if (Sym = nil) and (FCurOwner <> '') and (FSem.FindClassByDesc(FCurOwner) <> nil) then
+          Sym := FSem.FindClassByDesc(FCurOwner).FindField(Node.Text);
+        if (Sym <> nil) and (Sym.Kind = skField) then
+        begin
+          { an unqualified member field: obj is the implicit 'this' }
+          Result := TSdIrNode.Create(ikField);
+          Result.Text := Node.Text;
+          Result.Sym := Sym;
+          Result.Desc := Sym.Desc;
+          ThisNode := TSdIrNode.Create(ikThis);
+          ThisNode.Sym := FindScope('this');
+          ThisNode.Desc := 'Ljava/lang/Object;';
+          Result.AddNode(ThisNode);
+        end
+        else
+        begin
+          Result := TSdIrNode.Create(ikIdent);
+          Result.Text := Node.Text;
+          Result.Sym := Sym;
+          if Sym <> nil then Result.Desc := Sym.Desc;
+        end;
       end;
     aThis:
       begin
@@ -449,8 +476,9 @@ begin
       begin
         Result := TSdIrNode.Create(ikUn);
         Result.Text := Node.Text;
-        Result.Desc := 'I';
         Result.AddNode(LowerExpr(Node.Kid(0)));
+        if (Node.Text = '-') and (Result.Kid(0).Desc = 'D') then Result.Desc := 'D'
+        else Result.Desc := 'I';
       end;
     aPostfix:
       begin
@@ -461,9 +489,19 @@ begin
       begin
         Result := TSdIrNode.Create(ikBin);
         Result.Text := Node.Text;
-        Result.Desc := 'I';
         Result.AddNode(LowerExpr(Node.Kid(0)));
         Result.AddNode(LowerExpr(Node.Kid(1)));
+        { the result type: a comparison yields int (0/1); a string operand makes '+' a String concat; otherwise a double
+          operand makes the arithmetic double, and everything else is int }
+        if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
+           (Node.Text = '==') or (Node.Text = '!=') then
+          Result.Desc := 'I'
+        else if (Result.Kid(0).Desc = 'Ljava/lang/String;') or (Result.Kid(1).Desc = 'Ljava/lang/String;') then
+          Result.Desc := 'Ljava/lang/String;'
+        else if (Result.Kid(0).Desc = 'D') or (Result.Kid(1).Desc = 'D') then
+          Result.Desc := 'D'
+        else
+          Result.Desc := 'I';
       end;
     aCast:
       begin

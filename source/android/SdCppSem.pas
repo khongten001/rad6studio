@@ -241,7 +241,15 @@ begin
     tyLong: Result := 'J';
     tyVoid: Result := 'V';
     tyString: Result := 'Ljava/lang/String;';
-    tyPointer: Result := 'Lsystem/TPtr;';
+    tyPointer:
+      begin
+        { a pointer/reference to a user class is that class's reference (so a thrown exception keeps its class);
+          any other pointer is the generic TPtr }
+        S := Trim(Specs);
+        while (S <> '') and (S[Length(S)] in ['*', '&', ' ']) do Delete(S, Length(S), 1);
+        if (S <> '') and (FindClass(S) <> nil) then Result := ClassDescOf(S)
+        else Result := 'Lsystem/TPtr;';
+      end;
   else
     begin
       { an object type: its class descriptor, if the specs name a class; else Object }

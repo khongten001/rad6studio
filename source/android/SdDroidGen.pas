@@ -215,9 +215,10 @@ end;
 
 procedure TDroidMethodGen.LoadInt(Reg: Integer; V: Int64);
 begin
-  if (V >= -8) and (V <= 7) then FCode.I11n(OP_CONST_4, Reg, V)
-  else if (V >= -32768) and (V <= 32767) then FCode.I21s(OP_CONST_16, Reg, V)
-  else if (V >= -2147483647) and (V <= 2147483647) then FCode.I31i(OP_CONST, Reg, V)
+  { const/4 has a 4-bit register field, so it may only target v0..v15; a higher register needs const/16 (8-bit) or const }
+  if (Reg < 16) and (V >= -8) and (V <= 7) then FCode.I11n(OP_CONST_4, Reg, V)
+  else if (Reg < 256) and (V >= -32768) and (V <= 32767) then FCode.I21s(OP_CONST_16, Reg, V)
+  else if Reg < 256 then FCode.I31i(OP_CONST, Reg, V)
   else FCode.I51l(OP_CONST_WIDE, Reg, V);
 end;
 
@@ -273,12 +274,24 @@ begin
 end;
 
 function TDroidMethodGen.ToDouble(Reg: Integer; const FromDesc: string): Integer;
+var
+  Op: Byte;
+  Src: Integer;
 begin
   if FromDesc = 'D' then begin Result := Reg; Exit; end;
+  if FromDesc = 'F' then Op := OP_FLOAT_TO_DOUBLE
+  else if FromDesc = 'J' then Op := OP_LONG_TO_DOUBLE
+  else Op := OP_INT_TO_DOUBLE;   { I, Z, C, B, S }
   Result := AllocWords(2);
-  if FromDesc = 'F' then FCode.I12x(OP_FLOAT_TO_DOUBLE, Result, Scratch(Reg, 0))
-  else if FromDesc = 'J' then FCode.I12x(OP_LONG_TO_DOUBLE, Result, Scratch(Reg, 0))
-  else FCode.I12x(OP_INT_TO_DOUBLE, Result, Scratch(Reg, 0));   { I, Z, C, B, S }
+  { the conversion is 12x (v0..v15): the source and the two-word result must be low. Pick scratch registers that do
+    not collide with the source, then move a high result out. }
+  if Reg >= 16 then begin Move(6, Reg); Src := 6; end else Src := Reg;   { v6 is above the low scratch slots below }
+  if Result < 16 then FCode.I12x(Op, Result, Src)
+  else begin
+    if Src = 0 then begin Move(6, 0); Src := 6; end;   { keep the source clear of the v0/v1 result pair }
+    FCode.I12x(Op, 0, Src);
+    MoveTyped(Result, 0, 'D');
+  end;
 end;
 
 function TDroidMethodGen.EmitDoubleCompare(const Op: string; L, R: Integer): Integer;
@@ -288,7 +301,8 @@ var
   Cc: Byte;
 begin
   Cmp := AllocWords(1);
-  FCode.I23x(OP_CMPL_DOUBLE, Cmp, Scratch(L, 1), Scratch(R, 2));
+  { 23x has 8-bit register fields, so the wide operands go in directly (Scratch would keep only their low word) }
+  FCode.I23x(OP_CMPL_DOUBLE, Cmp, L, R);
   Result := AllocWords(1);
   LoadInt(Result, 0);
   if Op = '<' then Cc := OP_IF_LTZ
@@ -340,7 +354,7 @@ end;
 function TDroidMethodGen.EmitCall(Node: TSdIrNode): Integer;
 var
   Regs: array of Integer;
-  I, First, N: Integer;
+  I, First, N, R: Integer;
 begin
   if Node.Sym = nil then
   begin
@@ -355,18 +369,26 @@ begin
     First := 1;          { child 0 is the receiver }
   N := Node.Count - First;
   if N < 0 then N := 0;
-  SetLength(Regs, N);
+  { the invoke's register list counts words: a wide (double/long) argument contributes its low and high registers, so
+    the pair stays consecutive as the Dalvik verifier requires }
+  Regs := nil;
   if not Node.Sym.IsStatic then
   begin
     { the receiver register first, then the arguments }
-    SetLength(Regs, N + 1);
+    SetLength(Regs, 1);
     Regs[0] := EmitExpr(Node.Kid(0));
-    for I := 0 to N - 1 do
-      Regs[I + 1] := EmitExpr(Node.Kid(First + I));
-  end
-  else
-    for I := 0 to N - 1 do
-      Regs[I] := EmitExpr(Node.Kid(I));
+  end;
+  for I := 0 to N - 1 do
+  begin
+    R := EmitExpr(Node.Kid(First + I));
+    SetLength(Regs, Length(Regs) + 1);
+    Regs[High(Regs)] := R;
+    if SdIsWide(Node.Kid(First + I).Desc) then
+    begin
+      SetLength(Regs, Length(Regs) + 1);
+      Regs[High(Regs)] := R + 1;
+    end;
+  end;
   if Node.Sym.IsStatic then
     FCode.Invoke(OP_INVOKE_STATIC, Node.Sym.MethodRef, Regs)
   else
@@ -378,16 +400,24 @@ begin
   end
   else
   begin
-    Result := AllocWords(1);
-    if SdIsRef(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_OBJECT, Result)
-    else if SdIsWide(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_WIDE, Result)
-    else FCode.I11x(OP_MOVE_RESULT, Result);
+    { move-result-wide writes two registers, object/int one }
+    if SdIsWide(Node.Desc) then
+    begin
+      Result := AllocWords(2);
+      FCode.I11x(OP_MOVE_RESULT_WIDE, Result);
+    end
+    else
+    begin
+      Result := AllocWords(1);
+      if SdIsRef(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_OBJECT, Result)
+      else FCode.I11x(OP_MOVE_RESULT, Result);
+    end;
   end;
 end;
 
 function TDroidMethodGen.EmitExpr(Node: TSdIrNode): Integer;
 var
-  L, R, Mark, I: Integer;
+  L, R, Mark, I, X, Src: Integer;
   Op: Byte;
   S: TSdSym;
   Regs: array of Integer;
@@ -412,14 +442,17 @@ begin
       end;
     ikIdent:
       begin
-        Result := AllocWords(1);
+        { a wide (double/long) value occupies two registers }
+        if SdIsWide(Node.Desc) then Result := AllocWords(2) else Result := AllocWords(1);
         S := Node.Sym;
         if (S <> nil) and (S.Reg >= 0) then MoveTyped(Result, S.Reg, S.Desc)
         else if (S <> nil) and (S.Kind = skStaticField) then
         begin
-          FCode.I21c(OP_SGET, Result, drField, S.FieldRef);
+          if SdIsWide(S.Desc) then FCode.I21c(OP_SGET_WIDE, Result, drField, S.FieldRef)
+          else if SdIsRef(S.Desc) then FCode.I21c(OP_SGET_OBJECT, Result, drField, S.FieldRef)
+          else FCode.I21c(OP_SGET, Result, drField, S.FieldRef);
         end
-        else LoadInt(Result, 0);
+        else begin if SdIsWide(Node.Desc) then FCode.I51l(OP_CONST_WIDE, Result, 0) else LoadInt(Result, 0); end;
       end;
     ikUn:
       begin
@@ -427,12 +460,20 @@ begin
         if Node.Text = '-' then
         begin
           Result := AllocWords(1);
-          FCode.I12x(OP_NEG_INT, Result, Scratch(L, 0));
+          { neg-int is 12x (v0..v15): bring the operand into a low register and, when the result is high, negate into
+            a low temp and move it out }
+          Src := L;
+          if Src >= 16 then begin Move(1, Src); Src := 1; end;
+          if Result < 16 then FCode.I12x(OP_NEG_INT, Result, Src)
+          else begin FCode.I12x(OP_NEG_INT, 0, Src); MoveTyped(Result, 0, 'I'); end;
         end
         else if Node.Text = '~' then
         begin
           Result := AllocWords(1);
-          FCode.I12x(OP_NOT_INT, Result, Scratch(L, 0));
+          Src := L;
+          if Src >= 16 then begin Move(1, Src); Src := 1; end;
+          if Result < 16 then FCode.I12x(OP_NOT_INT, Result, Src)
+          else begin FCode.I12x(OP_NOT_INT, 0, Src); MoveTyped(Result, 0, 'I'); end;
         end
         else
         begin
@@ -493,7 +534,7 @@ begin
             else if Node.Text = '-' then Op := OP_SUB_DOUBLE
             else if Node.Text = '*' then Op := OP_MUL_DOUBLE
             else if Node.Text = '/' then Op := OP_DIV_DOUBLE;
-            if Op <> 0 then FCode.I23x(Op, Result, Scratch(L, 1), Scratch(R, 2))
+            if Op <> 0 then FCode.I23x(Op, Result, L, R)   { 23x is 8-bit: pass the wide registers directly }
             else
             begin
               AddError('double operator not lowered yet: ' + Node.Text, Node);
@@ -549,9 +590,12 @@ begin
         else if (Node.Kid(0).Desc = 'D') and ((Node.Desc = 'I') or (Node.Desc = 'Z') or (Node.Desc = 'C') or
                 (Node.Desc = 'B') or (Node.Desc = 'S') or (Node.Desc = '')) then
         begin
+          { double-to-int is 12x: both the wide source pair (v0/v1) and the int destination (v4) must be v0..v15 }
           L := Result;
+          if L <> 0 then begin MoveTyped(0, L, 'D'); L := 0; end;
+          FCode.I12x(OP_DOUBLE_TO_INT, 4, L);
           Result := AllocWords(1);
-          FCode.I12x(OP_DOUBLE_TO_INT, Result, Scratch(L, 0));
+          MoveTyped(Result, 4, 'I');
         end;
         { other casts need no instruction: I/Z/C/B/S share the int representation }
       end;
@@ -566,16 +610,30 @@ begin
       begin
         { obj.field: the object's register, then IGET according to the field's type }
         L := EmitExpr(Node.Kid(0));
-        Result := AllocWords(1);
         S := Node.Sym;
         if S = nil then
         begin
           AddError('unknown field: ' + Node.Text, Node);
+          Result := AllocWords(1);
           LoadInt(Result, 0);
         end
-        else if SdIsRef(S.Desc) then FCode.I22c(OP_IGET_OBJECT, Result, Scratch(L, 0), drField, S.FieldRef)
-        else if SdIsWide(S.Desc) then FCode.I22c(OP_IGET_WIDE, Result, Scratch(L, 0), drField, S.FieldRef)
-        else FCode.I22c(OP_IGET, Result, Scratch(L, 0), drField, S.FieldRef);
+        else if SdIsWide(S.Desc) then
+        begin
+          { a wide field is two registers; IGET_WIDE's target must leave room for the high half (A <= 14) }
+          Result := AllocWords(2);
+          if Result <= 14 then FCode.I22c(OP_IGET_WIDE, Result, Scratch(L, 0), drField, S.FieldRef)
+          else begin FCode.I22c(OP_IGET_WIDE, 8, Scratch(L, 0), drField, S.FieldRef); MoveTyped(Result, 8, S.Desc); end;
+        end
+        else
+        begin
+          Result := AllocWords(1);
+          { IGET's register fields are 4-bit (v0..v15): read into a low temp when the result is a high register, then
+            move it out; the object goes into the other low scratch slot }
+          if Result < 16 then X := Result else X := 2;
+          if SdIsRef(S.Desc) then FCode.I22c(OP_IGET_OBJECT, X, Scratch(L, 0), drField, S.FieldRef)
+          else FCode.I22c(OP_IGET, X, Scratch(L, 0), drField, S.FieldRef);
+          if Result >= 16 then MoveTyped(Result, X, S.Desc);
+        end;
       end;
     ikNew:
       begin
@@ -586,12 +644,20 @@ begin
           AddError('new of an unknown class: ' + Node.Text, Node)
         else
         begin
-          SetLength(Regs, Node.Count + 1);
+          Regs := nil;
+          SetLength(Regs, 1);
           Regs[0] := Result;
           Proto := '(';
           for I := 0 to Node.Count - 1 do
           begin
-            Regs[I + 1] := EmitExpr(Node.Kid(I));
+            R := EmitExpr(Node.Kid(I));
+            SetLength(Regs, Length(Regs) + 1);
+            Regs[High(Regs)] := R;
+            if SdIsWide(Node.Kid(I).Desc) then
+            begin
+              SetLength(Regs, Length(Regs) + 1);
+              Regs[High(Regs)] := R + 1;
+            end;
             Proto := Proto + Node.Kid(I).Desc;
           end;
           Proto := Proto + ')V';
@@ -623,17 +689,17 @@ begin
     if FReturnDesc = 'D' then
     begin
       if Node.Kid(0).Desc <> 'D' then R := ToDouble(R, Node.Kid(0).Desc);
-      if R >= 16 then begin FCode.I12x(OP_MOVE_WIDE, 0, R); R := 0; end;
+      if R <> 0 then begin MoveTyped(0, R, 'D'); R := 0; end;
       FCode.I11x(OP_RETURN_WIDE, R);
     end
     else if SdIsRef(FReturnDesc) then
     begin
-      if R >= 16 then begin FCode.I12x(OP_MOVE_OBJECT, 0, R); R := 0; end;
+      if R <> 0 then begin MoveTyped(0, R, 'Ljava/lang/Object;'); R := 0; end;
       FCode.I11x(OP_RETURN_OBJECT, R);
     end
     else if SdIsWide(FReturnDesc) then
     begin
-      if R >= 16 then begin FCode.I12x(OP_MOVE_WIDE, 0, R); R := 0; end;
+      if R <> 0 then begin MoveTyped(0, R, 'J'); R := 0; end;
       FCode.I11x(OP_RETURN_WIDE, R);
     end
     else
@@ -795,9 +861,24 @@ end;
 
 procedure TDroidMethodGen.Finish;
 begin
+  { the arguments were numbered from ArgBase while the frame grew; now that the highest scratch register is known,
+    put them on top of the frame (they are the frame's last registers in Dalvik) by mapping ArgBase+k -> FMaxReg+k }
   FCode.Registers := FMaxReg + FParamWords;
-  if FMaxReg > ArgBase then
+  if FParamWords > 0 then
     FCode.RemapRegisters(ArgBase, FMaxReg - ArgBase);
+end;
+
+{ collects the class descriptor of every value a 'throw' raises, so those user classes can extend Throwable }
+procedure CollectThrownDescs(Node: TSdIrNode; List: TStringList);
+var
+  I: Integer;
+begin
+  if Node = nil then Exit;
+  if (Node.Kind = ikThrow) and (Node.Count > 0) then
+    if (Node.Kid(0).Desc <> '') and (List.IndexOf(Node.Kid(0).Desc) < 0) then
+      List.Add(Node.Kid(0).Desc);
+  for I := 0 to Node.Count - 1 do
+    CollectThrownDescs(Node.Kid(I), List);
 end;
 
 { SdDroidEmitDex }
@@ -814,6 +895,7 @@ var
   G: TDroidMethodGen;
   I, J, BaseWord: Integer;
   UnitDesc, BaseDesc, ThisReg: string;
+  Thrown: TStringList;
 begin
   Result := False;
   Dex := '';
@@ -822,6 +904,22 @@ begin
   DexFile := TDexFile.Create;
   try
     UnitDesc := Prog.Sem.UnitClassDesc;
+    { a class raised with 'throw' must be a java.lang.Throwable to pass the Dalvik verifier: give such a class (with no
+      explicit base) Throwable as its base }
+    Thrown := TStringList.Create;
+    try
+      for I := 0 to Prog.Methods.Count - 1 do
+        if TSdIrMethod(Prog.Methods[I]).Body <> nil then
+          CollectThrownDescs(TSdIrMethod(Prog.Methods[I]).Body, Thrown);
+      for I := 0 to Thrown.Count - 1 do
+      begin
+        C := Prog.Sem.FindClassByDesc(Thrown[I]);
+        if (C <> nil) and ((C.BaseDesc = '') or (C.BaseDesc = 'Ljava/lang/Object;')) then
+          C.BaseDesc := 'Ljava/lang/Throwable;';
+      end;
+    finally
+      Thrown.Free;
+    end;
     { the program class (the unit's free functions and globals live here) }
     Cls := DexFile.AddClass(UnitDesc, 'Ljava/lang/Object;', ACC_PUBLIC);
     for I := 0 to Prog.Sem.Globals.Count - 1 do
@@ -891,20 +989,21 @@ begin
       Code.Registers := 1;
       Code.Invoke(OP_INVOKE_DIRECT, 'Landroid/app/Activity;-><init>()V', [0]);
       Code.I10x(OP_RETURN_VOID);
-      { onCreate(Bundle): Activity.onCreate(b); r = Program.main(); show it }
+      { onCreate(Bundle): Activity.onCreate(b); r = Program.main(); show it. In Dalvik the arguments are the frame's
+        last registers, so 'this' is v6 and the bundle v7; v0..v5 are scratch. }
       Code := Cls.AddMethod('onCreate', '(Landroid/os/Bundle;)V', ACC_PUBLIC).Code;
-      Code.Registers := 8;    { this v0, bundle v1; then r v2, tv v3, str v4 }
-      Code.Invoke(OP_INVOKE_SUPER, 'Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V', [0, 1]);
+      Code.Registers := 8;    { this v6, bundle v7; r v0, str v1, tv v2, flag v3 }
+      Code.Invoke(OP_INVOKE_SUPER, 'Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V', [6, 7]);
       Code.Invoke(OP_INVOKE_STATIC, UnitDesc + '->main()I', []);
-      Code.I11x(OP_MOVE_RESULT, 2);
-      Code.Invoke(OP_INVOKE_STATIC, 'Ljava/lang/String;->valueOf(I)Ljava/lang/String;', [2]);
-      Code.I11x(OP_MOVE_RESULT_OBJECT, 4);
-      Code.I21c(OP_NEW_INSTANCE, 3, drType, 'Landroid/widget/TextView;');
-      Code.Invoke(OP_INVOKE_DIRECT, 'Landroid/widget/TextView;-><init>(Landroid/content/Context;)V', [3, 0]);
-      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V', [3, 4]);
-      Code.I11n(OP_CONST_4, 5, 1);
-      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setTextIsSelectable(Z)V', [3, 5]);
-      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/app/Activity;->setContentView(Landroid/view/View;)V', [0, 3]);
+      Code.I11x(OP_MOVE_RESULT, 0);
+      Code.Invoke(OP_INVOKE_STATIC, 'Ljava/lang/String;->valueOf(I)Ljava/lang/String;', [0]);
+      Code.I11x(OP_MOVE_RESULT_OBJECT, 1);
+      Code.I21c(OP_NEW_INSTANCE, 2, drType, 'Landroid/widget/TextView;');
+      Code.Invoke(OP_INVOKE_DIRECT, 'Landroid/widget/TextView;-><init>(Landroid/content/Context;)V', [2, 6]);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V', [2, 1]);
+      Code.I11n(OP_CONST_4, 3, 1);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/widget/TextView;->setTextIsSelectable(Z)V', [2, 3]);
+      Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/app/Activity;->setContentView(Landroid/view/View;)V', [6, 2]);
       Code.I10x(OP_RETURN_VOID);
     end;
     Dex := DexFile.Build;
