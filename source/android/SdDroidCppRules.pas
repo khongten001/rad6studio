@@ -19,7 +19,7 @@ uses
   Classes;
 
 type
-  TSdCppRuleKind = (crAsm, crExports, crWindows, crMessageMap, crTemplates);
+  TSdCppRuleKind = (crAsm, crExports, crWindows, crPointerInt, crMessageMap, crTemplates);
 
   TAndroidCppFinding = record
     Line: Integer;
@@ -33,6 +33,7 @@ const
     'asm is not supported on Android',
     'exports is not supported on Android',
     'The Windows API is not available on Android',
+    'A pointer cannot be turned into an integer on Android',
     'Message maps are not available on Android',
     'Templates are not supported on Android yet');
 
@@ -90,6 +91,23 @@ begin
   Result := Pos(LowerCase(Needle), LowerCase(Line)) > 0;
 end;
 
+{ a cast of a pointer to an integer: reinterpret_cast<int/long/...>(p), or an (intptr_t)/(uintptr_t) cast - the
+  C++ spellings of turning a pointer into an integer, which Android has no stable value for }
+function HasPointerIntCast(const S: string): Boolean;
+const
+  IntTypes: array[0..10] of string = (
+    'reinterpret_cast<int', 'reinterpret_cast<long', 'reinterpret_cast<short', 'reinterpret_cast<char',
+    'reinterpret_cast<unsigned', 'reinterpret_cast<signed', 'reinterpret_cast<__int64',
+    'reinterpret_cast<intptr_t', 'reinterpret_cast<uintptr_t',
+    '(intptr_t)', '(uintptr_t)');
+var
+  K: Integer;
+begin
+  Result := False;
+  for K := Low(IntTypes) to High(IntTypes) do
+    if ContainsCI(S, IntTypes[K]) then begin Result := True; Exit; end;
+end;
+
 procedure AddFinding(var Findings: TAndroidCppFindings; Line: Integer; Kind: TSdCppRuleKind);
 var
   N: Integer;
@@ -131,6 +149,7 @@ begin
          ContainsCI(S, '#include <tchar.h>') then
         AddFinding(Findings, LineNo, crWindows);
       if ContainsCI(S, 'winmain') or ContainsCI(S, 'dllmain') then AddFinding(Findings, LineNo, crWindows);
+      if HasPointerIntCast(S) then AddFinding(Findings, LineNo, crPointerInt);
       if ContainsCI(S, 'begin_message_map') or ContainsCI(S, 'end_message_map') then
         AddFinding(Findings, LineNo, crMessageMap);
       { a template declaration 'template <...>' or 'template<...>' }

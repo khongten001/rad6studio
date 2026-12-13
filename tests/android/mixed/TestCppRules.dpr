@@ -42,6 +42,9 @@ begin
     Chk('WinMain', 'int WINAPI WinMain(int a) { return 0; }', 1, 1, crWindows, True);
     Chk('message map', 'BEGIN_MESSAGE_MAP(TForm1, TForm)'#13#10'END_MESSAGE_MAP(TForm1, TForm)', 2, 1, crMessageMap, True);
     Chk('template', 'template <class T> T maxx(T a, T b) { return a; }', 1, 1, crTemplates, True);
+    Chk('reinterpret int', 'void *p = 0;'#13#10'int n = reinterpret_cast<int>(p);', 1, 2, crPointerInt, True);
+    Chk('intptr cast', 'long n = (intptr_t)p;', 1, 1, crPointerInt, True);
+    Chk('legit reinterpret', 'TForm1 *f = reinterpret_cast<TForm1 *>(p);', 0, 0, crPointerInt, False);
     { comments are ignored }
     Chk('asm in // comment', 'int main() { // __asm and BEGIN_MESSAGE_MAP are fine here'#13#10'  return 0; }', 0, 0, crAsm, False);
     Chk('asm in /* */ comment',

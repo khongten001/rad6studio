@@ -31,6 +31,7 @@ int main() {
 BEGIN_MESSAGE_MAP(TForm1, TForm)
 END_MESSAGE_MAP(TForm1, TForm)
 template <class T> T maxx(T a, T b) { return a; }
+int k = reinterpret_cast<int>(this);
 '@ | Set-Content -Encoding UTF8 $src
 
 Add-Type -TypeDefinition @'
@@ -77,7 +78,8 @@ try {
     '4: asm is not supported on Android',
     '8: Message maps are not available on Android',
     '9: Message maps are not available on Android',
-    '10: Templates are not supported on Android yet'
+    '10: Templates are not supported on Android yet',
+    '11: A pointer cannot be turned into an integer on Android'
   ) -join "`n"
   if ($got.Trim() -ne $want.Trim()) {
     Write-Host '--- report ---'; Write-Host $got
