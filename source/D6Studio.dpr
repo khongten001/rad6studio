@@ -282,6 +282,7 @@ uses
   SdCppParse in 'android\SdCppParse.pas',
   SdCppSem in 'android\SdCppSem.pas',
   SdDroidCpp in 'android\SdDroidCpp.pas',
+  SdHppGen in 'android\SdHppGen.pas',
   SdCodeExplorer in 'ide\SdCodeExplorer.pas' {CodeExplorerView},
   SdObjTreeView in 'ide\SdObjTreeView.pas' {ObjTreeView},
   SdNavBar in 'ide\SdNavBar.pas' {NavigationBar},
