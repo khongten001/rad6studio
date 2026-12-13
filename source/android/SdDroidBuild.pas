@@ -49,6 +49,13 @@ type
 
 procedure DroidDefaults(var O: TDroidBuildOptions);
 function DroidBuild(const O: TDroidBuildOptions): TDroidBuildResult;
+
+{ a C++ Android form program built: RtlDir's units (seeded by compiling a program that uses SeedUses, e.g.
+  'Forms, StdCtrls') compiled into one DEX, the C++ source (CppSource, named CppFileName) lowered against its class
+  model and emitted into the same DEX, an Activity <package>.Main that runs the Pascal $init (so the runtime is ready)
+  then the C++ main, and the package signed. The C++ main news the form and Shows it. }
+function CppMixedBuild(const O: TDroidBuildOptions; const CppSource, CppFileName, SeedUses: string;
+  out DexSize, ApkSize: Integer): TDroidBuildResult;
 { Android's adb.exe: on the PATH, else in the Android SDK's platform-tools of the user's local data ('' none) }
 function AdbExe: string;
 { the commands that install Apk on the device adb reaches, replacing the package, and start its activity - the running
@@ -60,7 +67,7 @@ procedure AdbRunCommands(const Adb, Apk, Package: string; WaitDebugger: Boolean;
 implementation
 
 uses
-  SdApk, SdDroidForms, SdFileNames;
+  SdApk, SdDroidForms, SdFileNames, SdDex, SdDroidIr, SdDroidGen, SdDroidCpp;
 
 function AdbExe: string;
 begin
@@ -172,6 +179,155 @@ begin
     end;
   finally
     Paths.Free;
+    C.Free;
+  end;
+end;
+
+function CppMixedBuild(const O: TDroidBuildOptions; const CppSource, CppFileName, SeedUses: string;
+  out DexSize, ApkSize: Integer): TDroidBuildResult;
+const
+  Act = 'Landroid/app/Activity;';
+  Ctx = 'Landroid/content/Context;';
+  View = 'Landroid/view/View;';
+  TV = 'Landroid/widget/TextView;';
+  Str = 'Ljava/lang/String;';
+  Bundle = 'Landroid/os/Bundle;';
+var
+  C: TDroidCompiler;
+  Model: TStringList;
+  Prog: TSdIrProgram;
+  Errs, GenErrs: TStrings;
+  PDex, MergedDex, PDesc, CppDesc, MainDesc, PasFile, TmpDir, SeedSrc: string;
+  M: TApkManifest;
+  Root: TAxmlNode;
+  Entries: TApkEntries;
+  Signer: TApkSigner;
+  Apk, Icon: string;
+  Cls: TDexClass;
+  Code: TDexCode;
+  Done: TDexLabel;
+  I: Integer;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  DexSize := 0; ApkSize := 0;
+  Result.ErrorText := '';
+  Prog := nil; Errs := nil;
+  C := TDroidCompiler.Create;
+  Model := TStringList.Create;
+  try
+    { a synthetic Pascal program that uses the form's control units: compiling it puts the RTL in the DEX }
+    TmpDir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) + 'cppmixedbuild';
+    ForceDirectories(TmpDir);
+    PasFile := TmpDir + '\RtlUses.pas';
+    SeedSrc := 'program RtlUses;'#13#10 + 'uses ' + SeedUses + ';'#13#10 + 'begin'#13#10 + 'end.'#13#10;
+    WriteFileU(PasFile, SeedSrc);
+
+    { the seed program's own (unused) Activity must not collide with the real one we add below }
+    C.AppPackage := 'org.internal.cppseed';
+    C.SearchPath.Add(ExtractFileDir(ExpandFileName(CppFileName)));
+    C.SearchPath.Add(O.RtlDir);
+    if not C.CompileProgram(PasFile, PDex) then
+    begin
+      Result.ErrorText := C.ErrorText; Result.ErrorFile := C.ErrorFile;
+      Result.ErrorLine := C.ErrorLine; Result.ErrorCol := C.ErrorCol;
+      Exit;
+    end;
+    PDesc := C.ProgramClassDesc;
+
+    C.DumpModel(Model);
+    if not SdCppLowerToIrExt(CppSource, CppFileName, 'CppUnit', nil, nil, Model, Prog, Errs) then
+    begin
+      if Errs.Count > 0 then Result.ErrorText := Errs[0] else Result.ErrorText := 'C++ front end failed';
+      Result.ErrorFile := CppFileName;
+      Exit;
+    end;
+    GenErrs := nil;
+    SdDroidEmitInto(C.DexFile, Prog, GenErrs, '');
+    if GenErrs.Count > 0 then
+    begin
+      Result.ErrorText := GenErrs[0]; Result.ErrorFile := CppFileName;
+      GenErrs.Free;
+      Exit;
+    end;
+    GenErrs.Free;
+    CppDesc := Prog.Sem.UnitClassDesc;
+
+    { the Activity: set the System activity, run the Pascal $init, run the C++ main, fall back to a TextView only if the
+      form showed nothing }
+    MainDesc := 'L' + StringReplace(O.Package, '.', '/', [rfReplaceAll]) + '/Main;';
+    Cls := C.DexFile.AddClass(MainDesc, Act, ACC_PUBLIC);
+    Code := Cls.AddMethod('<init>', '()V', ACC_PUBLIC or ACC_CONSTRUCTOR).Code;
+    Code.Registers := 1;
+    Code.Invoke(OP_INVOKE_DIRECT, Act + '-><init>()V', [0]);
+    Code.I10x(OP_RETURN_VOID);
+    Code := Cls.AddMethod('onCreate', '(' + Bundle + ')V', ACC_PUBLIC).Code;
+    Code.Registers := 8;
+    Code.Invoke(OP_INVOKE_SUPER, Act + '->onCreate(' + Bundle + ')V', [6, 7]);
+    Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetActivity(Ljava/lang/Object;)V', [6]);
+    Code.Invoke(OP_INVOKE_STATIC, PDesc + '->$init()V', []);
+    Code.Invoke(OP_INVOKE_STATIC, CppDesc + '->main()I', []);
+    Done := Code.NewLabel;
+    Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_HasContent()Z', []);
+    Code.I11x(OP_MOVE_RESULT, 3);
+    Code.I21t(OP_IF_NEZ, 3, Done);
+    Code.I21c(OP_NEW_INSTANCE, 1, drType, TV);
+    Code.Invoke(OP_INVOKE_DIRECT, TV + '-><init>(' + Ctx + ')V', [1, 6]);
+    Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_Output()' + Str, []);
+    Code.I11x(OP_MOVE_RESULT_OBJECT, 2);
+    Code.Invoke(OP_INVOKE_VIRTUAL, TV + '->setText(Ljava/lang/CharSequence;)V', [1, 2]);
+    Code.Invoke(OP_INVOKE_VIRTUAL, Act + '->setContentView(' + View + ')V', [6, 1]);
+    Code.Mark(Done);
+    Code.I10x(OP_RETURN_VOID);
+
+    MergedDex := C.DexFile.Build;
+    DexSize := Length(MergedDex);
+    Result.DexSize := DexSize;
+    try
+      M.Package := O.Package;
+      M.VersionCode := O.VersionCode;
+      M.VersionName := O.VersionName;
+      M.AppLabel := O.AppLabel;
+      if M.AppLabel = '' then M.AppLabel := ChangeFileExt(ExtractFileName(CppFileName), '');
+      M.MinSdk := O.MinSdk;
+      M.TargetSdk := O.TargetSdk;
+      M.Debuggable := O.Debuggable;
+      M.Activity := O.Package + '.Main';
+      M.Permissions := O.Permissions;
+      M.Icon := (O.IconFile <> '') or (O.IconData <> '');
+      Root := ApkManifest(M);
+      try
+        AddApkEntry(Entries, 'AndroidManifest.xml', AxmlDocument(Root));
+      finally
+        Root.Free;
+      end;
+      AddApkEntry(Entries, 'classes.dex', MergedDex);
+      for I := 0 to C.Assets.Count - 1 do
+        AddApkEntry(Entries, 'assets/' + C.Assets[I], TDroidAsset(C.Assets.Objects[I]).Data);
+      if M.Icon then
+      begin
+        AddApkEntry(Entries, 'resources.arsc', ApkResourceTable(O.Package));
+        if O.IconData <> '' then Icon := O.IconData else Icon := ReadFileU(O.IconFile);
+        AddApkEntry(Entries, 'res/mipmap/ic_launcher.png', ApkIconPng(Icon, 192));
+      end;
+      if O.Keystore <> '' then Signer := ApkKeystoreSigner(O.Keystore, O.KeystorePassword)
+      else Signer := ApkDebugSigner(O.DebugKey);
+      try
+        Apk := ApkBuild(Entries, Signer);
+      finally
+        Signer.Free;
+      end;
+      ForceDirectories(ExtractFileDir(ExpandFileName(O.OutApk)));
+      WriteFileU(O.OutApk, Apk);
+      ApkSize := Length(Apk);
+      Result.ApkSize := ApkSize;
+      Result.Ok := True;
+    except
+      on E: Exception do Result.ErrorText := E.Message;
+    end;
+  finally
+    Model.Free;
+    Prog.Free;
+    Errs.Free;
     C.Free;
   end;
 end;
