@@ -61,10 +61,13 @@ type
     procedure Release(Mark: Integer);
     procedure LoadInt(Reg: Integer; V: Int64);
     procedure Move(Dst, Src: Integer);
+    procedure MoveTyped(Dst, Src: Integer; const Desc: string);
     function Scratch(Reg: Integer; Slot: Integer): Integer;
     function EmitExpr(Node: TSdIrNode): Integer;
     function EmitCompare(const Op: string; L, R: Integer): Integer;
     function EmitCall(Node: TSdIrNode): Integer;
+    function EnsureStringReg(Reg: Integer; const Desc: string): Integer;
+    procedure EmitTry(Node: TSdIrNode);
     procedure EmitStmt(Node: TSdIrNode);
     procedure EmitBlock(Node: TSdIrNode);
     procedure EmitReturn(Node: TSdIrNode);
@@ -180,6 +183,25 @@ begin
   else FCode.I32x(OP_MOVE_16, Dst, Src);
 end;
 
+procedure TDroidMethodGen.MoveTyped(Dst, Src: Integer; const Desc: string);
+begin
+  if Dst = Src then Exit;
+  if SdIsWide(Desc) then
+  begin
+    if (Dst < 16) and (Src < 16) then FCode.I12x(OP_MOVE_WIDE, Dst, Src)
+    else if Dst < 256 then FCode.I22x(OP_MOVE_WIDE_FROM16, Dst, Src)
+    else FCode.I32x(OP_MOVE_WIDE_16, Dst, Src);
+  end
+  else if SdIsRef(Desc) then
+  begin
+    if (Dst < 16) and (Src < 16) then FCode.I12x(OP_MOVE_OBJECT, Dst, Src)
+    else if Dst < 256 then FCode.I22x(OP_MOVE_OBJECT_FROM16, Dst, Src)
+    else FCode.I32x(OP_MOVE_OBJECT_16, Dst, Src);
+  end
+  else
+    Move(Dst, Src);
+end;
+
 procedure TDroidMethodGen.LoadInt(Reg: Integer; V: Int64);
 begin
   if (V >= -8) and (V <= 7) then FCode.I11n(OP_CONST_4, Reg, V)
@@ -215,6 +237,59 @@ begin
   FCode.Mark(LTrue);
   LoadInt(Result, 1);
   FCode.Mark(LEnd);
+end;
+
+function TDroidMethodGen.EnsureStringReg(Reg: Integer; const Desc: string): Integer;
+var
+  Sig: string;
+begin
+  if Desc = 'Ljava/lang/String;' then
+  begin
+    Result := Reg;
+    Exit;
+  end;
+  { wrap a non-string value as a String through String.valueOf }
+  Sig := 'Ljava/lang/String;->valueOf(';
+  if Desc = 'Z' then Sig := Sig + 'Z)'
+  else if Desc = 'C' then Sig := Sig + 'C)'
+  else if Desc = 'J' then Sig := Sig + 'J)'
+  else if Desc = 'D' then Sig := Sig + 'D)'
+  else Sig := Sig + 'I)';
+  Sig := Sig + 'Ljava/lang/String;';
+  FCode.Invoke(OP_INVOKE_STATIC, Sig, [Scratch(Reg, 0)]);
+  Result := AllocWords(1);
+  FCode.I11x(OP_MOVE_RESULT_OBJECT, Result);
+end;
+
+procedure TDroidMethodGen.EmitTry(Node: TSdIrNode);
+var
+  LStart, LEnd, LHandler, LAfter: TDexLabel;
+  CatchBlk: TSdIrNode;
+begin
+  if Node.Count = 0 then Exit;
+  LStart := FCode.NewLabel;
+  LEnd := FCode.NewLabel;
+  LHandler := FCode.NewLabel;
+  LAfter := FCode.NewLabel;
+  FCode.Mark(LStart);
+  EmitStmt(Node.Kid(0));
+  FCode.Mark(LEnd);
+  FCode.Goto_(LAfter);
+  FCode.Mark(LHandler);
+  if Node.Count > 1 then
+  begin
+    CatchBlk := Node.Kid(1);
+    if CatchBlk.Sym <> nil then
+    begin
+      CatchBlk.Sym.Reg := AllocWords(1);
+      FCode.I11x(OP_MOVE_EXCEPTION, CatchBlk.Sym.Reg);
+    end;
+    EmitBlock(CatchBlk);
+  end
+  else
+    FCode.I10x(OP_RETURN_VOID);   { no catch: rethrow-ish; keep the frame valid }
+  FCode.Mark(LAfter);
+  FCode.AddTry(LStart, LEnd, '', LHandler);
 end;
 
 function TDroidMethodGen.EmitCall(Node: TSdIrNode): Integer;
@@ -289,7 +364,7 @@ begin
       begin
         Result := AllocWords(1);
         S := Node.Sym;
-        if (S <> nil) and (S.Reg >= 0) then Move(Result, S.Reg)
+        if (S <> nil) and (S.Reg >= 0) then MoveTyped(Result, S.Reg, S.Desc)
         else if (S <> nil) and (S.Kind = skStaticField) then
         begin
           FCode.I21c(OP_SGET, Result, drField, S.FieldRef);
@@ -319,6 +394,42 @@ begin
       end;
     ikBin:
       begin
+        { string operands: '+' is concat, '=='/'!=' is equals/not-equals }
+        if (Node.Kid(0).Desc = 'Ljava/lang/String;') or (Node.Kid(1).Desc = 'Ljava/lang/String;') then
+        begin
+          if Node.Text = '+' then
+          begin
+            L := EnsureStringReg(EmitExpr(Node.Kid(0)), Node.Kid(0).Desc);
+            R := EnsureStringReg(EmitExpr(Node.Kid(1)), Node.Kid(1).Desc);
+            Result := AllocWords(1);
+            FCode.Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;',
+              [Scratch(L, 0), Scratch(R, 1)]);
+            FCode.I11x(OP_MOVE_RESULT_OBJECT, Result);
+          end
+          else if (Node.Text = '==') or (Node.Text = '!=') then
+          begin
+            L := EnsureStringReg(EmitExpr(Node.Kid(0)), Node.Kid(0).Desc);
+            R := EnsureStringReg(EmitExpr(Node.Kid(1)), Node.Kid(1).Desc);
+            Result := AllocWords(1);
+            FCode.Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/String;->equals(Ljava/lang/Object;)Z',
+              [Scratch(L, 0), Scratch(R, 1)]);
+            FCode.I11x(OP_MOVE_RESULT, Result);
+            if Node.Text = '!=' then
+            begin
+              R := AllocWords(1);
+              LoadInt(R, 1);
+              FCode.I23x(OP_XOR_INT, Result, Result, R);
+            end;
+          end
+          else
+          begin
+            AddError('string operator not lowered yet: ' + Node.Text, Node);
+            Result := AllocWords(1);
+            LoadInt(Result, 0);
+          end;
+        end
+        else
+        begin
         L := EmitExpr(Node.Kid(0));
         if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
            (Node.Text = '==') or (Node.Text = '!=') then
@@ -353,6 +464,7 @@ begin
             LoadInt(Result, 0);
           end;
         end;
+        end;
       end;
     ikCallExpr:
       begin Result := EmitCall(Node); end;
@@ -362,8 +474,8 @@ begin
       begin
         Result := AllocWords(1);
         S := Node.Sym;
-        if (S <> nil) and (S.Reg >= 0) then Move(Result, S.Reg)
-        else Move(Result, ArgBase);
+        if (S <> nil) and (S.Reg >= 0) then MoveTyped(Result, S.Reg, S.Desc)
+        else MoveTyped(Result, ArgBase, 'Ljava/lang/Object;');
       end;
     ikField:
       begin
@@ -455,7 +567,7 @@ begin
           if Node.Count > 0 then
           begin
             X := EmitExpr(Node.Kid(0));
-            Move(S.Reg, X);
+            MoveTyped(S.Reg, X, S.Desc);
           end
           else
             LoadInt(S.Reg, 0);
@@ -481,7 +593,7 @@ begin
             S := nil;
             if Node.Kid(0) <> nil then S := Node.Kid(0).Sym;
             X := EmitExpr(Node.Kid(1));
-            if (S <> nil) and (S.Reg >= 0) then Move(S.Reg, X)
+            if (S <> nil) and (S.Reg >= 0) then MoveTyped(S.Reg, X, S.Desc)
             else if (S <> nil) and (S.Kind = skStaticField) then
             begin
               if SdIsRef(S.Desc) then FCode.I21c(OP_SPUT_OBJECT, Scratch(X, 0), drField, S.FieldRef)
@@ -561,6 +673,17 @@ begin
       if FBreak.Count > 0 then FCode.Goto_(TDexLabel(FBreak.Last));
     ikContinue:
       if FContinue.Count > 0 then FCode.Goto_(TDexLabel(FContinue.Last));
+    ikTry: EmitTry(Node);
+    ikThrow:
+      begin
+        if Node.Count > 0 then
+        begin
+          X := EmitExpr(Node.Kid(0));
+          FCode.I11x(OP_THROW, Scratch(X, 0));
+        end
+        else
+          AddError('a bare throw is not lowered yet', Node);
+      end;
   else
     AddError('statement not lowered yet', Node);
   end;

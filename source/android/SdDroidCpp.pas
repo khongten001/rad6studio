@@ -262,6 +262,9 @@ function TSdCppCompile.LowerStmt(Node: TSdAstNode): TSdIrNode;
 var
   E, S, Cond: TSdIrNode;
   Local: TSdSym;
+  CatchBlk, Inner: TSdIrNode;
+  CatchSym: TSdSym;
+  I: Integer;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -336,7 +339,36 @@ begin
       begin
         Result := TSdIrNode.Create(ikThrow);
         Result.Line := Node.Line; Result.Col := Node.Col;
-        Result.AddNode(LowerExpr(Node.Kid(0)));
+        if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        Exit;
+      end;
+    aTry:
+      begin
+        Result := TSdIrNode.Create(ikTry);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.AddNode(LowerBlock(Node.Kid(0)));     { the try body }
+        for I := 1 to Node.Count - 1 do
+          if Node.Kid(I).Kind = aCatch then
+          begin
+            CatchBlk := TSdIrNode.Create(ikBlock);
+            CatchSym := TSdSym.Create(skLocal, Node.Kid(I).Text, TypeDesc(Node.Kid(I).StrValue));
+            DeclareLocal(CatchSym);
+            CatchBlk.Sym := CatchSym;
+            CatchBlk.Text := CatchSym.Name;
+            CatchBlk.Desc := CatchSym.Desc;
+            { the catch's block body }
+            if Node.Kid(I).Count > 0 then
+            begin
+              Inner := LowerBlock(Node.Kid(I).Kid(0));
+              while Inner.Count > 0 do
+              begin
+                CatchBlk.AddNode(Inner.Kid(0));
+                Inner.Kids.Delete(0);   { move ownership }
+              end;
+              Inner.Free;
+            end;
+            Result.AddNode(CatchBlk);
+          end;
         Exit;
       end;
   else

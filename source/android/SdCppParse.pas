@@ -798,9 +798,10 @@ begin
       Take;
       Body := Result.Add(aCatch, '', T.Line, T.Col);
       ExpectOp('(');
-      { the exception declaration }
-      ParseDeclSpecs;
+      { the exception declaration: its type and variable name }
+      Body.StrValue := ParseDeclSpecs;
       ParseDeclarator(Name);
+      Body.Text := Name;
       ExpectOp(')');
       Body.AddNode(ParseBlock);
     end;
