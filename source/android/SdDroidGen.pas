@@ -1020,10 +1020,11 @@ begin
       try
         for J := 0 to Method.Params.Count - 1 do
           G.AddParam(TSdSym(Method.Params[J]));
-        { a constructor first initialises its base. An Object base takes nothing (only 'this'). A Pascal base (a form's
-          TForm, a control's TButton) is made the Pascal way: its allocator <init>()V then its Create constructor, which
-          is what runs the base's own initialisation (and _DfmLoad); a C++ ctor's parameters mirror that Create's. A Java
-          base is the plain <init> taking the constructor's parameters. }
+        { a constructor first initialises its base, the Pascal way. Always: the base's allocator <init>()V on 'this'. Then,
+          when the C++ constructor's own parameters mirror a Create of the base (a form's TForm, a control's TButton),
+          that Create runs too - it is the base's real initialisation (and _DfmLoad). A base without a matching Create (a
+          plain TObject descendant with its own ctor parameters) gets only the allocator. The constructor's arguments are
+          not forwarded to an unmatched base constructor (a base-class initializer list is out of this first subset). }
         if Method.Sym.JvmName = '<init>' then
         begin
           BaseDesc := 'Ljava/lang/Object;';
@@ -1031,7 +1032,7 @@ begin
             BaseDesc := Prog.Sem.FindClassByDesc(Method.Sym.Owner).BaseDesc;
           ThisReg := 'Ljava/lang/Object;';
           BaseCtor := nil;
-          if (BaseDesc <> '') and (BaseDesc <> 'Ljava/lang/Object;') and (Method.Params.Count > 0) then
+          if (BaseDesc <> '') and (BaseDesc <> 'Ljava/lang/Object;') and (Method.Params.Count > 1) then
             BaseCtor := Prog.Sem.FindExternalMethod(BaseDesc, 'Create', Method.Params.Count - 1);
           BaseRegs := nil;
           for J := 0 to Method.Params.Count - 1 do
@@ -1050,13 +1051,9 @@ begin
             G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [ArgBase]);
             G.FCode.Invoke(OP_INVOKE_VIRTUAL, BaseCtor.MethodRef, BaseRegs);
           end
-          else if Method.Params.Count > 0 then
-          begin
-            if (BaseDesc = '') or (BaseDesc = 'Ljava/lang/Object;') then
-              G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [ArgBase])
-            else
-              G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>' + Method.Sym.Proto, BaseRegs);
-          end;
+          else
+            { no matching Create: just the base allocator (a class extending Object needs it too) }
+            G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [ArgBase]);
         end;
         G.EmitBlock(Method.Body);
         if Method.Sym.Desc = 'V' then

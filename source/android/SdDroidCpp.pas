@@ -648,6 +648,16 @@ begin
       end;
     aUnary:
       begin
+        if (Node.Text = '*') or (Node.Text = '&') then
+        begin
+          { in this first C++ subset a class pointer/reference IS the object reference, so *p (the object) and &x (a
+            pointer to it) are both that reference: the identity. A raw pointer (TPtr, char* ...) or a value that is not
+            a reference is reported, never mis-compiled (the old code turned *p into !p). }
+          Result := LowerExpr(Node.Kid(0));
+          if (Result = nil) or (Result.Desc = '') or not SdIsRef(Result.Desc) then
+            Error('the dereference / address-of operator (* and &) is supported for class pointers only', Node);
+          Exit;
+        end;
         Result := TSdIrNode.Create(ikUn);
         Result.Text := Node.Text;
         Result.AddNode(LowerExpr(Node.Kid(0)));

@@ -729,6 +729,9 @@ begin
   C := TSdCppClass.Create;
   C.Sym := TSdSym.Create(skClass, Node.Text, ClassDescOf(Node.Text));
   C.BaseDesc := 'Ljava/lang/Object;';
+  { registered before its members are collected, so a member's own type that names this class (TNode *Next in TNode)
+    resolves to the class's descriptor, not to a generic TPtr }
+  FClasses.Add(C);
   for I := 0 to Node.Count - 1 do
   begin
     M := Node.Kid(I);
@@ -772,7 +775,6 @@ begin
       C.Methods.Add(Sym);
     end;
   end;
-  FClasses.Add(C);
 end;
 
 procedure TSdCppSem.CollectFunc(Node: TSdAstNode);
