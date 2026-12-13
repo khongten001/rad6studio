@@ -45,6 +45,8 @@ type
     FErrors: TStrings;
     FAnon: Integer;
     FExtDesc: TStringList;  // imported (RTL) classes: Name=Descriptor, so a C++ class can extend one
+    FExtFuncs: TStringList; // imported routines: Name=Owner|JvmName|Proto|RetDesc
+    FExtFuncSyms: TList;    // TSdSym made for external routines (freed with the sem)
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
     procedure CollectFunc(Node: TSdAstNode);
@@ -67,6 +69,12 @@ type
     { a class the C++ program imports from the RTL (already in the shared DEX): its C++ name and DEX descriptor }
     procedure RegisterExternalClass(const Name, Desc: string);
     function IsExternalClass(const Name: string): Boolean;
+    { a routine the C++ program imports from the RTL/Pascal side (already in the shared DEX): its class descriptor,
+      JVM name, prototype '(...)R' and return descriptor }
+    procedure RegisterExternalFunc(const Name, Owner, JvmName, Proto, RetDesc: string);
+    { add "Name=Owner|JvmName|Proto|RetDesc" lines (nil: none) }
+    procedure ImportExternalFuncs(List: TStrings);
+    function FindExternalFunc(const Name: string): TSdSym;
     { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
     function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
@@ -179,6 +187,8 @@ begin
   FGlobals := TList.Create;
   FErrors := TStringList.Create;
   FExtDesc := TStringList.Create;
+  FExtFuncs := TStringList.Create;
+  FExtFuncSyms := TList.Create;
   if ExtClasses <> nil then
     for I := 0 to ExtClasses.Count - 1 do
       FExtDesc.Add(ExtClasses[I]);   { 'Name=Descriptor' - registered before Collect resolves bases }
@@ -213,6 +223,9 @@ begin
   FGlobals.Free;
   FErrors.Free;
   FExtDesc.Free;
+  FExtFuncs.Free;
+  for I := 0 to FExtFuncSyms.Count - 1 do TSdSym(FExtFuncSyms[I]).Free;
+  FExtFuncSyms.Free;
   inherited Destroy;
 end;
 
@@ -229,6 +242,47 @@ end;
 function TSdCppSem.IsExternalClass(const Name: string): Boolean;
 begin
   Result := FExtDesc.IndexOfName(Name) >= 0;
+end;
+
+procedure TSdCppSem.RegisterExternalFunc(const Name, Owner, JvmName, Proto, RetDesc: string);
+begin
+  FExtFuncs.Values[Name] := Owner + '|' + JvmName + '|' + Proto + '|' + RetDesc;
+end;
+
+procedure TSdCppSem.ImportExternalFuncs(List: TStrings);
+var
+  I: Integer;
+begin
+  if List = nil then Exit;
+  for I := 0 to List.Count - 1 do
+    if Trim(List[I]) <> '' then FExtFuncs.Add(Trim(List[I]));
+end;
+
+procedure SplitBar(const S: string; out A, B, C, D: string);
+var
+  W: string;
+  P: Integer;
+begin
+  W := S;
+  P := Pos('|', W); A := Copy(W, 1, P - 1); Delete(W, 1, P);
+  P := Pos('|', W); B := Copy(W, 1, P - 1); Delete(W, 1, P);
+  P := Pos('|', W); C := Copy(W, 1, P - 1); Delete(W, 1, P);
+  D := W;
+end;
+
+function TSdCppSem.FindExternalFunc(const Name: string): TSdSym;
+var
+  Owner, Jvm, Proto, Ret: string;
+begin
+  Result := nil;
+  if FExtFuncs.IndexOfName(Name) < 0 then Exit;
+  SplitBar(FExtFuncs.Values[Name], Owner, Jvm, Proto, Ret);
+  Result := TSdSym.Create(skMethod, Name, Ret);
+  Result.Owner := Owner;
+  Result.JvmName := Jvm;
+  Result.Proto := Proto;
+  Result.IsStatic := True;
+  FExtFuncSyms.Add(Result);
 end;
 
 function TSdCppSem.ResolveClassDesc(const Name: string): string;
