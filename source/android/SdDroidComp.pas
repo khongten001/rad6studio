@@ -8915,6 +8915,16 @@ begin
         begin
           Accessor('G', T.Desc, S.Name, S.Typ.Desc, S.ReadSym);
           Accessor('S', T.Desc, S.Name, S.Typ.Desc, S.WriteSym);
+          { a default array property (Items[i], Strings[i]): its getter and setter, so obj[i] / obj[i] = v call them }
+          if S.IsDefault and (S.ReadSym <> nil) and (S.ReadSym.Kind = dsRoutine) then
+          begin
+            St := S.ReadSym.JavaName + '|' + S.ReadSym.Proto + '|';
+            if (S.WriteSym <> nil) and (S.WriteSym.Kind = dsRoutine) then
+              St := St + S.WriteSym.JavaName + '|' + S.WriteSym.Proto
+            else
+              St := St + '|';
+            Strings.Add('D|' + T.Desc + '|' + St);
+          end;
         end;
       end;
     end;

@@ -50,6 +50,7 @@ type
     FExtSuper: TStringList;   // imported class ancestors: Desc=Super
     FExtGetters: TStringList; // imported properties' getters: 'OwnerDesc|Prop|Jvm|ProtoOrFieldDesc'
     FExtSetters: TStringList; // imported properties' setters: same shape
+    FExtDefaults: TStringList; // imported default array properties: 'OwnerDesc|GetJvm|GetProto|PutJvm|PutProto'
     FPredefs: TStringList;    // predefined integer constants the RTL declares (colors, ...): Name=IntValue
     FConsts: TStringList;     // the program's own enum values: Name=IntValue
     FEnumTypes: TStringList;  // the program's enumeration type names (an enum-typed value is an int)
@@ -98,6 +99,10 @@ type
     function MakeExtMethod(const OwnerDesc, Jvm, Proto: string): TSdSym;
     { a field symbol for an imported field (for a property's field accessor) }
     function MakeExtField(const OwnerDesc, Jvm, Desc: string): TSdSym;
+    { an imported class's default array property (Items[i], Strings[i]): its getter/setter JVM names and protos,
+      walking ancestors. False when the class has none. }
+    function FindExternalDefaultProp(const OwnerDesc: string;
+      out GetJvm, GetProto, PutJvm, PutProto: string): Boolean;
     { an integer value the RTL declares as a constant (clBtnFace, ...), e.g. a .dfm's Color = clBtnFace; False if not one }
     function FindPredefConst(const Name: string; out Value: Int64): Boolean;
     // a value the program's own enumerations declare (enum A, B=5, C;), as an int constant; False if not one
@@ -219,6 +224,7 @@ begin
   FExtSuper := TStringList.Create;
   FExtGetters := TStringList.Create;
   FExtSetters := TStringList.Create;
+  FExtDefaults := TStringList.Create;
   FPredefs := TStringList.Create;
   FConsts := TStringList.Create;
   FEnumTypes := TStringList.Create;
@@ -290,6 +296,7 @@ begin
   FExtSuper.Free;
   FExtGetters.Free;
   FExtSetters.Free;
+  FExtDefaults.Free;
   FPredefs.Free;
   FConsts.Free;
   FEnumTypes.Free;
@@ -406,6 +413,17 @@ begin
         Parts.Clear;
         SplitAll(Line, Parts);
         if Parts.Count >= 6 then FExtSetters.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[4] + '|' + Parts[5]);
+      end
+      else if Kind = 'D' then
+      begin
+        { D|OwnerDesc|GetJvm|GetProto|PutJvm|PutProto (the last two may be empty) }
+        Parts.Clear;
+        SplitAll(Line, Parts);
+        if Parts.Count >= 4 then
+        begin
+          while Parts.Count < 6 do Parts.Add('');
+          FExtDefaults.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[3] + '|' + Parts[4] + '|' + Parts[5]);
+        end;
       end;
     end;
   finally
@@ -502,6 +520,38 @@ begin
   Result.JvmName := Jvm;
   Result.IsStatic := False;
   FExtFuncSyms.Add(Result);
+end;
+
+function TSdCppSem.FindExternalDefaultProp(const OwnerDesc: string;
+  out GetJvm, GetProto, PutJvm, PutProto: string): Boolean;
+var
+  Cur: string;
+  I, P: Integer;
+  Line, Owner, A, B, C, D: string;
+begin
+  Result := False;
+  GetJvm := ''; GetProto := ''; PutJvm := ''; PutProto := '';
+  Cur := OwnerDesc;
+  { a C++ class of the program: start from its imported base }
+  if (Cur <> '') and (FindClassByDesc(Cur) <> nil) then Cur := FindClassByDesc(Cur).BaseDesc;
+  while Cur <> '' do
+  begin
+    for I := 0 to FExtDefaults.Count - 1 do
+    begin
+      Line := FExtDefaults[I];
+      P := Pos('|', Line); Owner := Copy(Line, 1, P - 1);
+      if Owner <> Cur then Continue;
+      Delete(Line, 1, P);                       { GetJvm|GetProto|PutJvm|PutProto }
+      P := Pos('|', Line); A := Copy(Line, 1, P - 1); Delete(Line, 1, P);   { GetJvm }
+      P := Pos('|', Line); B := Copy(Line, 1, P - 1); Delete(Line, 1, P);   { GetProto }
+      P := Pos('|', Line); C := Copy(Line, 1, P - 1); Delete(Line, 1, P);   { PutJvm }
+      D := Line;                                                            { PutProto }
+      GetJvm := A; GetProto := B; PutJvm := C; PutProto := D;
+      Result := True;
+      Exit;
+    end;
+    if FExtSuper.IndexOfName(Cur) >= 0 then Cur := FExtSuper.Values[Cur] else Cur := '';
+  end;
 end;
 
 function TSdCppSem.FindPredefConst(const Name: string; out Value: Int64): Boolean;

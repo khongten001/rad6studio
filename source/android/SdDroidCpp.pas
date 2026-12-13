@@ -309,8 +309,8 @@ var
   CatchBlk, Inner: TSdIrNode;
   CatchSym: TSdSym;
   AssignExpr: TSdAstNode;
-  Recv, Fld, MP: TSdIrNode;
-  Name, DeclOwner, Jvm, Sig: string;
+  Recv, Fld, MP, Idx: TSdIrNode;
+  Name, DeclOwner, Jvm, Sig, GJ, GP, PJ, PP: string;
   I: Integer;
 begin
   Result := nil;
@@ -337,8 +337,30 @@ begin
           AssignExpr := Node.Kid(0);
           Recv := nil;
           Name := '';
+          { obj[i] = v: an imported class's default array property (Items[i], Strings[i]) - a setter call Put(i, v) }
+          if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aIndex) then
+          begin
+            Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
+            Idx := LowerExpr(AssignExpr.Kid(0).Kid(1));
+            if (Recv <> nil) and FSem.FindExternalDefaultProp(Recv.Desc, GJ, GP, PJ, PP) and (PJ <> '') then
+            begin
+              Fld := TSdIrNode.Create(ikCallExpr);
+              Fld.Text := '[]=';
+              Fld.Sym := FSem.MakeExtMethod(Recv.Desc, PJ, PP);
+              Fld.Desc := 'V';
+              Fld.AddNode(Recv);
+              Fld.AddNode(Idx);
+              Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              Result := TSdIrNode.Create(ikExprStmt);
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.AddNode(Fld);
+              Exit;
+            end;
+            if Recv <> nil then Recv.Free;
+            if Idx <> nil then Idx.Free;
+          end
           { a property write on an imported RTL class: obj.Prop = v, or an unqualified Prop = v of the form itself }
-          if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
+          else if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
              (FSem.FindField(StripMember(AssignExpr.Kid(0).Text)) = nil) then
           begin
             Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
@@ -498,8 +520,8 @@ var
   Args, A: TSdAstNode;
   I, ArgN: Integer;
   CV: Int64;
-  Name, DeclOwner, Jvm, Sig: string;
-  ThisNode, Recv: TSdIrNode;
+  Name, DeclOwner, Jvm, Sig, GJ, GP, PJ, PP: string;
+  ThisNode, Recv, Idx: TSdIrNode;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -617,6 +639,28 @@ begin
           Result.Text := Name;
           Result.Sym := nil;
           Result.AddNode(Recv);
+        end;
+      end;
+    aIndex:
+      begin
+        { obj[i]: an imported class's default array property (Items[i], Strings[i]) - a getter call Get(i) }
+        Recv := LowerExpr(Node.Kid(0));
+        Idx := LowerExpr(Node.Kid(1));
+        if (Recv <> nil) and FSem.FindExternalDefaultProp(Recv.Desc, GJ, GP, PJ, PP) then
+        begin
+          Result := TSdIrNode.Create(ikCallExpr);
+          Result.Text := '[]';
+          Result.Sym := FSem.MakeExtMethod(Recv.Desc, GJ, GP);
+          Result.Desc := Result.Sym.Desc;
+          Result.AddNode(Recv);
+          Result.AddNode(Idx);
+        end
+        else
+        begin
+          Result := TSdIrNode.Create(ikConstInt);
+          Result.IntValue := 0;
+          Result.Desc := 'I';
+          Error('array indexing is supported for a class''s default array property (Items[i], Strings[i]) only', Node);
         end;
       end;
     aNew:

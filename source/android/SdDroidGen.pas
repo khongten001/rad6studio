@@ -368,8 +368,12 @@ end;
 
 function TDroidMethodGen.EmitCall(Node: TSdIrNode): Integer;
 var
-  Regs: array of Integer;
+  WRegs: array of Integer;
+  VRegs: array of Integer;
+  VDescs: array of string;
   I, First, N, R: Integer;
+  VCount, Total, Cur, Block: Integer;
+  Fits35, Consec: Boolean;
 begin
   if Node.Sym = nil then
   begin
@@ -384,30 +388,72 @@ begin
     First := 1;          { child 0 is the receiver }
   N := Node.Count - First;
   if N < 0 then N := 0;
-  { the invoke's register list counts words: a wide (double/long) argument contributes its low and high registers, so
-    the pair stays consecutive as the Dalvik verifier requires }
-  Regs := nil;
+  { the call's values, each a register and its descriptor: the receiver (an instance call), then the arguments }
+  VCount := 0;
   if not Node.Sym.IsStatic then
   begin
-    { the receiver register first, then the arguments }
-    SetLength(Regs, 1);
-    Regs[0] := EmitExpr(Node.Kid(0));
+    SetLength(VRegs, VCount + 1); SetLength(VDescs, VCount + 1);
+    VRegs[VCount] := EmitExpr(Node.Kid(0));
+    VDescs[VCount] := Node.Kid(0).Desc;
+    Inc(VCount);
   end;
   for I := 0 to N - 1 do
   begin
     R := EmitExpr(Node.Kid(First + I));
-    SetLength(Regs, Length(Regs) + 1);
-    Regs[High(Regs)] := R;
-    if SdIsWide(Node.Kid(First + I).Desc) then
+    SetLength(VRegs, VCount + 1); SetLength(VDescs, VCount + 1);
+    VRegs[VCount] := R;
+    VDescs[VCount] := Node.Kid(First + I).Desc;
+    Inc(VCount);
+  end;
+  { the invoke's register list counts words: a wide (double/long) value contributes its low and high registers. The
+    35c form needs every word in v0..v15; otherwise the /range form needs the words consecutive. When they are not, the
+    values are copied down into the low scratch registers v0.. (the sources are locals/temporaries in v6 and above, so
+    this never grows the frame with a per-call block) - a wide pair moved whole, so it stays consecutive. }
+  Total := 0;
+  for I := 0 to VCount - 1 do
+    if SdIsWide(VDescs[I]) then Inc(Total, 2) else Inc(Total, 1);
+  SetLength(WRegs, Total);
+  Cur := 0;
+  for I := 0 to VCount - 1 do
+  begin
+    WRegs[Cur] := VRegs[I];
+    if SdIsWide(VDescs[I]) then begin WRegs[Cur + 1] := VRegs[I] + 1; Inc(Cur, 2); end
+    else Inc(Cur, 1);
+  end;
+  Fits35 := True;
+  for I := 0 to Total - 1 do
+    if WRegs[I] >= 16 then begin Fits35 := False; Break; end;
+  Consec := True;
+  for I := 1 to Total - 1 do
+    if WRegs[I] <> WRegs[0] + I then begin Consec := False; Break; end;
+  if (not Fits35) and (not Consec) and (Total > 0) then
+  begin
+    if Total <= 6 then
     begin
-      SetLength(Regs, Length(Regs) + 1);
-      Regs[High(Regs)] := R + 1;
+      Cur := 0;
+      for I := 0 to VCount - 1 do
+      begin
+        MoveTyped(Cur, VRegs[I], VDescs[I]);
+        if SdIsWide(VDescs[I]) then Inc(Cur, 2) else Inc(Cur, 1);
+      end;
+      for I := 0 to Total - 1 do WRegs[I] := I;
+    end
+    else
+    begin
+      Block := AllocWords(Total);
+      Cur := Block;
+      for I := 0 to VCount - 1 do
+      begin
+        MoveTyped(Cur, VRegs[I], VDescs[I]);
+        if SdIsWide(VDescs[I]) then Inc(Cur, 2) else Inc(Cur, 1);
+      end;
+      for I := 0 to Total - 1 do WRegs[I] := Block + I;
     end;
   end;
   if Node.Sym.IsStatic then
-    FCode.Invoke(OP_INVOKE_STATIC, Node.Sym.MethodRef, Regs)
+    FCode.Invoke(OP_INVOKE_STATIC, Node.Sym.MethodRef, WRegs)
   else
-    FCode.Invoke(OP_INVOKE_VIRTUAL, Node.Sym.MethodRef, Regs);
+    FCode.Invoke(OP_INVOKE_VIRTUAL, Node.Sym.MethodRef, WRegs);
   if Node.Desc = 'V' then
   begin
     Result := AllocWords(1);
