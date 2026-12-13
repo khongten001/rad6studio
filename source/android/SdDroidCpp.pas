@@ -208,7 +208,7 @@ begin
   else
   begin
     if FSem.FindClassByDesc(Owner) <> nil then
-      Sym := FSem.FindClassByDesc(Owner).FindMethodConst(Node.Text, Node.IntValue = 1)
+      Sym := FSem.FindClassByDesc(Owner).FindMethodConst(Node.Text, (Node.IntValue and 1) <> 0)
     else
       Sym := nil;
   end;

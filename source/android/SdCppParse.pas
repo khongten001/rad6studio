@@ -493,7 +493,9 @@ begin
     Result := TSdAstNode.Create(aFunc, Name, T.Line, T.Col);
     Result.StrValue := Specs;   // the return type
     Result.AddNode(ParseParams);
-    if IsKw('const') then begin Take; Result.IntValue := 1; end; { a const member function }
+    if IsKw('const') then begin Take; Result.IntValue := Result.IntValue or 1; end; { a const member function }
+    if IsOp('=') and (PeekTok(1).Kind = tkInt) and (PeekTok(1).IntValue = 0) then
+    begin Take; Take; Result.IntValue := Result.IntValue or 2; end; { a pure-virtual '= 0' }
     { trailing qualifiers / throw() / initializer list: skip to body or ; }
     if IsOp(':') and not IsOp('::') then
     begin
@@ -704,7 +706,9 @@ begin
       M := ClassNode.Add(aFunc, 'operator' + OpName, Cur.Line, Cur.Col);
       M.StrValue := Specs;
       M.AddNode(ParseParams);
-      if IsKw('const') then begin Take; M.IntValue := 1; end;
+      if IsKw('const') then begin Take; M.IntValue := M.IntValue or 1; end;
+      if IsOp('=') and (PeekTok(1).Kind = tkInt) and (PeekTok(1).IntValue = 0) then
+      begin Take; Take; M.IntValue := M.IntValue or 2; end;
       if IsOp(':') and not IsOp('::') then
         while (Cur.Kind <> tkEof) and not IsOp('{') and not IsOp(';') do Take;
       if IsOp('{') then M.AddNode(ParseBlock) else AcceptOp(';');
@@ -718,7 +722,10 @@ begin
         M.Text := Name;
         M.StrValue := Specs;
         M.AddNode(ParseParams);
-        if IsKw('const') then begin Take; M.IntValue := 1; end;
+        if IsKw('const') then begin Take; M.IntValue := M.IntValue or 1; end;
+        { a pure-virtual member function: '= 0' }
+        if IsOp('=') and (PeekTok(1).Kind = tkInt) and (PeekTok(1).IntValue = 0) then
+        begin Take; Take; M.IntValue := M.IntValue or 2; end;
         if IsOp(':') and not IsOp('::') then
           while (Cur.Kind <> tkEof) and not IsOp('{') and not IsOp(';') do Take;
         if IsOp('{') then M.AddNode(ParseBlock) else AcceptOp(';');

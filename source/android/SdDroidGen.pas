@@ -1018,6 +1018,7 @@ var
   BaseCtor: TSdSym;
   SrcFile: string;
   PSym: TSdSym;
+  IsAbs: Boolean;
 begin
   GenErrors := TStringList.Create;
   if Prog = nil then Exit;
@@ -1052,7 +1053,14 @@ begin
     for I := 0 to Prog.Sem.Classes.Count - 1 do
     begin
       C := TSdCppClass(Prog.Sem.Classes[I]);
-      Cls := DexFile.AddClass(C.Sym.Desc, C.BaseDesc, ACC_PUBLIC);
+      { a class with a pure-virtual member is abstract (cannot be instantiated) }
+      IsAbs := False;
+      for J := 0 to C.Methods.Count - 1 do
+        if TSdSym(C.Methods[J]).IsAbstract then begin IsAbs := True; Break; end;
+      if IsAbs then
+        Cls := DexFile.AddClass(C.Sym.Desc, C.BaseDesc, ACC_PUBLIC or ACC_ABSTRACT)
+      else
+        Cls := DexFile.AddClass(C.Sym.Desc, C.BaseDesc, ACC_PUBLIC);
       Cls.SourceFile := SrcFile;
       for J := 0 to C.Fields.Count - 1 do
       begin
@@ -1067,6 +1075,15 @@ begin
       if Method.Sym = nil then Continue;
       Owner := DexFile.FindClass(Method.Sym.Owner);
       if Owner = nil then Owner := DexFile.FindClass(UnitDesc);
+      { a pure-virtual member: declare it abstract (no code body) }
+      if Method.Sym.IsAbstract then
+      begin
+        if Method.Sym.IsStatic then
+          Owner.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_STATIC or ACC_ABSTRACT)
+        else
+          Owner.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_ABSTRACT);
+        Continue;
+      end;
       if Method.Sym.IsStatic then
         Code := Owner.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_STATIC).Code
       else

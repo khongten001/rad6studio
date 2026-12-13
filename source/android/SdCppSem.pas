@@ -698,9 +698,25 @@ end;
 
 function TSdCppSem.TypeKindOf(const Specs: string): TSdTypeKind;
 var
-  S: string;
+  S, Word, Rest, Acc: string;
+  P: Integer;
 begin
   S := LowerCase(Trim(Specs));
+  { drop declaration qualifiers that are not part of the type, e.g. 'virtual int', 'static int', 'const char' }
+  Acc := '';
+  Rest := S;
+  while Rest <> '' do
+  begin
+    P := Pos(' ', Rest);
+    if P = 0 then begin Word := Rest; Rest := ''; end
+    else begin Word := Copy(Rest, 1, P - 1); Delete(Rest, 1, P); end;
+    if Word = '' then Continue;
+    if (Word = 'virtual') or (Word = 'static') or (Word = 'inline') or (Word = 'explicit') or
+       (Word = 'friend') or (Word = 'extern') or (Word = 'mutable') or (Word = 'register') or
+       (Word = 'volatile') or (Word = 'const') then Continue;
+    if Acc = '' then Acc := Word else Acc := Acc + ' ' + Word;
+  end;
+  S := Acc;
   if (Pos('*', S) > 0) or (Pos('&', S) > 0) or (Pos('ptr', S) > 0) then begin Result := tyPointer; Exit; end;
   if (S = 'int') or (S = 'unsigned') or (S = 'unsigned int') or (S = 'signed') or (S = 'signed int') or
      (S = 'long') or (S = 'long int') or (S = 'unsigned long') or (S = 'short') or (S = 'unsigned short') then
@@ -713,7 +729,7 @@ begin
   else if (S = 'void') then Result := tyVoid
   else if (S = 'string') or (S = 'ansistring') or (S = 'unicodestring') or (S = 'widestring') then Result := tyString
   else if (S = 'tobject') or (S = 'tcomponent') then Result := tyObject
-  else if FEnumTypes.IndexOf(Trim(Specs)) >= 0 then Result := tyInt   { an enumeration-typed value is an int }
+  else if FEnumTypes.IndexOf(Trim(S)) >= 0 then Result := tyInt   { an enumeration-typed value is an int }
   else Result := tyObject; { a class type }
 end;
 
@@ -920,7 +936,8 @@ begin
     begin
       Sym := TSdSym.Create(skMethod, M.Text, 'V');
       Sym.Owner := C.Sym.Desc;
-      Sym.IsConst := (M.IntValue = 1);
+      Sym.IsConst := (M.IntValue and 1) <> 0;
+      Sym.IsAbstract := (M.IntValue and 2) <> 0;
       if SameText(M.Text, Node.Text) and not Sym.IsConst then
       begin
         { a constructor: <init>, returns void }

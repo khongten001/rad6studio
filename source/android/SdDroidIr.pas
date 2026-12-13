@@ -31,6 +31,7 @@ type
     Proto: string;         // a method's prototype '(...)R'
     IsStatic: Boolean;
     IsConst: Boolean;      // a const member function (mangled to name$c when a non-const sibling exists)
+    IsAbstract: Boolean;   // a pure-virtual member function (declared '= 0'): no code, the class is abstract
     Reg: Integer;          // a local/parameter's register (set by the generator)
     Slot: Integer;         // a field's index in its class (set by the generator's caller)
     constructor Create(AKind: TSdSymKind; const AName, ADesc: string);
