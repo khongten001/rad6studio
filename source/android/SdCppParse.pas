@@ -39,6 +39,7 @@ type
     Kids: TList;        // child nodes, in source order; owned
     IntValue: Int64;    // aInt / aBool
     FloatValue: Extended; // aFloat
+    StrValue: string;   // a declaration's type text, or a literal's value
     constructor Create(AKind: TSdAstKind; const AText: string; ALine, ACol: Integer);
     destructor Destroy; override;
     function Add(AKind: TSdAstKind; const AText: string; ALine, ACol: Integer): TSdAstNode;
@@ -422,6 +423,7 @@ begin
   { a default value: skip its tokens up to , or ) at depth 0 }
   Result := TSdAstNode.Create(aParam, Name, Cur.Line, Cur.Col);
   Result.Text := Name;
+  Result.StrValue := Specs;   // the parameter's type, for the descriptor
   Result.IntValue := 0;
   if IsOp('=') then
   begin
@@ -429,7 +431,6 @@ begin
     { keep the default value as a child expression when it parses }
     Result.AddNode(ParseAssignment);
   end;
-  if Specs = '' then ; { the type text is not kept on the param yet }
 end;
 
 function TSdCppParser.ParseFunctionOrVar: TSdAstNode;
@@ -454,6 +455,7 @@ begin
   if IsFunc then
   begin
     Result := TSdAstNode.Create(aFunc, Name, T.Line, T.Col);
+    Result.StrValue := Specs;   // the return type
     Result.AddNode(ParseParams);
     if IsKw('const') then Take; { a const member function }
     { trailing qualifiers / throw() / initializer list: skip to body or ; }
@@ -470,6 +472,7 @@ begin
   end;
   { a variable / field declaration; it may declare several with commas }
   Result := TSdAstNode.Create(aVarDecl, Name, T.Line, T.Col);
+  Result.StrValue := Specs;   // the declared type
   if IsOp('=') or IsOp('(') then
   begin
     if IsOp('=') then
@@ -650,6 +653,7 @@ begin
       begin
         M := ClassNode.Add(aFunc, Name, Cur.Line, Cur.Col);
         M.Text := Name;
+        M.StrValue := Specs;
         M.AddNode(ParseParams);
         if IsKw('const') then Take;
         if IsOp(':') and not IsOp('::') then
@@ -660,11 +664,12 @@ begin
       begin
         { one or more field declarations }
         M := ClassNode.Add(aField, Name, Cur.Line, Cur.Col);
+        M.StrValue := Specs;
         if IsOp('=') then begin Take; M.AddNode(ParseAssignment); end;
         while IsOp(',') do
         begin
           Take;
-          if ParseDeclarator(Name) then ClassNode.Add(aField, Name, Cur.Line, Cur.Col);
+          if ParseDeclarator(Name) then ClassNode.Add(aField, Name, Cur.Line, Cur.Col).StrValue := Specs;
         end;
         AcceptOp(';');
       end;
@@ -851,10 +856,11 @@ end;
 
 function TSdCppParser.ParseLocalDeclBody: TSdAstNode;
 var
-  Name: string;
+  Name, Specs: string;
 begin
   Result := TSdAstNode.Create(aLocalDecl, '', Cur.Line, Cur.Col);
-  ParseDeclSpecs;
+  Specs := ParseDeclSpecs;
+  Result.StrValue := Specs;
   if ParseDeclarator(Name) then
   begin
     Result.Text := Name;
@@ -864,7 +870,7 @@ begin
     while IsOp(',') do
     begin
       Take;
-      if ParseDeclarator(Name) then Result.Add(aLocalDecl, Name, Cur.Line, Cur.Col);
+      if ParseDeclarator(Name) then Result.Add(aLocalDecl, Name, Cur.Line, Cur.Col).StrValue := Specs;
     end;
   end
   else

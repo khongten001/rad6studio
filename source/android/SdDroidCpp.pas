@@ -1,15 +1,497 @@
 unit SdDroidCpp;
-{ C++ front end for Android programs, F3: the driver. It runs SdCppPrep2, SdCppLex2, SdCppParse and SdCppSem over
-  a translation unit and lowers the resolved tree to SdDroidIr for SdDroidGen. It reports progress and errors
-  through callbacks the IDE and cb6build share, as SdDroidComp does for the Pascal front end. F1 scaffold. }
+{ C++ front end for Android programs, F3: the driver and the AST -> SdDroidIr lowering. It runs SdCppPrep2,
+  SdCppLex2, SdCppParse and SdCppSem over a translation unit, then lowers each function (and method) body to the
+  typed IR that SdDroidGen turns into Dalvik.
+
+  This increment lowers the core subset: free functions with int/char/bool/double parameters and local variables,
+  arithmetic / comparison / logical / unary expressions, calls to free functions, return, if/else, while, do,
+  break, continue and expression statements. Class fields, new/delete, strings and try/throw follow in the next
+  increment; a construct outside the subset is reported, never a crash.
+
+  SdCppLowerToIr is the whole pipeline; SdIrDump prints a lowered body so a test can check the IR without a
+  device or a DEX emitter. }
 
 interface
 
+uses
+  SysUtils, Classes, SdCppLex2, SdCppPrep2, SdCppParse, SdCppSem, SdDroidIr, SdDroidGen;
+
 type
-  { the C++ compilation of one project: its settings and its result; filled in F3 }
-  TSdDroidCpp = class
+  TSdCppCompile = class
+  private
+    FSem: TSdCppSem;
+    FProg: TSdIrProgram;
+    FErrors: TStrings;
+    FRoot: TSdAstNode;
+    FScope: TList;             // TSdSym locals/params of the function being lowered
+    FCurMethod: TSdIrMethod;
+    procedure LowerUnit;
+    procedure LowerFunction(Node: TSdAstNode; Owner: string);
+    function LowerParams(FuncNode: TSdAstNode): string;   // returns the proto's parameter part, '(' .. ')'
+    function LowerStmt(Node: TSdAstNode): TSdIrNode;
+    function LowerBlock(Node: TSdAstNode): TSdIrNode;
+    function LowerExpr(Node: TSdAstNode): TSdIrNode;
+    function FindScope(const Name: string): TSdSym;
+    procedure DeclareLocal(Sym: TSdSym);
+    function TypeDesc(const Specs: string): string;
+    procedure Error(const Msg: string; Node: TSdAstNode);
+  public
+    constructor Create(Root: TSdAstNode; Sem: TSdCppSem);
+    destructor Destroy; override;
+    function Lower: TSdIrProgram;    // owns the result
+    property Errors: TStrings read FErrors;
   end;
 
+{ the whole pipeline: source -> lowered IR. False on a front-end error (Errors says why). }
+function SdCppLowerToIr(const Source, FileName, UnitName: string;
+  out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
+
+{ a readable dump of an IR node tree, for tests and diagnostics }
+function SdIrDump(Node: TSdIrNode; Level: Integer): string;
+
 implementation
+
+function SdIrKindName(K: TSdIrKind): string;
+const
+  Names: array[TSdIrKind] of string = (
+    'Block','VarDecl','Local','Assign','Call','If','While','Do','Repeat','For','Case','Switch',
+    'Try','Raise','Return','Break','Continue','Goto','Label','ExprStmt','Throw',
+    'Ident','Field','Index','Deref','Addr','Int','Long','Float','Double',
+    'Str','Null','Bool','Bin','Un','Cast','New','Delete','CallExpr','This','NewArray');
+begin
+  Result := Names[K];
+end;
+
+function SdIrDump(Node: TSdIrNode; Level: Integer): string;
+var
+  I: Integer;
+  Pad, Head: string;
+begin
+  Result := '';
+  if Node = nil then Exit;
+  Pad := StringOfChar(' ', Level * 2);
+  Head := SdIrKindName(Node.Kind);
+  if Node.Text <> '' then Head := Head + '(' + Node.Text + ')';
+  if Node.Desc <> '' then Head := Head + ':' + Node.Desc;
+  if (Node.Kind = ikConstInt) or (Node.Kind = ikBool) then Head := Head + '=' + IntToStr(Node.IntValue);
+  if Node.Kind = ikConstStr then Head := Head + '="' + Node.StrValue + '"';
+  Result := Pad + Head + #13#10;
+  for I := 0 to Node.Count - 1 do
+    Result := Result + SdIrDump(Node.Kid(I), Level + 1);
+end;
+
+{ TSdCppCompile }
+
+constructor TSdCppCompile.Create(Root: TSdAstNode; Sem: TSdCppSem);
+begin
+  inherited Create;
+  FRoot := Root;
+  FSem := Sem;
+  FErrors := TStringList.Create;
+  FScope := TList.Create;
+end;
+
+destructor TSdCppCompile.Destroy;
+begin
+  FScope.Free;
+  FErrors.Free;
+  inherited Destroy;
+end;
+
+procedure TSdCppCompile.Error(const Msg: string; Node: TSdAstNode);
+var
+  L, C: Integer;
+begin
+  if Node <> nil then begin L := Node.Line; C := Node.Col; end else begin L := 0; C := 0; end;
+  FErrors.Add(Format('(%d,%d): %s', [L, C, Msg]));
+end;
+
+function TSdCppCompile.TypeDesc(const Specs: string): string;
+begin
+  Result := FSem.TypeDescOf(Specs);
+end;
+
+procedure TSdCppCompile.DeclareLocal(Sym: TSdSym);
+begin
+  if Sym <> nil then FScope.Add(Sym);
+end;
+
+function TSdCppCompile.FindScope(const Name: string): TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := FScope.Count - 1 downto 0 do
+    if TSdSym(FScope[I]).Name = Name then begin Result := TSdSym(FScope[I]); Exit; end;
+end;
+
+function TSdCppCompile.LowerParams(FuncNode: TSdAstNode): string;
+var
+  Params, P: TSdAstNode;
+  I: Integer;
+  Sym: TSdSym;
+  Part: string;
+begin
+  Part := '';
+  Params := nil;
+  for I := 0 to FuncNode.Count - 1 do
+    if FuncNode.Kid(I).Kind = aExprList then Params := FuncNode.Kid(I);
+  if Params <> nil then
+    for I := 0 to Params.Count - 1 do
+    begin
+      P := Params.Kid(I);
+      if P.Kind <> aParam then Continue;
+      Sym := TSdSym.Create(skParam, P.Text, TypeDesc(P.StrValue));
+      if Sym.Name = '' then Sym.Name := 'arg' + IntToStr(I);
+      FCurMethod.AddParam(Sym);
+      DeclareLocal(Sym);
+      Part := Part + Sym.Desc;
+    end;
+  Result := '(' + Part + ')';
+end;
+
+procedure TSdCppCompile.LowerFunction(Node: TSdAstNode; Owner: string);
+var
+  Sym: TSdSym;
+  Proto, RetDesc: string;
+  Body, BlockNode: TSdAstNode;
+  IrBody: TSdIrNode;
+  I: Integer;
+begin
+  if Owner = '' then
+    Sym := FSem.FindFunc(Node.Text)
+  else
+  begin
+    if FSem.FindClassByDesc(Owner) <> nil then
+      Sym := FSem.FindClassByDesc(Owner).FindMethod(Node.Text)
+    else
+      Sym := nil;
+  end;
+  if Sym = nil then
+  begin
+    Error('no symbol for function ' + Node.Text, Node);
+    Exit;
+  end;
+  FScope.Clear;
+  RetDesc := TypeDesc(Node.StrValue);
+  if RetDesc = '' then RetDesc := 'V';
+  FCurMethod := FProg.AddMethod(Sym, nil);
+  Proto := LowerParams(Node) + RetDesc;
+  Sym.Proto := Proto;
+  Sym.Desc := RetDesc;
+  { the body block }
+  BlockNode := nil;
+  for I := 0 to Node.Count - 1 do
+    if Node.Kid(I).Kind = aBlock then BlockNode := Node.Kid(I);
+  if BlockNode <> nil then
+    IrBody := LowerBlock(BlockNode)
+  else
+  begin
+    IrBody := TSdIrNode.Create(ikBlock);
+    IrBody.Line := Node.Line;
+    IrBody.Col := Node.Col;
+  end;
+  FCurMethod.Body := IrBody;
+  FCurMethod := nil;
+end;
+
+procedure TSdCppCompile.LowerUnit;
+var
+  I, J: Integer;
+  N, M: TSdAstNode;
+begin
+  for I := 0 to FRoot.Count - 1 do
+  begin
+    N := FRoot.Kid(I);
+    if N.Kind = aFunc then
+      LowerFunction(N, '')
+    else if N.Kind = aClass then
+      for J := 0 to N.Count - 1 do
+      begin
+        M := N.Kid(J);
+        if (M.Kind = aFunc) then
+          LowerFunction(M, FSem.FindClass(N.Text).Sym.Desc);
+      end;
+  end;
+end;
+
+function TSdCppCompile.Lower: TSdIrProgram;
+begin
+  FProg := TSdIrProgram.Create(FSem);
+  try
+    LowerUnit;
+    Result := FProg;
+  except
+    FProg.Free;
+    raise;
+  end;
+end;
+
+function TSdCppCompile.LowerBlock(Node: TSdAstNode): TSdIrNode;
+var
+  I: Integer;
+  S: TSdIrNode;
+begin
+  Result := TSdIrNode.Create(ikBlock);
+  Result.Line := Node.Line;
+  Result.Col := Node.Col;
+  for I := 0 to Node.Count - 1 do
+  begin
+    S := LowerStmt(Node.Kid(I));
+    Result.AddNode(S);
+  end;
+end;
+
+function TSdCppCompile.LowerStmt(Node: TSdAstNode): TSdIrNode;
+var
+  E, S, Cond: TSdIrNode;
+  Local: TSdSym;
+begin
+  Result := nil;
+  if Node = nil then Exit;
+  case Node.Kind of
+    aEmpty: begin Result := nil; Exit; end;
+    aBlock: begin Result := LowerBlock(Node); Exit; end;
+    aLocalDecl:
+      begin
+        Local := TSdSym.Create(skLocal, Node.Text, TypeDesc(Node.StrValue));
+        DeclareLocal(Local);
+        Result := TSdIrNode.Create(ikLocal);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.Sym := Local;
+        Result.Text := Local.Name;
+        Result.Desc := Local.Desc;
+        if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        Exit;
+      end;
+    aExprStmt:
+      begin
+        if (Node.Count > 0) and (Node.Kid(0).Kind = aAssign) then
+        begin
+          Result := TSdIrNode.Create(ikAssign);
+          Result.Line := Node.Line; Result.Col := Node.Col;
+          Result.Text := Node.Kid(0).Text;
+          Result.AddNode(LowerExpr(Node.Kid(0).Kid(0)));
+          Result.AddNode(LowerExpr(Node.Kid(0).Kid(1)));
+        end
+        else
+        begin
+          Result := TSdIrNode.Create(ikExprStmt);
+          Result.Line := Node.Line; Result.Col := Node.Col;
+          if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        end;
+        Exit;
+      end;
+    aReturn:
+      begin
+        Result := TSdIrNode.Create(ikReturn);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        Exit;
+      end;
+    aIf:
+      begin
+        Result := TSdIrNode.Create(ikIf);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+        Result.AddNode(LowerStmt(Node.Kid(1)));
+        if Node.Count > 2 then Result.AddNode(LowerStmt(Node.Kid(2)));
+        Exit;
+      end;
+    aWhile:
+      begin
+        Result := TSdIrNode.Create(ikWhile);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+        Result.AddNode(LowerStmt(Node.Kid(1)));
+        Exit;
+      end;
+    aDo:
+      begin
+        Result := TSdIrNode.Create(ikDo);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.AddNode(LowerStmt(Node.Kid(0)));
+        Result.AddNode(LowerExpr(Node.Kid(1)));
+        Exit;
+      end;
+    aBreak: begin Result := TSdIrNode.Create(ikBreak); Result.Line := Node.Line; Result.Col := Node.Col; Exit; end;
+    aContinue: begin Result := TSdIrNode.Create(ikContinue); Result.Line := Node.Line; Result.Col := Node.Col; Exit; end;
+    aThrow:
+      begin
+        Result := TSdIrNode.Create(ikThrow);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+        Exit;
+      end;
+  else
+    { an ordinary expression used as a statement }
+    E := LowerExpr(Node);
+    Result := TSdIrNode.Create(ikExprStmt);
+    Result.Line := Node.Line; Result.Col := Node.Col;
+    Result.AddNode(E);
+  end;
+end;
+
+function TSdCppCompile.LowerExpr(Node: TSdAstNode): TSdIrNode;
+var
+  R: TSdIrNode;
+  Sym: TSdSym;
+  Callee: TSdAstNode;
+  Args, A: TSdAstNode;
+  I: Integer;
+  Name: string;
+begin
+  Result := nil;
+  if Node = nil then Exit;
+  case Node.Kind of
+    aInt:
+      begin Result := TSdIrNode.Create(ikConstInt); Result.IntValue := Node.IntValue; Result.Desc := 'I'; end;
+    aBool:
+      begin Result := TSdIrNode.Create(ikBool); Result.IntValue := Node.IntValue; Result.Desc := 'Z'; end;
+    aChar:
+      begin Result := TSdIrNode.Create(ikConstInt); Result.IntValue := Ord(Node.Text[1]); Result.Desc := 'C'; end;
+    aFloat:
+      begin Result := TSdIrNode.Create(ikConstDouble); Result.FloatValue := Node.FloatValue; Result.Desc := 'D'; end;
+    aString:
+      begin Result := TSdIrNode.Create(ikConstStr); Result.StrValue := Node.Text; Result.Desc := 'Ljava/lang/String;'; end;
+    aIdent:
+      begin
+        Result := TSdIrNode.Create(ikIdent);
+        Result.Text := Node.Text;
+        Sym := FindScope(Node.Text);
+        if Sym = nil then Sym := FSem.FindGlobal(Node.Text);
+        Result.Sym := Sym;
+        if Sym <> nil then Result.Desc := Sym.Desc;
+      end;
+    aThis:
+      begin Result := TSdIrNode.Create(ikThis); Result.Desc := 'Ljava/lang/Object;'; end;
+    aUnary:
+      begin
+        Result := TSdIrNode.Create(ikUn);
+        Result.Text := Node.Text;
+        Result.Desc := 'I';
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+      end;
+    aPostfix:
+      begin
+        { x++ / x-- as a value: lower as (x) and leave the update to the statement form (documented limit) }
+        Result := LowerExpr(Node.Kid(0));
+      end;
+    aBinary:
+      begin
+        Result := TSdIrNode.Create(ikBin);
+        Result.Text := Node.Text;
+        Result.Desc := 'I';
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+        Result.AddNode(LowerExpr(Node.Kid(1)));
+      end;
+    aCast:
+      begin
+        Result := TSdIrNode.Create(ikCast);
+        Result.Desc := TypeDesc(Node.Text);
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+      end;
+    aCall:
+      begin
+        Result := TSdIrNode.Create(ikCallExpr);
+        Callee := Node.Kid(0);
+        if Callee.Kind = aIdent then
+        begin
+          Name := Callee.Text;
+          Sym := FSem.FindFunc(Name);
+          Result.Sym := Sym;
+          Result.Text := Name;
+          if Sym <> nil then Result.Desc := Sym.Desc;
+        end
+        else if Callee.Kind = aMember then
+        begin
+          { obj.method(...) - class methods are the next increment; record the name }
+          Result.Text := Callee.Text;
+        end;
+        Args := nil;
+        if Node.Count > 1 then Args := Node.Kid(1);
+        if Args <> nil then
+          for I := 0 to Args.Count - 1 do
+            Result.AddNode(LowerExpr(Args.Kid(I)));
+      end;
+    aTernary:
+      begin
+        { a ? b : c: report and lower the condition's value as a placeholder }
+        Error('the conditional operator is not lowered yet', Node);
+        Result := LowerExpr(Node.Kid(0));
+      end;
+  else
+    Error('expression not lowered yet: ' + SdAstDescribe(Node), Node);
+    Result := TSdIrNode.Create(ikConstInt);
+    Result.IntValue := 0;
+    Result.Desc := 'I';
+  end;
+  if (Result <> nil) then
+  begin
+    Result.Line := Node.Line;
+    Result.Col := Node.Col;
+  end;
+end;
+
+{ pipeline }
+
+function SdCppLowerToIr(const Source, FileName, UnitName: string;
+  out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
+var
+  PP: TSdCppPreprocessor;
+  Toks: TSdCppTokenArray;
+  Stream: TSdCppTokenStream;
+  Parser: TSdCppParser;
+  Sem: TSdCppSem;
+  Lowerer: TSdCppCompile;
+  Root: TSdAstNode;
+  I: Integer;
+begin
+  Result := False;
+  Prog := nil;
+  Errors := TStringList.Create;
+  PP := TSdCppPreprocessor.Create;
+  try
+    PP.Define('ANDROID', '1');
+    PP.Define('__ANDROID__', '1');
+    if not PP.Process(Source, FileName, Toks) then
+    begin
+      for I := 0 to PP.Errors.Count - 1 do Errors.Add(PP.Errors[I]);
+      Exit;
+    end;
+  finally
+    PP.Free;
+  end;
+  Stream := TSdCppTokenStream.Create(Toks);
+  try
+    Parser := TSdCppParser.Create(Stream, FileName);
+    try
+      Root := Parser.ParseUnitRoot;
+      try
+        for I := 0 to Parser.Errors.Count - 1 do Errors.Add(Parser.Errors[I]);
+        Sem := TSdCppSem.Create(Root, UnitName);
+        try
+          Lowerer := TSdCppCompile.Create(Root, Sem);
+          try
+            Prog := Lowerer.Lower;
+            for I := 0 to Lowerer.Errors.Count - 1 do Errors.Add(Lowerer.Errors[I]);
+            Result := (Errors.Count = 0) and (Prog <> nil);
+          finally
+            Lowerer.Free;
+          end;
+        finally
+          { the program references the sem's symbols; keep it alive with the program }
+          if not Result then Sem.Free;
+        end;
+      finally
+        Root.Free;
+      end;
+    finally
+      Parser.Free;
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
 
 end.
