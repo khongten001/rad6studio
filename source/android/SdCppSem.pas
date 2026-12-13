@@ -36,6 +36,8 @@ type
     { the method of this class with the given name and const-qualification (so a `f()` and a `f() const` lower to
       their own bodies); falls back to FindMethod when no exact match is found }
     function FindMethodConst(const Name: string; IsConst: Boolean): TSdSym;
+    { the member operator for an operator symbol ('+', '==', '[]' ...), or nil }
+    function FindOperator(const OpSym: string): TSdSym;
   end;
 
   TSdCppSem = class
@@ -217,6 +219,16 @@ begin
     if (TSdSym(Methods[I]).Name = Name) and (TSdSym(Methods[I]).IsConst = IsConst) then
     begin Result := TSdSym(Methods[I]); Exit; end;
   Result := FindMethod(Name);
+end;
+
+function TSdCppClass.FindOperator(const OpSym: string): TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Methods.Count - 1 do
+    if SameText(TSdSym(Methods[I]).Name, 'operator' + OpSym) then
+    begin Result := TSdSym(Methods[I]); Exit; end;
 end;
 
 { TSdCppSem }
@@ -793,6 +805,25 @@ begin
   if IsConst then Result := Result + '$c';
 end;
 
+{ the DEX name of a member operator, from its source name 'operator<sym>' (a fixed set) }
+function OperatorJvm(const Name: string): string;
+begin
+  Result := Name;
+  if SameText(Name, 'operator+') then Result := '$add'
+  else if SameText(Name, 'operator-') then Result := '$sub'
+  else if SameText(Name, 'operator*') then Result := '$mul'
+  else if SameText(Name, 'operator/') then Result := '$div'
+  else if SameText(Name, 'operator%') then Result := '$mod'
+  else if SameText(Name, 'operator==') then Result := '$eq'
+  else if SameText(Name, 'operator!=') then Result := '$ne'
+  else if SameText(Name, 'operator<') then Result := '$lt'
+  else if SameText(Name, 'operator>') then Result := '$gt'
+  else if SameText(Name, 'operator<=') then Result := '$le'
+  else if SameText(Name, 'operator>=') then Result := '$ge'
+  else if SameText(Name, 'operator[]') then Result := '$index'
+  else if SameText(Name, 'operator()') then Result := '$call';
+end;
+
 procedure TSdCppSem.Collect;
 var
   I: Integer;
@@ -885,7 +916,10 @@ begin
       end
       else
       begin
-        Sym.JvmName := M.Text;
+        if (Length(M.Text) > 8) and (Copy(M.Text, 1, 8) = 'operator') then
+          Sym.JvmName := OperatorJvm(M.Text)
+        else
+          Sym.JvmName := M.Text;
         Sym.Desc := TypeDescOf(M.StrValue);
         if Sym.Desc = '' then Sym.Desc := 'V';
         Sym.IsStatic := False;

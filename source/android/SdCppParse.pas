@@ -80,6 +80,8 @@ type
     function ParseParamOne: TSdAstNode;
     function ParseDeclSpecs: string;    // reads type keywords/ident/const/... and returns a text summary
     function ParseDeclarator(out Name: string): Boolean;
+    { a class member's operator name: 'operator' followed by an operator token, e.g. 'operator+', 'operator[]', '()' }
+    function ParseOperatorName: string;
     { members inside a class body }
     procedure ParseClassBody(ClassNode: TSdAstNode);
     { statements }
@@ -347,7 +349,8 @@ begin
     if Cur.Kind = tkKeyword then
     begin
       if (Cur.Text = 'class') or (Cur.Text = 'struct') or (Cur.Text = 'union') or
-         (Cur.Text = 'enum') or (Cur.Text = 'namespace') or (Cur.Text = 'typedef') then Break;
+         (Cur.Text = 'enum') or (Cur.Text = 'namespace') or (Cur.Text = 'typedef') or
+         (Cur.Text = 'operator') then Break;
     end;
     { stop when the next token would start a declarator: ident followed by ( or :: or < handled loosely }
     if (Cur.Kind = tkIdent) and (PeekTok(1).Kind = tkOp) and
@@ -394,6 +397,19 @@ begin
     end;
     Result := True;
   end;
+end;
+
+function TSdCppParser.ParseOperatorName: string;
+var
+  T: TSdCppToken;
+begin
+  Result := '';
+  if not IsKw('operator') then Exit;
+  Take; { 'operator' }
+  if IsOp('[') then begin Take; AcceptOp(']'); Result := '[]'; Exit; end;
+  if IsOp('(') then begin Take; AcceptOp(')'); Result := '()'; Exit; end;
+  T := Cur;
+  if T.Kind = tkOp then begin Result := T.Text; Take; end;
 end;
 
 function TSdCppParser.ParseParams: TSdAstNode;
@@ -600,7 +616,7 @@ end;
 procedure TSdCppParser.ParseClassBody(ClassNode: TSdAstNode);
 var
   M: TSdAstNode;
-  Access, Specs, Name: string;
+  Access, Specs, Name, OpName: string;
 begin
   Access := 'private';
   while (Cur.Kind <> tkEof) and not IsOp('}') do
@@ -647,6 +663,20 @@ begin
     end;
     { a member: function or field }
     Specs := ParseDeclSpecs;
+    { an operator overload member: return-type 'operator' OP '(' params ')' [const] then a body or ';' }
+    if IsKw('operator') then
+    begin
+      OpName := ParseOperatorName;
+      if OpName = '' then begin SkipToSemicolon; continue; end;
+      M := ClassNode.Add(aFunc, 'operator' + OpName, Cur.Line, Cur.Col);
+      M.StrValue := Specs;
+      M.AddNode(ParseParams);
+      if IsKw('const') then begin Take; M.IntValue := 1; end;
+      if IsOp(':') and not IsOp('::') then
+        while (Cur.Kind <> tkEof) and not IsOp('{') and not IsOp(';') do Take;
+      if IsOp('{') then M.AddNode(ParseBlock) else AcceptOp(';');
+      continue;
+    end;
     if ParseDeclarator(Name) then
     begin
       if IsOp('(') then

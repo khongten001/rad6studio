@@ -522,6 +522,8 @@ var
   CV: Int64;
   Name, DeclOwner, Jvm, Sig, GJ, GP, PJ, PP: string;
   ThisNode, Recv, Idx: TSdIrNode;
+  Left, Right: TSdIrNode;
+  OpSym: string;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -717,21 +719,46 @@ begin
       end;
     aBinary:
       begin
-        Result := TSdIrNode.Create(ikBin);
-        Result.Text := Node.Text;
-        Result.AddNode(LowerExpr(Node.Kid(0)));
-        Result.AddNode(LowerExpr(Node.Kid(1)));
-        { the result type: a comparison yields int (0/1); a string operand makes '+' a String concat; otherwise a double
-          operand makes the arithmetic double, and everything else is int }
-        if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
-           (Node.Text = '==') or (Node.Text = '!=') then
-          Result.Desc := 'I'
-        else if (Result.Kid(0).Desc = 'Ljava/lang/String;') or (Result.Kid(1).Desc = 'Ljava/lang/String;') then
-          Result.Desc := 'Ljava/lang/String;'
-        else if (Result.Kid(0).Desc = 'D') or (Result.Kid(1).Desc = 'D') then
-          Result.Desc := 'D'
-        else
-          Result.Desc := 'I';
+        Left := LowerExpr(Node.Kid(0));
+        Right := LowerExpr(Node.Kid(1));
+        { a member operator overload: if the left operand is a program class that declares the operator, rewrite
+          'a OP b' into the member call 'a.$op(b)' }
+        OpSym := Node.Text;
+        if (Left <> nil) and SdIsRef(Left.Desc) and (FSem.FindClassByDesc(Left.Desc) <> nil) and
+           ((OpSym = '+') or (OpSym = '-') or (OpSym = '*') or (OpSym = '/') or (OpSym = '%') or
+            (OpSym = '==') or (OpSym = '!=') or (OpSym = '<') or (OpSym = '>') or
+            (OpSym = '<=') or (OpSym = '>=')) then
+        begin
+          Sym := FSem.FindClassByDesc(Left.Desc).FindOperator(OpSym);
+          if Sym <> nil then
+          begin
+            Result := TSdIrNode.Create(ikCallExpr);
+            Result.Text := 'operator' + OpSym;
+            Result.Sym := Sym;
+            Result.Desc := Sym.Desc;
+            Result.AddNode(Left);
+            Result.AddNode(Right);
+            Left := nil; Right := nil;
+          end;
+        end;
+        if Result = nil then
+        begin
+          Result := TSdIrNode.Create(ikBin);
+          Result.Text := Node.Text;
+          if Left <> nil then Result.AddNode(Left) else Result.AddNode(LowerExpr(Node.Kid(0)));
+          if Right <> nil then Result.AddNode(Right) else Result.AddNode(LowerExpr(Node.Kid(1)));
+          { the result type: a comparison yields int (0/1); a string operand makes '+' a String concat; otherwise a
+            double operand makes the arithmetic double, and everything else is int }
+          if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
+             (Node.Text = '==') or (Node.Text = '!=') then
+            Result.Desc := 'I'
+          else if (Result.Kid(0).Desc = 'Ljava/lang/String;') or (Result.Kid(1).Desc = 'Ljava/lang/String;') then
+            Result.Desc := 'Ljava/lang/String;'
+          else if (Result.Kid(0).Desc = 'D') or (Result.Kid(1).Desc = 'D') then
+            Result.Desc := 'D'
+          else
+            Result.Desc := 'I';
+        end;
       end;
     aCast:
       begin
