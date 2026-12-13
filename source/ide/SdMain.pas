@@ -23765,8 +23765,10 @@ begin
 end;
 
 { an Android Run's steps after its compile, in the Compiling dialog: the package installed on the device adb reaches,
-  its activity started - Debug: waiting for the debugger, whose session attaches (TDebugController.RunAndroid);
-  adb's lines are the compile's messages, a command that fails fails it; Cancel stops it between the steps }
+  its activity started - Debug: the session attaches (TDebugController.RunAndroid) - a C++ program's Run starts the app
+  normally and attaches to the running process (am start -D's wait-for-debugger is unreliable on some devices), a Pascal
+  program's still uses am start -D; adb's lines are the compile's messages, a command that fails fails it; Cancel stops
+  it between the steps }
 function TAppBuilder.DeployToDevice: Boolean;
 var
   P: TSdProject;
@@ -23790,7 +23792,7 @@ begin
       FCompiler.Append(Lines, Dir);
       Exit;
     end;
-    AdbRunCommands(Adb, P.ExeName, AndroidPackage(P), FDeployDebug, Commands, Titles);
+    AdbRunCommands(Adb, P.ExeName, AndroidPackage(P), FDeployDebug and not P.IsCpp, Commands, Titles);
     for I := 0 to Commands.Count - 1 do
     begin
       if not FCompiler.Stage('Deploying:', Titles[I]) then

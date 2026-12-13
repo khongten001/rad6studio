@@ -353,6 +353,10 @@ begin
   end;
   try
     FClient := TJdwpClient.Create(FPort);
+    { a C++ program's Run starts the app normally and attaches to the running process (am start -D is unreliable on
+      some devices): hold the VM while we set the breakpoints and exception requests below, then Resume - as a
+      wait-for-debugger start would, so a breakpoint hit right after does not race the setup }
+    if FCppProgram then FClient.Suspend;
     { the program's units with breakpoints, and System for its exceptions, as their classes are prepared; those
       prepared already }
     FBpSignature := BreakpointSignature;
