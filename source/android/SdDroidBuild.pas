@@ -56,6 +56,9 @@ function DroidBuild(const O: TDroidBuildOptions): TDroidBuildResult;
   then the C++ main, and the package signed. The C++ main news the form and Shows it. }
 function CppMixedBuild(const O: TDroidBuildOptions; const CppSource, CppFileName, SeedUses: string;
   out DexSize, ApkSize: Integer): TDroidBuildResult;
+{ a C++ Android form project built from its .dfm in one call: the form's C++ source from SdCppFormProjectSource, then
+  CppMixedBuild (Package, OutApk, RtlDir, DebugKey and the default Android options). ErrorText says why when False. }
+function BuildCppFormFromDfm(const DfmFile, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
 { Android's adb.exe: on the PATH, else in the Android SDK's platform-tools of the user's local data ('' none) }
 function AdbExe: string;
 { the commands that install Apk on the device adb reaches, replacing the package, and start its activity - the running
@@ -330,6 +333,32 @@ begin
     Errs.Free;
     C.Free;
   end;
+end;
+
+function BuildCppFormFromDfm(const DfmFile, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
+var
+  SL: TStringList;
+  DfmText, CppSrc, FormClass: string;
+  O: TDroidBuildOptions;
+  R: TDroidBuildResult;
+  DexSize, ApkSize: Integer;
+begin
+  Result := False;
+  ErrorText := '';
+  if not FileExists(DfmFile) then begin ErrorText := 'No such form: ' + DfmFile; Exit; end;
+  SL := TStringList.Create;
+  try SL.LoadFromFile(DfmFile); DfmText := SL.Text; finally SL.Free; end;
+  if not SdCppFormProjectSource(DfmText, CppSrc, FormClass, ErrorText) then Exit;
+  DroidDefaults(O);
+  O.Package := Package;
+  O.OutApk := OutApk;
+  O.RtlDir := RtlDir;
+  O.DebugKey := DebugKey;
+  O.AppLabel := FormClass;
+  O.Debuggable := True;
+  R := CppMixedBuild(O, CppSrc, ChangeFileExt(ExtractFileName(DfmFile), '.cpp'), 'Forms, StdCtrls', DexSize, ApkSize);
+  Result := R.Ok;
+  if not R.Ok then ErrorText := R.ErrorText;
 end;
 
 end.

@@ -47,6 +47,13 @@ function SdCppFormProjectSource(const Dfm: string; out CppSource, FormClass, Err
   copied to <ProjName>.dfm (its root form stays Form1: TForm1). False (and Err) when the .dfm cannot be read. }
 function WriteCppAndroidFormProject(const Dir, ProjName, DfmFile: string; out Err: string): Boolean;
 
+{ write a starter C++ Android form project at CppFileName (the .cpp): a blank TForm1 form (<Proj>.dfm) and its C++ source
+  (<Proj>.cpp), as New Items' C++ Android Application writes them. False (and Err) when the files cannot be written. }
+function NewCppAndroidFormProject(const CppFileName: string; out Err: string): Boolean;
+
+{ a minimal blank TForm1 form's text (ClientWidth/ClientHeight set, so no Windows frame math is needed) }
+function NewBlankCppFormDfm(const Caption: string): string;
+
 { Into (sorted): the components of the Android runtime in RtlDir - the classes its units declare that descend from
   TComponent -, which a form of an Android program can hold }
 procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
@@ -608,6 +615,39 @@ begin
   finally
     SL.Free;
   end;
+end;
+
+function NewBlankCppFormDfm(const Caption: string): string;
+begin
+  Result :=
+    'object Form1: TForm1'#13#10 +
+    '  Left = 0'#13#10 +
+    '  Top = 0'#13#10 +
+    '  Width = 360'#13#10 +
+    '  Height = 640'#13#10 +
+    '  Caption = ' + QuotedStr(Caption) + #13#10 +
+    '  ClientWidth = 360'#13#10 +
+    '  ClientHeight = 640'#13#10 +
+    'end'#13#10;
+end;
+
+function NewCppAndroidFormProject(const CppFileName: string; out Err: string): Boolean;
+var
+  Dir, ProjName, DfmFile: string;
+  SL: TStringList;
+begin
+  Err := '';
+  Dir := ExtractFilePath(ExpandFileName(CppFileName));
+  ProjName := ChangeFileExt(ExtractFileName(CppFileName), '');
+  DfmFile := IncludeTrailingPathDelimiter(Dir) + ProjName + '.dfm';
+  SL := TStringList.Create;
+  try
+    SL.Text := NewBlankCppFormDfm('Android Form');
+    SL.SaveToFile(DfmFile);
+  finally
+    SL.Free;
+  end;
+  Result := WriteCppAndroidFormProject(Dir, ProjName, DfmFile, Err);
 end;
 
 end.

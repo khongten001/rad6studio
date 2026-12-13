@@ -7303,6 +7303,7 @@ var
   Pt: TPoint;
   Done: Boolean;
   Dv: TDbgVar;
+  BuildErr: string;
 
   { the modifiers of an argument: c = Ctrl, s = Shift, a = Alt }
   function ShiftOf(const Mods: string): TShiftState;
@@ -7661,6 +7662,17 @@ begin
     NewApplication(Arg) // its Save dialog
   else if Verb = 'newandroidapp' then // newandroidapp <file.dpr>: New Items' Android
     NewApplication(Arg, spAndroid) // Application without its Save dialog
+  else if Verb = 'newcppandroidapp' then // newcppandroidapp <file.cpp>: a starter C++ Android form project (the .cpp
+  begin // and a blank .dfm, next to it), as New Items' C++ Android Application writes them
+    if not NewCppAndroidFormProject(Arg, BuildErr) then
+      FTestResult := 5;
+  end
+  else if Verb = 'cppformapp' then // cppformapp <dfm> <apk>: build a C++ Android form from its .dfm (the C++ front end:
+  begin // SdCppFormProjectSource then SdDroidBuild.CppMixedBuild, signed by D6 Studio's debug key)
+    if not BuildCppFormFromDfm(A1, A2, AndroidRtlDir, SettingsDir + 'android-debug.key',
+      'org.rad6studio.cppform', BuildErr) then
+      FTestResult := 5;
+  end
   else if Verb = 'addnewapp' then // addnewapp <file.dpr>: Project | Add New Project's
   begin // Application without New Items and its Save dialog
     FNewProjectMode := omAddToGroup;
@@ -19487,7 +19499,7 @@ procedure TAppBuilder.NewItems;
 var
   It: TNewItem;
   Mode: TNewItemMode;
-  Cls, TName, N: string;
+  Cls, TName, N, Err: string;
   Forms: TStringList;
   I: Integer;
 begin
@@ -19539,6 +19551,15 @@ begin
         ActNewForm(FileNewVclDataModuleCommand);
       nkCppUnit:
         ActNewUnit(nil);
+      nkCppAndroidApplication:
+        if AskNewProject('C++ Android Application', 'cpp', N, TName) then
+        begin
+          if not NewCppAndroidFormProject(N, Err) then
+            MessageBox(Handle, PChar('The project could not be written: ' + Err), 'New Items',
+              MB_OK or MB_ICONWARNING)
+          else
+            OpenAny(N);
+        end;
 {$ENDIF}
       nkApplication:
         ActNewApp(FileNewVclApplicationCommand);

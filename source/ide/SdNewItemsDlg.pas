@@ -32,7 +32,7 @@ type
     nkFrame, nkPackage, nkText, nkThread, nkUnit, nkFormTemplate, nkProjectTemplate, nkProjectForm,
     nkWizard, nkTestProject, nkTestCase, nkAndroidApplication
     {$IFDEF RAD6}, nkCppApplication, nkCppConsole, nkCppDll, nkCppForm, nkCppDataModule,
-    nkCppUnit{$ENDIF});
+    nkCppUnit, nkCppAndroidApplication{$ENDIF});
   { a form of the repository is copied into the project, inherited from, or used as it is }
   TNewItemMode = (nmCopy, nmInherit, nmUse);
 
@@ -121,7 +121,8 @@ const
     (N: 'Unit'; K: nkUnit; I: iiUnit));
 {$IFDEF RAD6}
   { the C++Builder page: what RAD Studio writes as C++Builder 6's templates }
-  CppItems: array[0..5] of record N: string; K: TNewItemKind; I: TSdIcon end = (
+  CppItems: array[0..6] of record N: string; K: TNewItemKind; I: TSdIcon end = (
+    (N: 'C++ Android Application'; K: nkCppAndroidApplication; I: iiProject),
     (N: 'C++Builder Application'; K: nkCppApplication; I: iiProject),
     (N: 'C++ Console Application'; K: nkCppConsole; I: iiConsole),
     (N: 'C++ Data Module'; K: nkCppDataModule; I: iiDataModule),
