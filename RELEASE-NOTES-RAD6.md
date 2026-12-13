@@ -7,6 +7,37 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.0.0.0] - 2026-12-13
+
+The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). This is the version where the
+**C++ page builds Android too**: both pages now do, so RAD Studio takes the family's 2.0.0.0.
+
+### Added
+
+- **Android programs (C++ projects)**: a C++Builder 6 project can target Android and be built, run and
+  debugged on a device from RAD Studio's own C++ front end - no .dfm or Delphi required, and C++ code
+  and Pascal units can share one package. *File | New | Other...* has *C++ Android Application* (a
+  form and the C++ that loads it), and a hand-written `.cpp` whose `main()` builds its UI is built the
+  same way. The C++ front end takes single-inheritance classes, `__property`/`__published`,
+  pure-virtual methods (`= 0`), pointers with `new`/`delete`, stack objects with destructors,
+  `try`/`catch`/`throw`, `String`, enums, `const` members and fixed member operator overloads - and
+  refuses, with its reason at the place, what Android does not have (inline `asm`, exports, the Windows
+  API, a pointer turned into an integer, templates, message maps, multiple inheritance, a class passed
+  by value, `Set<>`/`DynamicArray<>`/static arrays, `?:`, `switch`). The editor's C++ Error Insight
+  warns of those for an Android project.
+- **C++ debugging**: breakpoints, the steps, the call stack, Local Variables, the Watch List,
+  Evaluate/Modify with C++ expressions (`a.b`, `a->b`, `a[i]`, arithmetic, casts, string `==`) and
+  stopping at a caught `throw` all work; a C++ *Run* starts the program and attaches the debugger.
+- **AndroidDemoCpp**: a C++ demo (*Demos\AndroidDemoCpp*) that tours the supported C++ subset, and the
+  Android runtime's C++ headers in C++Builder 6's `Include\Android`. The guide `ANDROID.md` gains a
+  *C++ programs* chapter.
+
+### Changed
+
+- The shared IDE changes of D6 Studio 1.9.6.0 come with this release - the Android subsystem, and
+  its changes to the form designer, code insight, the debugger and the AI Assistant. See
+  [RELEASE-NOTES.md](RELEASE-NOTES.md) and [source/FEATURES.md](source/FEATURES.md).
+
 ## [1.9.6.0] - 2026-12-13
 
 The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0).
