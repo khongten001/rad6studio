@@ -24,6 +24,8 @@ type
     FErrors: TStrings;
     FRoot: TSdAstNode;
     FScope: TList;             // TSdSym locals/params of the function being lowered
+    FRaII: TList;              // TSdSym of the RAII locals (by-value class objects with a destructor) live now
+    FRetN: Integer;            // a counter for the temps that hold return values across destructions
     FCurMethod: TSdIrMethod;
     FCurOwner: string;         // the descriptor of the class being lowered ('' at file scope)
     procedure LowerUnit;
@@ -32,6 +34,7 @@ type
     function LowerStmt(Node: TSdAstNode): TSdIrNode;
     function LowerBlock(Node: TSdAstNode): TSdIrNode;
     function LowerExpr(Node: TSdAstNode): TSdIrNode;
+    function MakeDtorCall(Local: TSdSym): TSdIrNode;   // 'Local.$dtor()' as a statement
     function LowerMethodPtr(const Name: string): TSdIrNode;   // a member function of the form as a TMethod, or nil
     function FindScope(const Name: string): TSdSym;
     procedure DeclareLocal(Sym: TSdSym);
@@ -104,10 +107,12 @@ begin
   FSem := Sem;
   FErrors := TStringList.Create;
   FScope := TList.Create;
+  FRaII := TList.Create;
 end;
 
 destructor TSdCppCompile.Destroy;
 begin
+  FRaII.Free;
   FScope.Free;
   FErrors.Free;
   inherited Destroy;
@@ -218,6 +223,8 @@ begin
     Exit;
   end;
   FScope.Clear;
+  FRaII.Clear;
+  FRetN := 0;
   FCurOwner := Owner;   { unqualified names may resolve to this class's fields }
   { a constructor is a JVM <init> and must return void regardless of what the declaration's type text holds; a
     destructor likewise returns void }
@@ -290,16 +297,51 @@ end;
 
 function TSdCppCompile.LowerBlock(Node: TSdAstNode): TSdIrNode;
 var
-  I: Integer;
+  I, OldCount: Integer;
   S: TSdIrNode;
+  Terminated: Boolean;
 begin
   Result := TSdIrNode.Create(ikBlock);
   Result.Line := Node.Line;
   Result.Col := Node.Col;
+  OldCount := FRaII.Count;
+  Terminated := False;
   for I := 0 to Node.Count - 1 do
   begin
     S := LowerStmt(Node.Kid(I));
     Result.AddNode(S);
+    { a direct return ends this block: what follows is dead code. It already destroyed the live RAII locals, so the
+      block-end destructors below are skipped (and no dead code is emitted). }
+    if (S <> nil) and ((S.Kind = ikReturn) or ((S.Kind = ikBlock) and (S.Count > 0) and (S.Kid(S.Count - 1).Kind = ikReturn))) then
+    begin
+      Terminated := True;
+      Break;
+    end;
+  end;
+  { scope exit: destroy this block's RAII locals, most recent first }
+  if not Terminated then
+    for I := FRaII.Count - 1 downto OldCount do
+      Result.AddNode(MakeDtorCall(TSdSym(FRaII[I])));
+  while FRaII.Count > OldCount do FRaII.Delete(FRaII.Count - 1);
+end;
+
+function TSdCppCompile.MakeDtorCall(Local: TSdSym): TSdIrNode;
+var
+  Recv: TSdIrNode;
+  Dtor: TSdSym;
+begin
+  Dtor := nil;
+  if FSem.FindClassByDesc(Local.Desc) <> nil then Dtor := FSem.FindClassByDesc(Local.Desc).FindDestructor;
+  Result := TSdIrNode.Create(ikExprStmt);
+  if Dtor <> nil then
+  begin
+    Recv := TSdIrNode.Create(ikIdent);
+    Recv.Text := Local.Name; Recv.Sym := Local; Recv.Desc := Local.Desc;
+    Result.AddNode(TSdIrNode.Create(ikCallExpr));
+    Result.Kid(0).Text := '$dtor';
+    Result.Kid(0).Sym := Dtor;
+    Result.Kid(0).Desc := 'V';
+    Result.Kid(0).AddNode(Recv);
   end;
 end;
 
@@ -313,6 +355,11 @@ var
   Recv, Fld, MP, Idx: TSdIrNode;
   Name, DeclOwner, Jvm, Sig, GJ, GP, PJ, PP: string;
   I: Integer;
+  Cls: TSdCppClass;
+  IsPtr: Boolean;
+  NewNode, ArgNode: TSdIrNode;
+  RetNode: TSdIrNode;
+  TmpSym: TSdSym;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -328,7 +375,27 @@ begin
         Result.Sym := Local;
         Result.Text := Local.Name;
         Result.Desc := Local.Desc;
-        if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        { a by-value class object ('Foo f;' / 'Foo f(args);'): construct it (new + ctor); a pointer ('Foo *p') is not
+          - it is assigned. A constructed object with a destructor is a RAII local: destroyed at scope exit / return. }
+        IsPtr := (Pos('*', Node.StrValue) > 0) or (Pos('&', Node.StrValue) > 0);
+        Cls := nil;
+        if (not IsPtr) and (Local.Desc <> '') and SdIsRef(Local.Desc) then Cls := FSem.FindClassByDesc(Local.Desc);
+        { 'Foo f = expr;' (a single initializer expression, e.g. '= new Foo()') is an assignment, not a construction }
+        if (Cls <> nil) and (Node.Count > 0) and (Node.Kid(0).Kind <> aExprList) then Cls := nil;
+        if Cls <> nil then
+        begin
+          NewNode := TSdIrNode.Create(ikNew);
+          NewNode.Text := Cls.Sym.Name;
+          NewNode.Desc := Local.Desc;
+          NewNode.Sym := Cls.Sym;
+          if (Node.Count > 0) and (Node.Kid(0).Kind = aExprList) then
+            for I := 0 to Node.Kid(0).Count - 1 do
+              NewNode.AddNode(LowerExpr(Node.Kid(0).Kid(I)));
+          Result.AddNode(NewNode);
+          if Cls.FindDestructor <> nil then FRaII.Add(Local);
+        end
+        else if Node.Count > 0 then
+          Result.AddNode(LowerExpr(Node.Kid(0)));
         Exit;
       end;
     aExprStmt:
@@ -436,9 +503,41 @@ begin
       end;
     aReturn:
       begin
-        Result := TSdIrNode.Create(ikReturn);
+        { C++ evaluates the return value first, then destroys the scope's RAII locals, then returns: so capture the
+          value in a temp, run the destructors, and return the temp }
+        E := nil;
+        if Node.Count > 0 then E := LowerExpr(Node.Kid(0));
+        if FRaII.Count = 0 then
+        begin
+          RetNode := TSdIrNode.Create(ikReturn);
+          RetNode.Line := Node.Line; RetNode.Col := Node.Col;
+          if E <> nil then RetNode.AddNode(E);
+          Result := RetNode;
+          Exit;
+        end;
+        Result := TSdIrNode.Create(ikBlock);
         Result.Line := Node.Line; Result.Col := Node.Col;
-        if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
+        TmpSym := nil;
+        if E <> nil then
+        begin
+          Inc(FRetN);
+          TmpSym := TSdSym.Create(skLocal, '$ret' + IntToStr(FRetN), E.Desc);
+          DeclareLocal(TmpSym);
+          RetNode := TSdIrNode.Create(ikLocal);
+          RetNode.Sym := TmpSym; RetNode.Text := TmpSym.Name; RetNode.Desc := TmpSym.Desc;
+          RetNode.AddNode(E);
+          Result.AddNode(RetNode);
+        end;
+        for I := FRaII.Count - 1 downto 0 do Result.AddNode(MakeDtorCall(TSdSym(FRaII[I])));
+        RetNode := TSdIrNode.Create(ikReturn);
+        RetNode.Line := Node.Line; RetNode.Col := Node.Col;
+        if TmpSym <> nil then
+        begin
+          Fld := TSdIrNode.Create(ikIdent);
+          Fld.Sym := TmpSym; Fld.Text := TmpSym.Name; Fld.Desc := TmpSym.Desc;
+          RetNode.AddNode(Fld);
+        end;
+        Result.AddNode(RetNode);
         Exit;
       end;
     aIf:
