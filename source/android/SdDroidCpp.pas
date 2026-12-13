@@ -219,8 +219,9 @@ begin
   end;
   FScope.Clear;
   FCurOwner := Owner;   { unqualified names may resolve to this class's fields }
-  { a constructor is a JVM <init> and must return void regardless of what the declaration's type text holds }
-  if Sym.JvmName = '<init>' then
+  { a constructor is a JVM <init> and must return void regardless of what the declaration's type text holds; a
+    destructor likewise returns void }
+  if (Sym.JvmName = '<init>') or (Sym.JvmName = '$dtor') then
     RetDesc := 'V'
   else
   begin
@@ -691,8 +692,23 @@ begin
       end;
     aDelete:
       begin
-        Result := TSdIrNode.Create(ikDelete);
-        Result.AddNode(LowerExpr(Node.Kid(0)));
+        { `delete p`: on a program class with a destructor, call p.$dtor() first, then the GC reclaims it. On anything
+          else it stays the no-op it was. }
+        R := LowerExpr(Node.Kid(0));
+        if (R <> nil) and SdIsRef(R.Desc) and (FSem.FindClassByDesc(R.Desc) <> nil) and
+           (FSem.FindClassByDesc(R.Desc).FindDestructor <> nil) then
+        begin
+          Result := TSdIrNode.Create(ikCallExpr);
+          Result.Text := 'delete';
+          Result.Sym := FSem.FindClassByDesc(R.Desc).FindDestructor;
+          Result.Desc := 'V';
+          Result.AddNode(R);
+        end
+        else
+        begin
+          Result := TSdIrNode.Create(ikDelete);
+          Result.AddNode(R);
+        end;
       end;
     aUnary:
       begin

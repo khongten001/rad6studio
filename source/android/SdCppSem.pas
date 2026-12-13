@@ -38,6 +38,8 @@ type
     function FindMethodConst(const Name: string; IsConst: Boolean): TSdSym;
     { the member operator for an operator symbol ('+', '==', '[]' ...), or nil }
     function FindOperator(const OpSym: string): TSdSym;
+    { the destructor (~T -> $dtor), or nil }
+    function FindDestructor: TSdSym;
   end;
 
   TSdCppSem = class
@@ -229,6 +231,15 @@ begin
   for I := 0 to Methods.Count - 1 do
     if SameText(TSdSym(Methods[I]).Name, 'operator' + OpSym) then
     begin Result := TSdSym(Methods[I]); Exit; end;
+end;
+
+function TSdCppClass.FindDestructor: TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Methods.Count - 1 do
+    if TSdSym(Methods[I]).JvmName = '$dtor' then begin Result := TSdSym(Methods[I]); Exit; end;
 end;
 
 { TSdCppSem }
@@ -916,13 +927,22 @@ begin
       end
       else
       begin
-        if (Length(M.Text) > 8) and (Copy(M.Text, 1, 8) = 'operator') then
-          Sym.JvmName := OperatorJvm(M.Text)
-        else
-          Sym.JvmName := M.Text;
-        Sym.Desc := TypeDescOf(M.StrValue);
-        if Sym.Desc = '' then Sym.Desc := 'V';
         Sym.IsStatic := False;
+        if (Length(M.Text) > 1) and (Copy(M.Text, 1, 1) = '~') then
+        begin
+          { a destructor returns void (its type text is empty, which TypeDescOf would otherwise read as Object) }
+          Sym.JvmName := '$dtor';
+          Sym.Desc := 'V';
+        end
+        else
+        begin
+          if (Length(M.Text) > 8) and (Copy(M.Text, 1, 8) = 'operator') then
+            Sym.JvmName := OperatorJvm(M.Text)
+          else
+            Sym.JvmName := M.Text;
+          Sym.Desc := TypeDescOf(M.StrValue);
+          if Sym.Desc = '' then Sym.Desc := 'V';
+        end;
       end;
       C.Methods.Add(Sym);
     end;

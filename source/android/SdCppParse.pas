@@ -663,6 +663,18 @@ begin
     end;
     { a member: function or field }
     Specs := ParseDeclSpecs;
+    { a destructor: '~' Name '(' params ')' then a body or ';' }
+    if IsOp('~') then
+    begin
+      Take; { '~' }
+      Name := '';
+      if Cur.Kind = tkIdent then begin Name := Cur.Text; Take; end;
+      M := ClassNode.Add(aFunc, '~' + Name, Cur.Line, Cur.Col);
+      M.StrValue := '';
+      M.AddNode(ParseParams);
+      if IsOp('{') then M.AddNode(ParseBlock) else AcceptOp(';');
+      continue;
+    end;
     { an operator overload member: return-type 'operator' OP '(' params ')' [const] then a body or ';' }
     if IsKw('operator') then
     begin
