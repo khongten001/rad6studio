@@ -48,6 +48,13 @@ const
   ScratchRegs = 6;
   ArgBase = $4000;
 
+{ the IEEE-754 bits of a double, for CONST_WIDE }
+function DblBits(V: Double): Int64;
+begin
+  Result := 0;
+  Move(V, Result, 8);
+end;
+
 type
   TDroidMethodGen = class
   private
@@ -69,6 +76,8 @@ type
     function EmitCompare(const Op: string; L, R: Integer): Integer;
     function EmitCall(Node: TSdIrNode): Integer;
     function EnsureStringReg(Reg: Integer; const Desc: string): Integer;
+    function ToDouble(Reg: Integer; const FromDesc: string): Integer;
+    function EmitDoubleCompare(const Op: string; L, R: Integer): Integer;
     procedure EmitTry(Node: TSdIrNode);
     procedure EmitStmt(Node: TSdIrNode);
     procedure EmitBlock(Node: TSdIrNode);
@@ -263,6 +272,40 @@ begin
   FCode.I11x(OP_MOVE_RESULT_OBJECT, Result);
 end;
 
+function TDroidMethodGen.ToDouble(Reg: Integer; const FromDesc: string): Integer;
+begin
+  if FromDesc = 'D' then begin Result := Reg; Exit; end;
+  Result := AllocWords(2);
+  if FromDesc = 'F' then FCode.I12x(OP_FLOAT_TO_DOUBLE, Result, Scratch(Reg, 0))
+  else if FromDesc = 'J' then FCode.I12x(OP_LONG_TO_DOUBLE, Result, Scratch(Reg, 0))
+  else FCode.I12x(OP_INT_TO_DOUBLE, Result, Scratch(Reg, 0));   { I, Z, C, B, S }
+end;
+
+function TDroidMethodGen.EmitDoubleCompare(const Op: string; L, R: Integer): Integer;
+var
+  Cmp: Integer;
+  LTrue, LEnd: TDexLabel;
+  Cc: Byte;
+begin
+  Cmp := AllocWords(1);
+  FCode.I23x(OP_CMPL_DOUBLE, Cmp, Scratch(L, 1), Scratch(R, 2));
+  Result := AllocWords(1);
+  LoadInt(Result, 0);
+  if Op = '<' then Cc := OP_IF_LTZ
+  else if Op = '>' then Cc := OP_IF_GTZ
+  else if Op = '<=' then Cc := OP_IF_LEZ
+  else if Op = '>=' then Cc := OP_IF_GEZ
+  else if Op = '==' then Cc := OP_IF_EQZ
+  else Cc := OP_IF_NEZ;
+  LTrue := FCode.NewLabel;
+  LEnd := FCode.NewLabel;
+  FCode.I21t(Cc, Cmp, LTrue);
+  FCode.Goto_(LEnd);
+  FCode.Mark(LTrue);
+  LoadInt(Result, 1);
+  FCode.Mark(LEnd);
+end;
+
 procedure TDroidMethodGen.EmitTry(Node: TSdIrNode);
 var
   LStart, LEnd, LHandler, LAfter: TDexLabel;
@@ -362,6 +405,11 @@ begin
         Result := AllocWords(1);
         FCode.I21c(OP_CONST_STRING, Result, drString, Node.StrValue);
       end;
+    ikConstDouble:
+      begin
+        Result := AllocWords(2);
+        FCode.I51l(OP_CONST_WIDE, Result, DblBits(Node.FloatValue));
+      end;
     ikIdent:
       begin
         Result := AllocWords(1);
@@ -430,6 +478,29 @@ begin
             LoadInt(Result, 0);
           end;
         end
+        else if (Node.Kid(0).Desc = 'D') or (Node.Kid(1).Desc = 'D') then
+        begin
+          L := ToDouble(EmitExpr(Node.Kid(0)), Node.Kid(0).Desc);
+          R := ToDouble(EmitExpr(Node.Kid(1)), Node.Kid(1).Desc);
+          if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
+             (Node.Text = '==') or (Node.Text = '!=') then
+            Result := EmitDoubleCompare(Node.Text, L, R)
+          else
+          begin
+            Result := AllocWords(2);
+            Op := 0;
+            if Node.Text = '+' then Op := OP_ADD_DOUBLE
+            else if Node.Text = '-' then Op := OP_SUB_DOUBLE
+            else if Node.Text = '*' then Op := OP_MUL_DOUBLE
+            else if Node.Text = '/' then Op := OP_DIV_DOUBLE;
+            if Op <> 0 then FCode.I23x(Op, Result, Scratch(L, 1), Scratch(R, 2))
+            else
+            begin
+              AddError('double operator not lowered yet: ' + Node.Text, Node);
+              LoadInt(Result, 0);
+            end;
+          end;
+        end
         else
         begin
         L := EmitExpr(Node.Kid(0));
@@ -471,7 +542,19 @@ begin
     ikCallExpr:
       begin Result := EmitCall(Node); end;
     ikCast:
-      begin Result := EmitExpr(Node.Kid(0)); end;
+      begin
+        Result := EmitExpr(Node.Kid(0));
+        if Node.Desc = 'D' then
+          Result := ToDouble(Result, Node.Kid(0).Desc)
+        else if (Node.Kid(0).Desc = 'D') and ((Node.Desc = 'I') or (Node.Desc = 'Z') or (Node.Desc = 'C') or
+                (Node.Desc = 'B') or (Node.Desc = 'S') or (Node.Desc = '')) then
+        begin
+          L := Result;
+          Result := AllocWords(1);
+          FCode.I12x(OP_DOUBLE_TO_INT, Result, Scratch(L, 0));
+        end;
+        { other casts need no instruction: I/Z/C/B/S share the int representation }
+      end;
     ikThis:
       begin
         Result := AllocWords(1);
@@ -537,9 +620,24 @@ begin
   else
   begin
     R := EmitExpr(Node.Kid(0));
-    if SdIsRef(FReturnDesc) then FCode.I11x(OP_RETURN_OBJECT, Scratch(R, 0))
-    else if SdIsWide(FReturnDesc) then FCode.I11x(OP_RETURN_WIDE, Scratch(R, 0))
-    else FCode.I11x(OP_RETURN, Scratch(R, 0));
+    if FReturnDesc = 'D' then
+    begin
+      if Node.Kid(0).Desc <> 'D' then R := ToDouble(R, Node.Kid(0).Desc);
+      if R >= 16 then begin FCode.I12x(OP_MOVE_WIDE, 0, R); R := 0; end;
+      FCode.I11x(OP_RETURN_WIDE, R);
+    end
+    else if SdIsRef(FReturnDesc) then
+    begin
+      if R >= 16 then begin FCode.I12x(OP_MOVE_OBJECT, 0, R); R := 0; end;
+      FCode.I11x(OP_RETURN_OBJECT, R);
+    end
+    else if SdIsWide(FReturnDesc) then
+    begin
+      if R >= 16 then begin FCode.I12x(OP_MOVE_WIDE, 0, R); R := 0; end;
+      FCode.I11x(OP_RETURN_WIDE, R);
+    end
+    else
+      FCode.I11x(OP_RETURN, Scratch(R, 0));
   end;
 end;
 
@@ -565,12 +663,16 @@ begin
         S := Node.Sym;
         if S <> nil then
         begin
-          S.Reg := AllocWords(1);   // a permanent register for the local
+          if SdIsWide(S.Desc) then S.Reg := AllocWords(2) else S.Reg := AllocWords(1);
           if Node.Count > 0 then
           begin
             X := EmitExpr(Node.Kid(0));
+            if (S.Desc = 'D') and (Node.Kid(0).Desc <> 'D') then
+              X := ToDouble(X, Node.Kid(0).Desc);
             MoveTyped(S.Reg, X, S.Desc);
           end
+          else if S.Desc = 'D' then
+            FCode.I51l(OP_CONST_WIDE, S.Reg, 0)
           else
             LoadInt(S.Reg, 0);
         end;
