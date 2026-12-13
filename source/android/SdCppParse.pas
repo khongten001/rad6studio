@@ -341,11 +341,31 @@ end;
 function TSdCppParser.ParseDeclSpecs: string;
 var
   Parts: string;
+  Depth: Integer;
 begin
   Parts := '';
   { type and qualifier keywords/identifiers up to the declarator }
   while (Cur.Kind = tkKeyword) or (Cur.Kind = tkIdent) do
   begin
+    { the deferred container types: Set<> and DynamicArray<> are not supported on Android yet - report, do not drop }
+    if (Cur.Kind = tkIdent) and (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = '<') and
+       (SameText(Cur.Text, 'Set') or SameText(Cur.Text, 'DynamicArray')) then
+    begin
+      Error('Set<> and DynamicArray<> are not supported on Android yet');
+      Take;                              { the type name }
+      Depth := 0;
+      repeat
+        if Cur.Kind = tkEof then Break;
+        if IsOp('<') then Inc(Depth)
+        else if IsOp('>') then
+        begin
+          Dec(Depth);
+          if Depth <= 0 then begin Take; Break; end;
+        end;
+        Take;
+      until False;
+      Continue;
+    end;
     if Cur.Kind = tkKeyword then
     begin
       if (Cur.Text = 'class') or (Cur.Text = 'struct') or (Cur.Text = 'union') or
@@ -501,7 +521,8 @@ begin
   end;
   if IsOp('[') then
   begin
-    { an array bound: skip to ']' }
+    { a static array bound - not supported: report it, do not silently treat the variable as a scalar }
+    Error('static arrays are not supported on Android yet');
     SkipBalanced;
   end;
   while IsOp(',') do
@@ -708,6 +729,7 @@ begin
         M := ClassNode.Add(aField, Name, Cur.Line, Cur.Col);
         M.StrValue := Specs;
         if IsOp('=') then begin Take; M.AddNode(ParseAssignment); end;
+        if IsOp('[') then begin Error('static arrays are not supported on Android yet'); SkipBalanced; end;
         while IsOp(',') do
         begin
           Take;
@@ -909,7 +931,7 @@ begin
     Result.Text := Name;
     if IsOp('=') then begin Take; Result.AddNode(ParseAssignment); end
     else if IsOp('(') then Result.AddNode(ParseArgList);
-    if IsOp('[') then SkipBalanced;
+    if IsOp('[') then begin Error('static arrays are not supported on Android yet'); SkipBalanced; end;
     while IsOp(',') do
     begin
       Take;
@@ -1078,9 +1100,38 @@ function TSdCppParser.LooksLikeLocalDecl: Boolean;
 var
   I: Integer;
   Next: string;
+  Depth: Integer;
 begin
   Result := False;
   if PeekTok(0).Kind <> tkIdent then Exit;
+  { a template type name Set<...> / DynamicArray<...>: skip the angle brackets so the name after it is seen (and the
+    declaration reaches ParseDeclSpecs, which reports the unsupported type) }
+  if ((SameText(PeekTok(0).Text, 'Set')) or (SameText(PeekTok(0).Text, 'DynamicArray'))) and
+     (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = '<') then
+  begin
+    I := 2;
+    Depth := 0;
+    while PeekTok(I).Kind <> tkEof do
+    begin
+      if (PeekTok(I).Kind = tkOp) and (PeekTok(I).Text = '<') then Inc(Depth)
+      else if (PeekTok(I).Kind = tkOp) and (PeekTok(I).Text = '>') then
+      begin
+        if Depth = 0 then begin Inc(I); Break; end;
+        Dec(Depth);
+      end;
+      Inc(I);
+    end;
+    if PeekTok(I).Kind = tkIdent then
+    begin
+      Inc(I);
+      if PeekTok(I).Kind = tkOp then
+      begin
+        Next := PeekTok(I).Text;
+        Result := (Next = '=') or (Next = ';') or (Next = '(') or (Next = '[') or (Next = ',');
+      end;
+    end;
+    Exit;
+  end;
   I := 1;
   { qualified type: Type :: Type :: ... }
   while (PeekTok(I).Kind = tkOp) and (PeekTok(I).Text = '::') and (PeekTok(I + 1).Kind = tkIdent) do Inc(I, 2);
