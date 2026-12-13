@@ -902,6 +902,7 @@ begin
       try
         for I := 0 to Parser.Errors.Count - 1 do Errors.Add(Parser.Errors[I]);
         Sem := TSdCppSem.Create(Root, UnitName, ExtAll);
+        Sem.SourceFile := ExtractFileName(FileName);
         Sem.ImportExternalFuncs(ExtFuncs);
         Sem.ImportExternalModel(ExtModel);
         ExtAll.Free;   { the sem has its own copy }

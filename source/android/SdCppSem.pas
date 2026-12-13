@@ -46,6 +46,7 @@ type
   private
     FRoot: TSdAstNode;
     FUnitName: string;
+    FSourceFile: string;   // the source file's base name, for the DEX debug info (class SourceFile)
     FClasses: TList;       // TSdCppClass
     FFuncs: TList;         // TSdSym skMethod (free functions, and 'main')
     FGlobals: TList;       // TSdSym skStaticField (file-scope variables)
@@ -73,6 +74,8 @@ type
       collected so a C++ class can extend one }
     constructor Create(Root: TSdAstNode; const UnitName: string; ExtClasses: TStrings = nil);
     destructor Destroy; override;
+    { the source file's base name (the DEX classes' SourceFile, for the debugger) }
+    property SourceFile: string read FSourceFile write FSourceFile;
     { the descriptor of a C++ type given as declarator specs text (e.g. "int", "TForm1 *", "String") }
     function TypeDescOf(const Specs: string): string;
     function TypeKindOf(const Specs: string): TSdTypeKind;

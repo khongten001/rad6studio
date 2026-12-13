@@ -835,6 +835,8 @@ var
 begin
   if Node = nil then Exit;
   Mark := FNextReg;
+  { the DEX line table: point the code about to be emitted at this statement's source line }
+  if Node.Line > 0 then FCode.Line(Node.Line);
   case Node.Kind of
     ikBlock: EmitBlock(Node);
     ikLocal:
@@ -854,6 +856,8 @@ begin
             FCode.I51l(OP_CONST_WIDE, S.Reg, 0)
           else
             LoadInt(S.Reg, 0);
+          { the local variable table: name and type from this point on, so a debugger shows the local by name }
+          if (S.Name <> '') and (S.Desc <> '') then FCode.StartLocal(S.Reg, S.Name, S.Desc);
         end;
       end;
     ikAssign:
@@ -1012,9 +1016,12 @@ var
   Thrown: TStringList;
   BaseRegs: array of Integer;
   BaseCtor: TSdSym;
+  SrcFile: string;
+  PSym: TSdSym;
 begin
   GenErrors := TStringList.Create;
   if Prog = nil then Exit;
+  SrcFile := ExtractFileName(Prog.Sem.SourceFile);
   begin
     UnitDesc := Prog.Sem.UnitClassDesc;
     { a class raised with 'throw' must be a java.lang.Throwable to pass the Dalvik verifier: give such a class (with no
@@ -1035,6 +1042,7 @@ begin
     end;
     { the program class (the unit's free functions and globals live here) }
     Cls := DexFile.AddClass(UnitDesc, 'Ljava/lang/Object;', ACC_PUBLIC);
+    Cls.SourceFile := SrcFile;
     for I := 0 to Prog.Sem.Globals.Count - 1 do
     begin
       Field := TSdSym(Prog.Sem.Globals[I]);
@@ -1045,6 +1053,7 @@ begin
     begin
       C := TSdCppClass(Prog.Sem.Classes[I]);
       Cls := DexFile.AddClass(C.Sym.Desc, C.BaseDesc, ACC_PUBLIC);
+      Cls.SourceFile := SrcFile;
       for J := 0 to C.Fields.Count - 1 do
       begin
         Field := TSdSym(C.Fields[J]);
@@ -1066,6 +1075,17 @@ begin
       try
         for J := 0 to Method.Params.Count - 1 do
           G.AddParam(TSdSym(Method.Params[J]));
+        { the parameters' debug info: a named local for each (including the implicit 'this' of an instance method),
+          and - for the declared parameters only, in order - a name in the DEX parameter list, so a debugger shows them }
+        for J := 0 to Method.Params.Count - 1 do
+        begin
+          PSym := TSdSym(Method.Params[J]);
+          if (PSym.Name <> '') and (PSym.Desc <> '') then
+          begin
+            G.FCode.StartLocal(PSym.Reg, PSym.Name, PSym.Desc);
+            if not SameText(PSym.Name, 'this') then G.FCode.ParamNames.Add(PSym.Name);
+          end;
+        end;
         { a constructor first initialises its base, the Pascal way. Always: the base's allocator <init>()V on 'this'. Then,
           when the C++ constructor's own parameters mirror a Create of the base (a form's TForm, a control's TButton),
           that Create runs too - it is the base's real initialisation (and _DfmLoad). A base without a matching Create (a
