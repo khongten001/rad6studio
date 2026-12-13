@@ -44,13 +44,16 @@ type
     FGlobals: TList;       // TSdSym skStaticField (file-scope variables)
     FErrors: TStrings;
     FAnon: Integer;
+    FExtDesc: TStringList;  // imported (RTL) classes: Name=Descriptor, so a C++ class can extend one
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
     procedure CollectFunc(Node: TSdAstNode);
     procedure CollectGlobal(Node: TSdAstNode);
     function MangledName(const Name, Proto: string; IsConst: Boolean): string;
   public
-    constructor Create(Root: TSdAstNode; const UnitName: string);
+    { ExtClasses (may be nil): 'Name=Descriptor' pairs of imported RTL classes, registered before the class bodies are
+      collected so a C++ class can extend one }
+    constructor Create(Root: TSdAstNode; const UnitName: string; ExtClasses: TStrings = nil);
     destructor Destroy; override;
     { the descriptor of a C++ type given as declarator specs text (e.g. "int", "TForm1 *", "String") }
     function TypeDescOf(const Specs: string): string;
@@ -61,6 +64,11 @@ type
     function FindGlobal(const Name: string): TSdSym;
     function FindField(const Name: string): TSdSym;        // across all classes
     function FindMethodByName(const Name: string): TSdSym; // across all classes
+    { a class the C++ program imports from the RTL (already in the shared DEX): its C++ name and DEX descriptor }
+    procedure RegisterExternalClass(const Name, Desc: string);
+    function IsExternalClass(const Name: string): Boolean;
+    { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
+    function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
     function UnitClassDesc: string;
     property Errors: TStrings read FErrors;
@@ -159,7 +167,9 @@ end;
 
 { TSdCppSem }
 
-constructor TSdCppSem.Create(Root: TSdAstNode; const UnitName: string);
+constructor TSdCppSem.Create(Root: TSdAstNode; const UnitName: string; ExtClasses: TStrings);
+var
+  I: Integer;
 begin
   inherited Create;
   FRoot := Root;
@@ -168,6 +178,10 @@ begin
   FFuncs := TList.Create;
   FGlobals := TList.Create;
   FErrors := TStringList.Create;
+  FExtDesc := TStringList.Create;
+  if ExtClasses <> nil then
+    for I := 0 to ExtClasses.Count - 1 do
+      FExtDesc.Add(ExtClasses[I]);   { 'Name=Descriptor' - registered before Collect resolves bases }
   FAnon := 0;
   Collect;
 end;
@@ -198,12 +212,29 @@ begin
   FFuncs.Free;
   FGlobals.Free;
   FErrors.Free;
+  FExtDesc.Free;
   inherited Destroy;
 end;
 
 function TSdCppSem.UnitClassDesc: string;
 begin
   Result := ClassDescOf(FUnitName);
+end;
+
+procedure TSdCppSem.RegisterExternalClass(const Name, Desc: string);
+begin
+  FExtDesc.Values[Name] := Desc;
+end;
+
+function TSdCppSem.IsExternalClass(const Name: string): Boolean;
+begin
+  Result := FExtDesc.IndexOfName(Name) >= 0;
+end;
+
+function TSdCppSem.ResolveClassDesc(const Name: string): string;
+begin
+  if FExtDesc.IndexOfName(Name) >= 0 then Result := FExtDesc.Values[Name]
+  else Result := ClassDescOf(Name);
 end;
 
 function TSdCppSem.TypeKindOf(const Specs: string): TSdTypeKind;
@@ -247,7 +278,7 @@ begin
           any other pointer is the generic TPtr }
         S := Trim(Specs);
         while (S <> '') and (S[Length(S)] in ['*', '&', ' ']) do Delete(S, Length(S), 1);
-        if (S <> '') and (FindClass(S) <> nil) then Result := ClassDescOf(S)
+        if (S <> '') and ((FindClass(S) <> nil) or IsExternalClass(S)) then Result := ResolveClassDesc(S)
         else Result := 'Lsystem/TPtr;';
       end;
   else
@@ -255,7 +286,9 @@ begin
       { an object type: its class descriptor, if the specs name a class; else Object }
       S := Trim(Specs);
       while (S <> '') and (S[Length(S)] in ['*', '&', ' ']) do Delete(S, Length(S), 1);
-      if S <> '' then Result := ClassDescOf(S) else Result := 'Ljava/lang/Object;';
+      if (S <> '') and IsExternalClass(S) then Result := ResolveClassDesc(S)
+      else if S <> '' then Result := ClassDescOf(S)
+      else Result := 'Ljava/lang/Object;';
     end;
   end;
 end;
@@ -365,7 +398,7 @@ begin
         Delete(S, 1, 5);                       { access:Name }
         BaseName := S;
         if Pos(':', S) > 0 then Delete(BaseName, 1, Pos(':', S));
-        if BaseName <> '' then C.BaseDesc := ClassDescOf(BaseName);
+        if BaseName <> '' then C.BaseDesc := ResolveClassDesc(BaseName);
       end;
     end
     else if (M.Kind = aField) and (M.Text <> 'property') then

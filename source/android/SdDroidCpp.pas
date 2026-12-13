@@ -48,6 +48,11 @@ type
 function SdCppLowerToIr(const Source, FileName, UnitName: string;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 
+{ as SdCppLowerToIr, but first importing RTL classes: ExtClasses items are 'Name=Descriptor', so a C++ class may
+  extend one (its base becomes the imported class's descriptor in the shared DEX). }
+function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses: TStrings;
+  out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
+
 { the whole C++ -> .apk pipeline: source -> IR -> DEX (with an Activity <package>.Main) -> a signed .apk. False on a
   front-end or codegen error. DebugKey is the file of D6 Studio's debug key (made when missing) that signs it. }
 function SdCppBuildApk(const Source, FileName, UnitName, PackageName, OutApk, DebugKey: string;
@@ -558,6 +563,12 @@ end;
 
 function SdCppLowerToIr(const Source, FileName, UnitName: string;
   out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
+begin
+  Result := SdCppLowerToIrExt(Source, FileName, UnitName, nil, Prog, Errors);
+end;
+
+function SdCppLowerToIrExt(const Source, FileName, UnitName: string; ExtClasses: TStrings;
+  out Prog: TSdIrProgram; out Errors: TStrings): Boolean;
 var
   PP: TSdCppPreprocessor;
   Toks: TSdCppTokenArray;
@@ -590,7 +601,7 @@ begin
       Root := Parser.ParseUnitRoot;
       try
         for I := 0 to Parser.Errors.Count - 1 do Errors.Add(Parser.Errors[I]);
-        Sem := TSdCppSem.Create(Root, UnitName);
+        Sem := TSdCppSem.Create(Root, UnitName, ExtClasses);
         try
           Lowerer := TSdCppCompile.Create(Root, Sem);
           try

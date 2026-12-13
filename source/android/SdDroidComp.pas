@@ -132,6 +132,8 @@ type
     destructor Destroy; override;
     { the program's classes.dex; False: ErrorText says why }
     function CompileProgram(const FileName: string; out Dex: string): Boolean;
+    { the DEX being built (valid after CompileProgram): a mixed build adds C++ classes to it, then calls Build itself }
+    property DexFile: TDexFile read FDex;
     { the units compiled, in their order of initialization }
     function UnitCount: Integer;
     function UnitAt(I: Integer): TDroidUnit;

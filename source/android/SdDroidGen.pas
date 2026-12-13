@@ -41,6 +41,11 @@ type
 function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings;
   const PackageName: string = ''): Boolean;
 
+{ add a lowered C++ program's classes and methods to an existing DEX (one that already holds the Pascal RTL), so a C++
+  class can extend an RTL class and both live in one DEX. It does not Build: the caller builds once at the end. }
+procedure SdDroidEmitInto(DexFile: TDexFile; Prog: TSdIrProgram; out GenErrors: TStrings;
+  const PackageName: string = '');
+
 
 implementation
 
@@ -883,10 +888,9 @@ end;
 
 { SdDroidEmitDex }
 
-function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings;
-  const PackageName: string): Boolean;
+procedure SdDroidEmitInto(DexFile: TDexFile; Prog: TSdIrProgram; out GenErrors: TStrings;
+  const PackageName: string);
 var
-  DexFile: TDexFile;
   Cls, Owner: TDexClass;
   C: TSdCppClass;
   Field: TSdSym;
@@ -897,12 +901,9 @@ var
   UnitDesc, BaseDesc, ThisReg: string;
   Thrown: TStringList;
 begin
-  Result := False;
-  Dex := '';
-  DexSize := 0;
   GenErrors := TStringList.Create;
-  DexFile := TDexFile.Create;
-  try
+  if Prog = nil then Exit;
+  begin
     UnitDesc := Prog.Sem.UnitClassDesc;
     { a class raised with 'throw' must be a java.lang.Throwable to pass the Dalvik verifier: give such a class (with no
       explicit base) Throwable as its base }
@@ -1006,8 +1007,24 @@ begin
       Code.Invoke(OP_INVOKE_VIRTUAL, 'Landroid/app/Activity;->setContentView(Landroid/view/View;)V', [6, 2]);
       Code.I10x(OP_RETURN_VOID);
     end;
-    Dex := DexFile.Build;
-    DexSize := Length(Dex);
+  end;
+end;
+
+function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings;
+  const PackageName: string): Boolean;
+var
+  DexFile: TDexFile;
+begin
+  Dex := '';
+  DexSize := 0;
+  DexFile := TDexFile.Create;
+  try
+    SdDroidEmitInto(DexFile, Prog, GenErrors, PackageName);
+    if GenErrors.Count = 0 then
+    begin
+      Dex := DexFile.Build;
+      DexSize := Length(Dex);
+    end;
     Result := (GenErrors.Count = 0) and (DexSize > 0);
   finally
     DexFile.Free;
