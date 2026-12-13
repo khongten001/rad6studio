@@ -45,7 +45,8 @@ type
     ikTry, ikRaise, ikReturn, ikBreak, ikContinue, ikGoto, ikLabel, ikExprStmt, ikThrow,
     { expressions }
     ikIdent, ikField, ikIndex, ikDeref, ikAddr, ikConstInt, ikConstLong, ikConstFloat, ikConstDouble,
-    ikConstStr, ikConstNull, ikBool, ikBin, ikUn, ikCast, ikNew, ikDelete, ikCallExpr, ikThis, ikNewArray);
+    ikConstStr, ikConstNull, ikBool, ikBin, ikUn, ikCast, ikNew, ikDelete, ikCallExpr, ikThis, ikNewArray,
+    ikMethodPtr);   { a method pointer: a TMethod of the receiver (child 0) and the method (Sym) }
 
   TSdIrNode = class
   public

@@ -430,6 +430,30 @@ begin
   end;
 end;
 
+{ the number of parameters a method's prototype '(...)R' declares (a wide one still counts as one) }
+function CountProtoParams(const Proto: string): Integer;
+var
+  P: Integer;
+begin
+  Result := 0;
+  P := 2;
+  if (Proto = '') or (Proto[1] <> '(') then Exit;
+  while (P <= Length(Proto)) and (Proto[P] <> ')') do
+  begin
+    if Proto[P] = '[' then
+    begin
+      Inc(P);
+      while (P <= Length(Proto)) and (Proto[P] = '[') do Inc(P);
+      if (P <= Length(Proto)) and (Proto[P] = 'L') then
+        while (P <= Length(Proto)) and (Proto[P] <> ';') do Inc(P);
+    end
+    else if Proto[P] = 'L' then
+      while (P <= Length(Proto)) and (Proto[P] <> ';') do Inc(P);
+    Inc(Result);
+    Inc(P);
+  end;
+end;
+
 function TDroidMethodGen.EmitExpr(Node: TSdIrNode): Integer;
 var
   L, R, Mark, I, X, Src: Integer;
@@ -693,6 +717,26 @@ begin
         EmitExpr(Node.Kid(0));
         Result := AllocWords(1);
         LoadInt(Result, 0);
+      end;
+    ikMethodPtr:
+      begin
+        { a method pointer: a TMethod of the receiver (child 0, the form) and the method (Sym) - Data, Cls, Name, Count }
+        Result := AllocWords(1);
+        L := EmitExpr(Node.Kid(0));                       { the receiver (this) }
+        FCode.I21c(OP_NEW_INSTANCE, Result, drType, 'Lsystem/TMethod;');
+        FCode.Invoke(OP_INVOKE_DIRECT, 'Lsystem/TMethod;-><init>()V', [Result]);
+        FCode.I22c(OP_IPUT_OBJECT, ScratchT(L, 1, 'Ljava/lang/Object;'), ScratchT(Result, 0, 'Ljava/lang/Object;'),
+          drField, 'Lsystem/TMethod;->Data:Ljava/lang/Object;');
+        X := AllocWords(1);
+        FCode.I21c(OP_CONST_CLASS, X, drType, Node.Sym.Owner);
+        FCode.I22c(OP_IPUT_OBJECT, ScratchT(X, 1, 'Ljava/lang/Class;'), ScratchT(Result, 0, 'Ljava/lang/Object;'),
+          drField, 'Lsystem/TMethod;->Cls:Ljava/lang/Class;');
+        FCode.I21c(OP_CONST_STRING, X, drString, Node.Sym.JvmName);
+        FCode.I22c(OP_IPUT_OBJECT, ScratchT(X, 1, 'Ljava/lang/String;'), ScratchT(Result, 0, 'Ljava/lang/Object;'),
+          drField, 'Lsystem/TMethod;->Name:Ljava/lang/String;');
+        LoadInt(X, CountProtoParams(Node.Sym.Proto));
+        FCode.I22c(OP_IPUT, Scratch(X, 1), ScratchT(Result, 0, 'Ljava/lang/Object;'),
+          drField, 'Lsystem/TMethod;->Count:I');
       end;
   else
     AddError('expression not lowered yet', Node);

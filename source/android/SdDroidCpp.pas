@@ -32,6 +32,7 @@ type
     function LowerStmt(Node: TSdAstNode): TSdIrNode;
     function LowerBlock(Node: TSdAstNode): TSdIrNode;
     function LowerExpr(Node: TSdAstNode): TSdIrNode;
+    function LowerMethodPtr(const Name: string): TSdIrNode;   // a member function of the form as a TMethod, or nil
     function FindScope(const Name: string): TSdSym;
     procedure DeclareLocal(Sym: TSdSym);
     function StripMember(const Text: string): string;
@@ -71,7 +72,7 @@ const
     'Block','VarDecl','Local','Assign','Call','If','While','Do','Repeat','For','Case','Switch',
     'Try','Raise','Return','Break','Continue','Goto','Label','ExprStmt','Throw',
     'Ident','Field','Index','Deref','Addr','Int','Long','Float','Double',
-    'Str','Null','Bool','Bin','Un','Cast','New','Delete','CallExpr','This','NewArray');
+    'Str','Null','Bool','Bin','Un','Cast','New','Delete','CallExpr','This','NewArray','MethodPtr');
 begin
   Result := Names[K];
 end;
@@ -144,6 +145,28 @@ begin
   if Copy(Text, 1, 2) = '->' then Result := Copy(Text, 3, MaxInt)
   else if (Text <> '') and (Text[1] = '.') then Result := Copy(Text, 2, MaxInt)
   else Result := Text;
+end;
+
+{ a bare member-function name used as an event handler: an ikMethodPtr whose receiver is the form ('this'). nil when
+  Name is not a method of the class being lowered. }
+function TSdCppCompile.LowerMethodPtr(const Name: string): TSdIrNode;
+var
+  C: TSdCppClass;
+  M: TSdSym;
+  ThisNode: TSdIrNode;
+begin
+  Result := nil;
+  if FCurOwner = '' then Exit;
+  C := FSem.FindClassByDesc(FCurOwner);
+  if C = nil then Exit;
+  M := C.FindMethod(Name);
+  if M = nil then Exit;
+  Result := TSdIrNode.Create(ikMethodPtr);
+  Result.Sym := M;
+  ThisNode := TSdIrNode.Create(ikThis);
+  ThisNode.Sym := FindScope('this');
+  ThisNode.Desc := FCurOwner;
+  Result.AddNode(ThisNode);
 end;
 
 function TSdCppCompile.LowerParams(FuncNode: TSdAstNode): string;
@@ -286,7 +309,7 @@ var
   CatchBlk, Inner: TSdIrNode;
   CatchSym: TSdSym;
   AssignExpr: TSdAstNode;
-  Recv, Fld: TSdIrNode;
+  Recv, Fld, MP: TSdIrNode;
   Name, DeclOwner, Jvm, Sig: string;
   I: Integer;
 begin
@@ -346,7 +369,15 @@ begin
               Fld.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
               Fld.Desc := 'V';
               Fld.AddNode(Recv);
-              Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              { an event (OnClick ...): its setter takes a TMethod; a bare C++ member function name becomes one }
+              if (Pos('Lsystem/TMethod;', Sig) > 0) and (AssignExpr.Kid(1) <> nil) and
+                 (AssignExpr.Kid(1).Kind = aIdent) then
+              begin
+                MP := LowerMethodPtr(AssignExpr.Kid(1).Text);
+                if MP <> nil then Fld.AddNode(MP) else Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              end
+              else
+                Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
               Result := TSdIrNode.Create(ikExprStmt);
               Result.Line := Node.Line; Result.Col := Node.Col;
               Result.AddNode(Fld);
