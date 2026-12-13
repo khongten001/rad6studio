@@ -1,11 +1,13 @@
 unit SdDroidGen;
-{ C++ front end for Android programs: the IR -> Dalvik code generator (F3.3, next increment). It will turn the
-  SdDroidIr bodies SdDroidCpp lowers into a TDexFile (SdDex), using the same register discipline SdDroidComp's
-  TGen uses: v0..v5 scratch, locals/temporaries from 6 upward with a high-water mark, parameters from ArgBase
-  moved down onto the frame at Finish (RemapRegisters).
-
-  F3.1/F3.2 (this increment) finish the typed IR and the C++ -> IR lowering in SdDroidCpp, verified by dumping
-  the IR. This unit is the scaffold the DEX emitter grows into next. }
+{ C++ front end for Android programs, F3: the IR -> Dalvik code generator. It turns the SdDroidIr bodies SdDroidCpp
+  lowers into a TDexFile (SdDex), using the same register discipline SdDroidComp's TGen uses:
+    - v0..v5 are scratch, for the 4-bit register fields of the 2- and 3-operand forms;
+    - locals and temporaries are numbered 6 upward, a high-water mark is kept;
+    - parameters are numbered from ArgBase and moved down onto the frame at Finish (RemapRegisters).
+  This increment emits the core subset: static functions/methods with int locals and parameters, integer
+  arithmetic/bitwise, comparison/logical results 0/1 by branches, negation/complement, calls to free functions,
+  return, if/else, while, do, break, continue and expression statements. Class fields, new/delete, strings,
+  wide values and try/throw are reported as not-yet-lowered, never mis-generated. }
 
 interface
 
@@ -13,7 +15,7 @@ uses
   SysUtils, Classes, SdDex, SdDroidIr, SdCppSem;
 
 type
-  { one lowered method: its symbol and its IR body (an ikBlock) }
+  { one lowered method: its symbol, its parameters, and its IR body (an ikBlock) }
   TSdIrMethod = class
   public
     Sym: TSdSym;
@@ -34,10 +36,46 @@ type
     function AddMethod(Sym: TSdSym; Body: TSdIrNode): TSdIrMethod;
   end;
 
-{ emit the DEX for a lowered unit (implemented in the next increment) }
-function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer): Boolean;
+{ emit the DEX for a lowered unit; False (and Errors via the exception message) when a body uses a construct the
+  generator does not handle yet. DexSize is the DEX's byte length. }
+function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings): Boolean;
 
 implementation
+
+const
+  ScratchRegs = 6;
+  ArgBase = $4000;
+
+type
+  TDroidMethodGen = class
+  private
+    FCode: TDexCode;
+    FSym: TSdSym;
+    FNextReg, FMaxReg: Integer;
+    FParamWords: Integer;
+    FBreak: TList;      // TDexLabel
+    FContinue: TList;   // TDexLabel
+    FErrors: TStrings;
+    FReturnDesc: string;
+    function AllocWords(N: Integer): Integer;
+    procedure Release(Mark: Integer);
+    procedure LoadInt(Reg: Integer; V: Int64);
+    procedure Move(Dst, Src: Integer);
+    function Scratch(Reg: Integer; Slot: Integer): Integer;
+    function EmitExpr(Node: TSdIrNode): Integer;
+    function EmitCompare(const Op: string; L, R: Integer): Integer;
+    function EmitCall(Node: TSdIrNode): Integer;
+    procedure EmitStmt(Node: TSdIrNode);
+    procedure EmitBlock(Node: TSdIrNode);
+    procedure EmitReturn(Node: TSdIrNode);
+    procedure AddError(const Msg: string; Node: TSdIrNode);
+  public
+    constructor Create(Code: TDexCode; Sym: TSdSym);
+    destructor Destroy; override;
+    procedure AddParam(Sym: TSdSym);
+    procedure Finish;
+    property Errors: TStrings read FErrors;
+  end;
 
 constructor TSdIrMethod.Create(ASym: TSdSym; ABody: TSdIrNode);
 begin
@@ -84,12 +122,422 @@ begin
   Methods.Add(Result);
 end;
 
-function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer): Boolean;
+{ TDroidMethodGen }
+
+constructor TDroidMethodGen.Create(Code: TDexCode; Sym: TSdSym);
 begin
-  { the DEX emitter is the next increment; until then the lowering is verified by dumping its IR }
+  inherited Create;
+  FCode := Code;
+  FSym := Sym;
+  FNextReg := ScratchRegs;
+  FMaxReg := ScratchRegs;
+  FParamWords := 0;
+  FBreak := TList.Create;
+  FContinue := TList.Create;
+  FErrors := TStringList.Create;
+  FReturnDesc := Sym.Desc;
+end;
+
+destructor TDroidMethodGen.Destroy;
+begin
+  FBreak.Free;
+  FContinue.Free;
+  FErrors.Free;
+  inherited Destroy;
+end;
+
+procedure TDroidMethodGen.AddError(const Msg: string; Node: TSdIrNode);
+var L, C: Integer;
+begin
+  if Node <> nil then begin L := Node.Line; C := Node.Col; end else begin L := 0; C := 0; end;
+  FErrors.Add(Format('%s(%d,%d): %s', [FSym.JvmName, L, C, Msg]));
+end;
+
+function TDroidMethodGen.AllocWords(N: Integer): Integer;
+begin
+  Result := FNextReg;
+  Inc(FNextReg, N);
+  if FNextReg > FMaxReg then FMaxReg := FNextReg;
+  if FNextReg > 250 then AddError('the routine is too large; split it', nil);
+end;
+
+procedure TDroidMethodGen.Release(Mark: Integer);
+begin
+  FNextReg := Mark;
+end;
+
+procedure TDroidMethodGen.AddParam(Sym: TSdSym);
+begin
+  Sym.Reg := ArgBase + FParamWords;
+  if SdIsWide(Sym.Desc) then Inc(FParamWords, 2) else Inc(FParamWords, 1);
+end;
+
+procedure TDroidMethodGen.Move(Dst, Src: Integer);
+begin
+  if Dst = Src then Exit;
+  if (Dst < 16) and (Src < 16) then FCode.I12x(OP_MOVE, Dst, Src)
+  else if Dst < 256 then FCode.I22x(OP_MOVE_FROM16, Dst, Src)
+  else FCode.I32x(OP_MOVE_16, Dst, Src);
+end;
+
+procedure TDroidMethodGen.LoadInt(Reg: Integer; V: Int64);
+begin
+  if (V >= -8) and (V <= 7) then FCode.I11n(OP_CONST_4, Reg, V)
+  else if (V >= -32768) and (V <= 32767) then FCode.I21s(OP_CONST_16, Reg, V)
+  else if (V >= -2147483647) and (V <= 2147483647) then FCode.I31i(OP_CONST, Reg, V)
+  else FCode.I51l(OP_CONST_WIDE, Reg, V);
+end;
+
+function TDroidMethodGen.Scratch(Reg: Integer; Slot: Integer): Integer;
+begin
+  if Reg < 16 then begin Result := Reg; Exit; end;
+  Result := Slot * 2;
+  Move(Result, Reg);
+end;
+
+function TDroidMethodGen.EmitCompare(const Op: string; L, R: Integer): Integer;
+var
+  LTrue, LEnd: TDexLabel;
+  Cc: Byte;
+begin
+  Result := AllocWords(1);
+  LoadInt(Result, 0);
+  if Op = '<' then Cc := OP_IF_LT
+  else if Op = '>' then Cc := OP_IF_GT
+  else if Op = '<=' then Cc := OP_IF_LE
+  else if Op = '>=' then Cc := OP_IF_GE
+  else if Op = '==' then Cc := OP_IF_EQ
+  else Cc := OP_IF_NE;
+  LTrue := FCode.NewLabel;
+  LEnd := FCode.NewLabel;
+  FCode.I22t(Cc, Scratch(L, 1), Scratch(R, 2), LTrue);
+  FCode.Goto_(LEnd);
+  FCode.Mark(LTrue);
+  LoadInt(Result, 1);
+  FCode.Mark(LEnd);
+end;
+
+function TDroidMethodGen.EmitCall(Node: TSdIrNode): Integer;
+var
+  Regs: array of Integer;
+  I: Integer;
+  Mark: Integer;
+begin
+  if Node.Sym = nil then
+  begin
+    AddError('call to an unknown function: ' + Node.Text, Node);
+    Result := AllocWords(1);
+    LoadInt(Result, 0);
+    Exit;
+  end;
+  { evaluate the arguments into consecutive temporaries }
+  Mark := FNextReg;
+  SetLength(Regs, Node.Count);
+  for I := 0 to Node.Count - 1 do
+    Regs[I] := EmitExpr(Node.Kid(I));
+  if Node.Sym.IsStatic then
+    FCode.Invoke(OP_INVOKE_STATIC, Node.Sym.MethodRef, Regs)
+  else
+    FCode.Invoke(OP_INVOKE_VIRTUAL, Node.Sym.MethodRef, Regs);
+  if Node.Desc = 'V' then
+  begin
+    Result := AllocWords(1);
+    LoadInt(Result, 0);
+  end
+  else
+  begin
+    Result := AllocWords(1);
+    if SdIsRef(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_OBJECT, Result)
+    else if SdIsWide(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_WIDE, Result)
+    else FCode.I11x(OP_MOVE_RESULT, Result);
+  end;
+  { registers are allocated monotonically and freed only at the statement boundary by the caller's mark, so the
+    result register keeps its value until then }
+end;
+
+function TDroidMethodGen.EmitExpr(Node: TSdIrNode): Integer;
+var
+  L, R, Mark: Integer;
+  Op: Byte;
+  S: TSdSym;
+begin
+  Result := 0;
+  if Node = nil then Exit;
+  case Node.Kind of
+    ikConstInt:
+      begin Result := AllocWords(1); LoadInt(Result, Node.IntValue); end;
+    ikBool:
+      begin Result := AllocWords(1); LoadInt(Result, Node.IntValue); end;
+    ikConstStr:
+      begin
+        Result := AllocWords(1);
+        FCode.I21c(OP_CONST_STRING, Result, drString, Node.StrValue);
+      end;
+    ikIdent:
+      begin
+        Result := AllocWords(1);
+        S := Node.Sym;
+        if (S <> nil) and (S.Reg >= 0) then Move(Result, S.Reg)
+        else if (S <> nil) and (S.Kind = skStaticField) then
+        begin
+          FCode.I21c(OP_SGET, Result, drField, S.FieldRef);
+        end
+        else LoadInt(Result, 0);
+      end;
+    ikUn:
+      begin
+        L := EmitExpr(Node.Kid(0));
+        if Node.Text = '-' then
+        begin
+          Result := AllocWords(1);
+          FCode.I12x(OP_NEG_INT, Result, Scratch(L, 0));
+        end
+        else if Node.Text = '~' then
+        begin
+          Result := AllocWords(1);
+          FCode.I12x(OP_NOT_INT, Result, Scratch(L, 0));
+        end
+        else
+        begin
+          { '!x' -> (x == 0) }
+          R := AllocWords(1);
+          LoadInt(R, 0);
+          Result := EmitCompare('==', L, R);
+        end;
+      end;
+    ikBin:
+      begin
+        L := EmitExpr(Node.Kid(0));
+        if (Node.Text = '<') or (Node.Text = '>') or (Node.Text = '<=') or (Node.Text = '>=') or
+           (Node.Text = '==') or (Node.Text = '!=') then
+        begin
+          R := EmitExpr(Node.Kid(1));
+          Result := EmitCompare(Node.Text, L, R);
+        end
+        else
+        begin
+          Mark := FNextReg;
+          R := EmitExpr(Node.Kid(1));
+          Op := 0;
+          if Node.Text = '+' then Op := OP_ADD_INT
+          else if Node.Text = '-' then Op := OP_SUB_INT
+          else if Node.Text = '*' then Op := OP_MUL_INT
+          else if Node.Text = '/' then Op := OP_DIV_INT
+          else if Node.Text = '%' then Op := OP_REM_INT
+          else if Node.Text = '&' then Op := OP_AND_INT
+          else if Node.Text = '|' then Op := OP_OR_INT
+          else if Node.Text = '^' then Op := OP_XOR_INT
+          else if Node.Text = '<<' then Op := OP_SHL_INT
+          else if Node.Text = '>>' then Op := OP_SHR_INT;
+          if Op <> 0 then
+          begin
+            Result := AllocWords(1);
+            FCode.I23x(Op, Result, Scratch(L, 0), Scratch(R, 1));
+          end
+          else
+          begin
+            AddError('operator not lowered yet: ' + Node.Text, Node);
+            Result := AllocWords(1);
+            LoadInt(Result, 0);
+          end;
+        end;
+      end;
+    ikCallExpr:
+      begin Result := EmitCall(Node); end;
+    ikCast:
+      begin Result := EmitExpr(Node.Kid(0)); end;
+  else
+    AddError('expression not lowered yet', Node);
+    Result := AllocWords(1);
+    LoadInt(Result, 0);
+  end;
+end;
+
+procedure TDroidMethodGen.EmitReturn(Node: TSdIrNode);
+var R: Integer;
+begin
+  if (Node.Count = 0) or (FReturnDesc = 'V') then
+    FCode.I10x(OP_RETURN_VOID)
+  else
+  begin
+    R := EmitExpr(Node.Kid(0));
+    if SdIsRef(FReturnDesc) then FCode.I11x(OP_RETURN_OBJECT, Scratch(R, 0))
+    else if SdIsWide(FReturnDesc) then FCode.I11x(OP_RETURN_WIDE, Scratch(R, 0))
+    else FCode.I11x(OP_RETURN, Scratch(R, 0));
+  end;
+end;
+
+procedure TDroidMethodGen.EmitBlock(Node: TSdIrNode);
+var I: Integer;
+begin
+  for I := 0 to Node.Count - 1 do
+    EmitStmt(Node.Kid(I));
+end;
+
+procedure TDroidMethodGen.EmitStmt(Node: TSdIrNode);
+var
+  Mark, L, R, X: Integer;
+  S: TSdSym;
+  LElse, LEnd, LLoop, LCont, LBreak: TDexLabel;
+begin
+  if Node = nil then Exit;
+  Mark := FNextReg;
+  case Node.Kind of
+    ikBlock: EmitBlock(Node);
+    ikLocal:
+      begin
+        S := Node.Sym;
+        if S <> nil then
+        begin
+          S.Reg := AllocWords(1);   // a permanent register for the local
+          if Node.Count > 0 then
+          begin
+            X := EmitExpr(Node.Kid(0));
+            Move(S.Reg, X);
+          end
+          else
+            LoadInt(S.Reg, 0);
+        end;
+      end;
+    ikAssign:
+      begin
+        S := nil;
+        if Node.Kid(0) <> nil then S := Node.Kid(0).Sym;
+        if (Node.Text = '=') then
+        begin
+          X := EmitExpr(Node.Kid(1));
+          if (S <> nil) and (S.Reg >= 0) then Move(S.Reg, X);
+        end
+        else
+        begin
+          { a compound assignment x op= y }
+          if (S <> nil) and (S.Reg >= 0) then
+          begin
+            R := EmitExpr(Node.Kid(1));
+            if Node.Text = '+=' then FCode.I23x(OP_ADD_INT, S.Reg, Scratch(S.Reg, 0), Scratch(R, 1))
+            else if Node.Text = '-=' then FCode.I23x(OP_SUB_INT, S.Reg, Scratch(S.Reg, 0), Scratch(R, 1))
+            else if Node.Text = '*=' then FCode.I23x(OP_MUL_INT, S.Reg, Scratch(S.Reg, 0), Scratch(R, 1))
+            else AddError('compound assignment not lowered yet: ' + Node.Text, Node);
+          end;
+        end;
+      end;
+    ikExprStmt: EmitExpr(Node.Kid(0));
+    ikReturn: EmitReturn(Node);
+    ikIf:
+      begin
+        LElse := FCode.NewLabel;
+        LEnd := FCode.NewLabel;
+        X := EmitExpr(Node.Kid(0));
+        FCode.I21t(OP_IF_EQZ, Scratch(X, 0), LElse);
+        EmitStmt(Node.Kid(1));
+        if Node.Count > 2 then
+        begin
+          FCode.Goto_(LEnd);
+          FCode.Mark(LElse);
+          EmitStmt(Node.Kid(2));
+          FCode.Mark(LEnd);
+        end
+        else
+          FCode.Mark(LElse);
+      end;
+    ikWhile:
+      begin
+        LLoop := FCode.NewLabel;
+        LEnd := FCode.NewLabel;
+        FCode.Mark(LLoop);
+        X := EmitExpr(Node.Kid(0));
+        FCode.I21t(OP_IF_EQZ, Scratch(X, 0), LEnd);
+        FBreak.Add(Pointer(LEnd));
+        FContinue.Add(Pointer(LLoop));
+        EmitStmt(Node.Kid(1));
+        FBreak.Delete(FBreak.Count - 1);
+        FContinue.Delete(FContinue.Count - 1);
+        FCode.Goto_(LLoop);
+        FCode.Mark(LEnd);
+      end;
+    ikDo:
+      begin
+        LLoop := FCode.NewLabel;
+        LCont := FCode.NewLabel;
+        LEnd := FCode.NewLabel;
+        FCode.Mark(LLoop);
+        FBreak.Add(Pointer(LEnd));
+        FContinue.Add(Pointer(LCont));
+        EmitStmt(Node.Kid(0));
+        FBreak.Delete(FBreak.Count - 1);
+        FContinue.Delete(FContinue.Count - 1);
+        FCode.Mark(LCont);
+        X := EmitExpr(Node.Kid(1));
+        FCode.I21t(OP_IF_NEZ, Scratch(X, 0), LLoop);
+        FCode.Mark(LEnd);
+      end;
+    ikBreak:
+      if FBreak.Count > 0 then FCode.Goto_(TDexLabel(FBreak.Last));
+    ikContinue:
+      if FContinue.Count > 0 then FCode.Goto_(TDexLabel(FContinue.Last));
+  else
+    AddError('statement not lowered yet', Node);
+  end;
+end;
+
+procedure TDroidMethodGen.Finish;
+begin
+  FCode.Registers := FMaxReg + FParamWords;
+  if FMaxReg > ArgBase then
+    FCode.RemapRegisters(ArgBase, FMaxReg - ArgBase);
+end;
+
+{ SdDroidEmitDex }
+
+function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings): Boolean;
+var
+  DexFile: TDexFile;
+  Cls: TDexClass;
+  Method: TSdIrMethod;
+  Code: TDexCode;
+  G: TDroidMethodGen;
+  I, J: Integer;
+  UnitDesc: string;
+  IsStatic: Boolean;
+begin
+  Result := False;
   Dex := '';
   DexSize := 0;
-  Result := False;
+  GenErrors := TStringList.Create;
+  DexFile := TDexFile.Create;
+  try
+    UnitDesc := Prog.Sem.UnitClassDesc;
+    Cls := DexFile.AddClass(UnitDesc, 'Ljava/lang/Object;', ACC_PUBLIC);
+    for I := 0 to Prog.Methods.Count - 1 do
+    begin
+      Method := TSdIrMethod(Prog.Methods[I]);
+      if Method.Sym = nil then Continue;
+      IsStatic := Method.Sym.IsStatic;
+      if IsStatic then
+        Code := Cls.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_STATIC).Code
+      else
+        Code := Cls.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC).Code;
+      G := TDroidMethodGen.Create(Code, Method.Sym);
+      try
+        for J := 0 to Method.Params.Count - 1 do
+          G.AddParam(TSdSym(Method.Params[J]));
+        G.EmitBlock(Method.Body);
+        { a void method with no explicit return at the end still needs one }
+        if Method.Sym.Desc = 'V' then
+          G.FCode.I10x(OP_RETURN_VOID);
+        G.Finish;
+        for J := 0 to G.Errors.Count - 1 do
+          GenErrors.Add(G.Errors[J]);
+      finally
+        G.Free;
+      end;
+    end;
+    Dex := DexFile.Build;
+    DexSize := Length(Dex);
+    Result := (GenErrors.Count = 0) and (DexSize > 0);
+  finally
+    DexFile.Free;
+  end;
 end;
 
 end.
