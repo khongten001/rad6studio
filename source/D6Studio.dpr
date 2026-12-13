@@ -277,6 +277,7 @@ uses
   SdDbgJdwp in 'debugger\SdDbgJdwp.pas',
   SdDroidDebug in 'android\SdDroidDebug.pas',
   SdDroidCppExpr in 'android\SdDroidCppExpr.pas',
+  SdDroidCppRules in 'android\SdDroidCppRules.pas',
   SdDroidIr in 'android\SdDroidIr.pas',
   SdCppLex2 in 'android\SdCppLex2.pas',
   SdCppPrep2 in 'android\SdCppPrep2.pas',

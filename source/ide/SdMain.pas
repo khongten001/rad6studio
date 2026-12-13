@@ -2426,6 +2426,7 @@ implementation
 
 uses
   ShlObj, WindowsEx, SdDbgTD32, SdDroidBuild, SdDroidForms, SdCompInfoDlg, SdNewItemsDlg, SdNewThreadDlg, SdCppNew, SdCppSrc,
+  SdDroidCppRules,
   SdCppPackages, SdTarget,
   SdPrintDlg, SdPasLex, SdDfmText, SdWatchEditDlg, TypInfo, FileCtrl, CommCtrl, PropertyCategories,
   SdFormatter, SdFormatterOptions, ToolsAPI, SdOtaModules, SdOtaServices,
@@ -7358,6 +7359,33 @@ var
     end;
   end;
 
+  { cppandroidlint <file>: scan a C++ source file for the constructs Android refuses (SdDroidCppRules) and write the
+    findings to <file>.lint.txt, one 'line: message' per line. FTestResult: 1 ok, 3 no such file }
+  procedure CppAndroidLint;
+  var
+    Src, Rep: string;
+    Sl, OutList: TStringList;
+    Findings: TAndroidCppFindings;
+  begin
+    Src := A1;
+    if (Src = '') or not FileExists(Src) then begin FTestResult := 3; Exit; end;
+    Sl := TStringList.Create;
+    try
+      Sl.LoadFromFile(Src);
+      ScanAndroidSource(Sl.Text, Findings);
+    finally
+      Sl.Free;
+    end;
+    Rep := ChangeFileExt(Src, '.lint.txt');
+    OutList := TStringList.Create;
+    try
+      OutList.Text := FindingsText(Findings);
+      OutList.SaveToFile(Rep);
+    finally
+      OutList.Free;
+    end;
+  end;
+
 begin
   P := Pos(' ', Cmd);
   if P = 0 then
@@ -7706,6 +7734,8 @@ begin
     CppAndroidRun(False)              // Android Run's build+deploy steps)
   else if Verb = 'cppandroiddebug' then // cppandroiddebug <dfm> <apk>: the same, the app waiting for a debugger
     CppAndroidRun(True)
+  else if Verb = 'cppandroidlint' then // cppandroidlint <file>: scan a C++ file for the constructs Android refuses
+    CppAndroidLint                     // (asm, exports, Windows API, message maps, templates) into <file>.lint.txt
   else if Verb = 'addnewapp' then // addnewapp <file.dpr>: Project | Add New Project's
   begin // Application without New Items and its Save dialog
     FNewProjectMode := omAddToGroup;
