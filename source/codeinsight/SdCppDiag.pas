@@ -9,13 +9,14 @@ unit SdCppDiag;
 interface
 
 uses
-  Windows, Classes, SysUtils, SdCodeInsight;
+  Windows, Classes, SysUtils, SdCodeInsight, SdDroidCppRules;
 
 type
   TCppDiag = class
   private
     FRoot: string;
     FArgs: string;                  // -I... -D... (the project's)
+    FAndroid: Boolean;              // the code is for Android: scan the Android refusals instead of running bcc32
     FFileName: string;
     FHash: Cardinal;
     FText: string;
@@ -47,6 +48,11 @@ type
 
 function CppTextHash(const S: string): Cardinal;
 
+{ the C++ Android refusals (SdDroidCppRules) of Source as Error-Insight entries, in the text's line order - what the
+  editor shows for a file of an Android project instead of bcc32's (irrelevant) diagnostics. True always; Count 0 when
+  there is nothing to refuse. }
+function ScanCppAndroidErrors(const FileName, Source: string; out Errors: TCIErrors; out Count: Integer): Boolean;
+
 implementation
 
 function CppTextHash(const S: string): Cardinal;
@@ -58,6 +64,59 @@ begin
   begin
     Result := Result xor Cardinal(Ord(S[I]));
     Result := Result * 16777619;
+  end;
+end;
+
+{ 1-based start offset of Line in Source (0 for line 1) }
+function LineOffsetOf(const Source: string; Line: Integer): Integer;
+var
+  K, N: Integer;
+begin
+  Result := 0;
+  if Line <= 1 then Exit;
+  N := 0;
+  for K := 1 to Length(Source) do
+    if Source[K] = #10 then
+    begin
+      Inc(N);
+      if N = Line - 1 then
+      begin
+        Result := K;
+        Exit;
+      end;
+    end;
+  Result := Length(Source);
+end;
+
+function ScanCppAndroidErrors(const FileName, Source: string; out Errors: TCIErrors; out Count: Integer): Boolean;
+var
+  Findings: TAndroidCppFindings;
+  N, I, LineStart, TokLen: Integer;
+  E: TCIError;
+begin
+  Errors := nil;
+  Count := 0;
+  Result := True;
+  N := ScanAndroidSource(Source, Findings);
+  for I := 0 to N - 1 do
+  begin
+    if Count >= MaxErrors then Break;
+    E.Line := Findings[I].Line;
+    E.Col := 1;
+    E.Msg := Findings[I].Message;
+    E.Kind := ekWarning;
+    E.FileName := '';
+    { underline the line's first token, as bcc32's own messages do }
+    LineStart := LineOffsetOf(Source, Findings[I].Line);
+    TokLen := LineStart;
+    while (TokLen < Length(Source)) and (Source[TokLen + 1] in [' ', #9]) do Inc(TokLen);
+    E.Start := TokLen;
+    while (TokLen < Length(Source)) and not (Source[TokLen + 1] in [' ', #9, #13, #10]) do Inc(TokLen);
+    E.Len := TokLen - E.Start;
+    if E.Len > 40 then E.Len := 40;
+    SetLength(Errors, Count + 1);
+    Errors[Count] := E;
+    Inc(Count);
   end;
 end;
 
@@ -96,9 +155,11 @@ end;
 procedure TCppDiag.Configure(const Dirs, Defines: TStrings; const CppRoot: string);
 var
   I: Integer;
-  D: string;
+  D, U: string;
 begin
   FRoot := CppRoot;
+  { the code is for Android when the project defines ANDROID (the same the Pascal side uses) }
+  FAndroid := False;
   { the command line's own text: the lists belong to the caller, this outlives the call }
   FArgs := '';
   if Dirs <> nil then
@@ -114,6 +175,8 @@ begin
       D := Trim(Defines[I]);
       if D <> '' then
         FArgs := FArgs + ' -D' + D;
+      U := UpperCase(D);
+      if (U = 'ANDROID') or (Copy(U, 1, 8) = 'ANDROID=') then FAndroid := True;
     end;
 end;
 
@@ -203,6 +266,27 @@ begin
   { bcc32 compiles a translation unit: not a header on its own }
   Ext := LowerCase(ExtractFileExt(FileName));
   if not ((Ext = '.cpp') or (Ext = '.c') or (Ext = '.cc') or (Ext = '.cxx')) then Exit;
+  { a C++ Android file: the Android refusals (SdDroidCppRules), scanned now - there is nothing bcc32 could say about it }
+  if FAndroid then
+  begin
+    H := CppTextHash(Source);
+    if FReady and (H = FHash) and SameText(FileName, FFileName) then
+    begin
+      Errors := FErrors;
+      Count := FCount;
+      Result := True;
+      Exit;
+    end;
+    ScanCppAndroidErrors(FileName, Source, FErrors, FCount);
+    FFileName := FileName;
+    FHash := H;
+    FText := Source;
+    FReady := True;
+    Errors := FErrors;
+    Count := FCount;
+    Result := True;
+    Exit;
+  end;
   H := CppTextHash(Source);
   if FReady and (H = FHash) and SameText(FileName, FFileName) then
   begin

@@ -3590,6 +3590,8 @@ begin
   begin
     Defines.Add(P.CppMacro('USERDEFINES'));
     Defines.Add(P.CppMacro('SYSDEFINES'));
+    { an Android project: the editor's C++ Error Insight scans the Android refusals (SdCppDiag) instead of running bcc32 }
+    if P.Platform = spAndroid then Defines.Add('ANDROID');
   end;
 end;
 
