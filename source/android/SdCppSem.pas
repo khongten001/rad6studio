@@ -33,6 +33,9 @@ type
     destructor Destroy; override;
     function FindField(const Name: string): TSdSym;
     function FindMethod(const Name: string): TSdSym;
+    { the method of this class with the given name and const-qualification (so a `f()` and a `f() const` lower to
+      their own bodies); falls back to FindMethod when no exact match is found }
+    function FindMethodConst(const Name: string; IsConst: Boolean): TSdSym;
   end;
 
   TSdCppSem = class
@@ -203,6 +206,17 @@ begin
   Result := nil;
   for I := 0 to Methods.Count - 1 do
     if TSdSym(Methods[I]).Name = Name then begin Result := TSdSym(Methods[I]); Exit; end;
+end;
+
+function TSdCppClass.FindMethodConst(const Name: string; IsConst: Boolean): TSdSym;
+var
+  I: Integer;
+begin
+  { prefer the exact const-qualification; a const sibling shares the name but carries IsConst }
+  for I := 0 to Methods.Count - 1 do
+    if (TSdSym(Methods[I]).Name = Name) and (TSdSym(Methods[I]).IsConst = IsConst) then
+    begin Result := TSdSym(Methods[I]); Exit; end;
+  Result := FindMethod(Name);
 end;
 
 { TSdCppSem }
@@ -822,7 +836,7 @@ end;
 procedure TSdCppSem.CollectClass(Node: TSdAstNode);
 var
   C: TSdCppClass;
-  I: Integer;
+  I, J: Integer;
   M: TSdAstNode;
   Sym: TSdSym;
   S, BaseName: string;
@@ -861,7 +875,8 @@ begin
     begin
       Sym := TSdSym.Create(skMethod, M.Text, 'V');
       Sym.Owner := C.Sym.Desc;
-      if SameText(M.Text, Node.Text) then
+      Sym.IsConst := (M.IntValue = 1);
+      if SameText(M.Text, Node.Text) and not Sym.IsConst then
       begin
         { a constructor: <init>, returns void }
         Sym.JvmName := '<init>';
@@ -876,6 +891,20 @@ begin
         Sym.IsStatic := False;
       end;
       C.Methods.Add(Sym);
+    end;
+  end;
+  { a const member function whose name is also used by a non-const one is mangled to name$c, so the two JVM methods do
+    not collide; a const method with no non-const sibling keeps its plain name and so stays callable }
+  for I := 0 to C.Methods.Count - 1 do
+  begin
+    Sym := TSdSym(C.Methods[I]);
+    if Sym.IsConst and (Sym.JvmName <> '<init>') then
+    begin
+      J := 0;
+      while (J < C.Methods.Count) and
+            not ((J <> I) and (TSdSym(C.Methods[J]).Name = Sym.Name) and not TSdSym(C.Methods[J]).IsConst) do
+        Inc(J);
+      if J < C.Methods.Count then Sym.JvmName := MangledName(Sym.Name, Sym.Proto, True);
     end;
   end;
 end;

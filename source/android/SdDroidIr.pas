@@ -30,6 +30,7 @@ type
     JvmName: string;       // the name in the DEX (a mangled name for a C++ overload/const method)
     Proto: string;         // a method's prototype '(...)R'
     IsStatic: Boolean;
+    IsConst: Boolean;      // a const member function (mangled to name$c when a non-const sibling exists)
     Reg: Integer;          // a local/parameter's register (set by the generator)
     Slot: Integer;         // a field's index in its class (set by the generator's caller)
     constructor Create(AKind: TSdSymKind; const AName, ADesc: string);

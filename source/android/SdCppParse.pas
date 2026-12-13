@@ -457,7 +457,7 @@ begin
     Result := TSdAstNode.Create(aFunc, Name, T.Line, T.Col);
     Result.StrValue := Specs;   // the return type
     Result.AddNode(ParseParams);
-    if IsKw('const') then Take; { a const member function }
+    if IsKw('const') then begin Take; Result.IntValue := 1; end; { a const member function }
     { trailing qualifiers / throw() / initializer list: skip to body or ; }
     if IsOp(':') and not IsOp('::') then
     begin
@@ -655,7 +655,7 @@ begin
         M.Text := Name;
         M.StrValue := Specs;
         M.AddNode(ParseParams);
-        if IsKw('const') then Take;
+        if IsKw('const') then begin Take; M.IntValue := 1; end;
         if IsOp(':') and not IsOp('::') then
           while (Cur.Kind <> tkEof) and not IsOp('{') and not IsOp(';') do Take;
         if IsOp('{') then M.AddNode(ParseBlock) else AcceptOp(';');
