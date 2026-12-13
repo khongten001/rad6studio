@@ -312,43 +312,60 @@ begin
         if (Node.Count > 0) and (Node.Kid(0).Kind = aAssign) then
         begin
           AssignExpr := Node.Kid(0);
-          { obj.Prop = value where Prop is an imported RTL property: a setter call, or a field write }
+          Recv := nil;
+          Name := '';
+          { a property write on an imported RTL class: obj.Prop = v, or an unqualified Prop = v of the form itself }
           if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
              (FSem.FindField(StripMember(AssignExpr.Kid(0).Text)) = nil) then
           begin
             Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
             Name := StripMember(AssignExpr.Kid(0).Text);
-            if (Recv <> nil) and FSem.FindExternalProp(Recv.Desc, Name, False, DeclOwner, Jvm, Sig) then
+          end
+          else if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aIdent) and
+                  (FindScope(AssignExpr.Kid(0).Text) = nil) and (FSem.FindGlobal(AssignExpr.Kid(0).Text) = nil) and
+                  not ((FCurOwner <> '') and (FSem.FindClassByDesc(FCurOwner) <> nil) and
+                       (FSem.FindClassByDesc(FCurOwner).FindField(AssignExpr.Kid(0).Text) <> nil)) then
+          begin
+            { an unqualified property of the form: this.Prop = v }
+            Name := AssignExpr.Kid(0).Text;
+            if FCurOwner <> '' then
             begin
-              if (Sig <> '') and (Sig[1] = '(') then
-              begin
-                { obj.Prop = v -> obj.SetProp(v), as a statement }
-                Fld := TSdIrNode.Create(ikCallExpr);
-                Fld.Text := Name;
-                Fld.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
-                Fld.Desc := 'V';
-                Fld.AddNode(Recv);
-                Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
-                Result := TSdIrNode.Create(ikExprStmt);
-                Result.Line := Node.Line; Result.Col := Node.Col;
-                Result.AddNode(Fld);
-              end
-              else
-              begin
-                Result := TSdIrNode.Create(ikAssign);      { obj.Prop = v -> obj.Prop(field) = v }
-                Result.Line := Node.Line; Result.Col := Node.Col;
-                Result.Text := '=';
-                Fld := TSdIrNode.Create(ikField);
-                Fld.Sym := FSem.MakeExtField(DeclOwner, Jvm, Sig);
-                Fld.Desc := Sig;
-                Fld.AddNode(Recv);
-                Result.AddNode(Fld);
-                Result.AddNode(LowerExpr(AssignExpr.Kid(1)));
-              end;
-              Exit;
+              Recv := TSdIrNode.Create(ikThis);
+              Recv.Sym := FindScope('this');
+              Recv.Desc := FCurOwner;
             end;
-            Recv.Free;   { not a property: fall back to a plain assignment (receiver lowered again below) }
           end;
+          if (Recv <> nil) and (Name <> '') and
+             FSem.FindExternalProp(Recv.Desc, Name, False, DeclOwner, Jvm, Sig) then
+          begin
+            if (Sig <> '') and (Sig[1] = '(') then
+            begin
+              { Prop = v -> SetProp(v), as a statement }
+              Fld := TSdIrNode.Create(ikCallExpr);
+              Fld.Text := Name;
+              Fld.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
+              Fld.Desc := 'V';
+              Fld.AddNode(Recv);
+              Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              Result := TSdIrNode.Create(ikExprStmt);
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.AddNode(Fld);
+            end
+            else
+            begin
+              Result := TSdIrNode.Create(ikAssign);      { Prop = v -> Prop(field) = v }
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.Text := '=';
+              Fld := TSdIrNode.Create(ikField);
+              Fld.Sym := FSem.MakeExtField(DeclOwner, Jvm, Sig);
+              Fld.Desc := Sig;
+              Fld.AddNode(Recv);
+              Result.AddNode(Fld);
+              Result.AddNode(LowerExpr(AssignExpr.Kid(1)));
+            end;
+            Exit;
+          end;
+          if Recv <> nil then Recv.Free;   { not a property: fall back to a plain assignment (lowered again below) }
           Result := TSdIrNode.Create(ikAssign);
           Result.Line := Node.Line; Result.Col := Node.Col;
           Result.Text := Node.Kid(0).Text;
@@ -449,6 +466,7 @@ var
   Callee: TSdAstNode;
   Args, A: TSdAstNode;
   I, ArgN: Integer;
+  CV: Int64;
   Name, DeclOwner, Jvm, Sig: string;
   ThisNode, Recv: TSdIrNode;
 begin
@@ -482,6 +500,36 @@ begin
           ThisNode.Sym := FindScope('this');
           ThisNode.Desc := 'Ljava/lang/Object;';
           Result.AddNode(ThisNode);
+        end
+        else if FSem.FindPredefConst(Node.Text, CV) then
+        begin
+          { a constant the RTL declares (a color, ...) }
+          Result := TSdIrNode.Create(ikConstInt);
+          Result.IntValue := CV;
+          Result.Desc := 'I';
+        end
+        else if (FCurOwner <> '') and FSem.FindExternalProp(FCurOwner, Node.Text, True, DeclOwner, Jvm, Sig) then
+        begin
+          { an unqualified property of the form itself: this.Prop -> this.GetProp() or a field read }
+          ThisNode := TSdIrNode.Create(ikThis);
+          ThisNode.Sym := FindScope('this');
+          ThisNode.Desc := FCurOwner;
+          if (Sig <> '') and (Sig[1] = '(') then
+          begin
+            Result := TSdIrNode.Create(ikCallExpr);
+            Result.Text := Node.Text;
+            Result.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
+            Result.Desc := Result.Sym.Desc;
+            Result.AddNode(ThisNode);
+          end
+          else
+          begin
+            Result := TSdIrNode.Create(ikField);
+            Result.Text := Node.Text;
+            Result.Sym := FSem.MakeExtField(DeclOwner, Jvm, Sig);
+            Result.Desc := Sig;
+            Result.AddNode(ThisNode);
+          end;
         end
         else
         begin

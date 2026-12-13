@@ -50,6 +50,7 @@ type
     FExtSuper: TStringList;   // imported class ancestors: Desc=Super
     FExtGetters: TStringList; // imported properties' getters: 'OwnerDesc|Prop|Jvm|ProtoOrFieldDesc'
     FExtSetters: TStringList; // imported properties' setters: same shape
+    FPredefs: TStringList;    // predefined integer constants the RTL declares (colors, ...): Name=IntValue
     FExtFuncSyms: TList;    // TSdSym made for external routines (freed with the sem)
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
@@ -94,6 +95,8 @@ type
     function MakeExtMethod(const OwnerDesc, Jvm, Proto: string): TSdSym;
     { a field symbol for an imported field (for a property's field accessor) }
     function MakeExtField(const OwnerDesc, Jvm, Desc: string): TSdSym;
+    { an integer value the RTL declares as a constant (clBtnFace, ...), e.g. a .dfm's Color = clBtnFace; False if not one }
+    function FindPredefConst(const Name: string; out Value: Int64): Boolean;
     { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
     function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
@@ -211,6 +214,35 @@ begin
   FExtSuper := TStringList.Create;
   FExtGetters := TStringList.Create;
   FExtSetters := TStringList.Create;
+  FPredefs := TStringList.Create;
+  { the color constants Graphics declares, which a .dfm's Color may name }
+  FPredefs.Add('clBlack=0');
+  FPredefs.Add('clMaroon=128');
+  FPredefs.Add('clGreen=32768');
+  FPredefs.Add('clOlive=32896');
+  FPredefs.Add('clNavy=8388608');
+  FPredefs.Add('clPurple=8388736');
+  FPredefs.Add('clTeal=8421376');
+  FPredefs.Add('clGray=8421504');
+  FPredefs.Add('clSilver=12632256');
+  FPredefs.Add('clRed=255');
+  FPredefs.Add('clLime=65280');
+  FPredefs.Add('clYellow=65535');
+  FPredefs.Add('clBlue=16711680');
+  FPredefs.Add('clFuchsia=16711935');
+  FPredefs.Add('clAqua=16776960');
+  FPredefs.Add('clWhite=16777215');
+  FPredefs.Add('clNone=536870911');
+  FPredefs.Add('clDefault=536870912');
+  FPredefs.Add('clScrollBar=-16777216');
+  FPredefs.Add('clBackground=-16777215');
+  FPredefs.Add('clWindow=-16777211');
+  FPredefs.Add('clWindowText=-16777208');
+  FPredefs.Add('clBtnFace=-16777201');
+  FPredefs.Add('clBtnText=-16777198');
+  FPredefs.Add('clHighlight=-16777203');
+  FPredefs.Add('clHighlightText=-16777202');
+  FPredefs.Add('clGrayText=-16777199');
   FExtFuncSyms := TList.Create;
   if ExtClasses <> nil then
     for I := 0 to ExtClasses.Count - 1 do
@@ -251,6 +283,7 @@ begin
   FExtSuper.Free;
   FExtGetters.Free;
   FExtSetters.Free;
+  FPredefs.Free;
   for I := 0 to FExtFuncSyms.Count - 1 do TSdSym(FExtFuncSyms[I]).Free;
   FExtFuncSyms.Free;
   inherited Destroy;
@@ -460,6 +493,23 @@ begin
   Result.JvmName := Jvm;
   Result.IsStatic := False;
   FExtFuncSyms.Add(Result);
+end;
+
+function TSdCppSem.FindPredefConst(const Name: string; out Value: Int64): Boolean;
+var
+  I, P: Integer;
+  S: string;
+begin
+  Result := False;
+  Value := 0;
+  I := FPredefs.IndexOfName(Name);
+  if I >= 0 then
+  begin
+    S := FPredefs[I];
+    P := Pos('=', S);
+    if P > 0 then Value := StrToInt64Def(Copy(S, P + 1, MaxInt), 0);
+    Result := True;
+  end;
 end;
 
 function TSdCppSem.FindExternalProp(const OwnerDesc, Prop: string; WantRead: Boolean;

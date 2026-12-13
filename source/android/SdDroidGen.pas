@@ -77,6 +77,9 @@ type
     procedure Move(Dst, Src: Integer);
     procedure MoveTyped(Dst, Src: Integer; const Desc: string);
     function Scratch(Reg: Integer; Slot: Integer): Integer;
+    { as Scratch, but the copy keeps the value's type: an object through move-object, a wide through move-wide (a
+      4-bit operand field needs a low register, and the Dalvik verifier tracks reference/wide register types) }
+    function ScratchT(Reg: Integer; Slot: Integer; const Desc: string): Integer;
     function EmitExpr(Node: TSdIrNode): Integer;
     function EmitCompare(const Op: string; L, R: Integer): Integer;
     function EmitCall(Node: TSdIrNode): Integer;
@@ -232,6 +235,13 @@ begin
   if Reg < 16 then begin Result := Reg; Exit; end;
   Result := Slot * 2;
   Move(Result, Reg);
+end;
+
+function TDroidMethodGen.ScratchT(Reg: Integer; Slot: Integer; const Desc: string): Integer;
+begin
+  if Reg < 16 then begin Result := Reg; Exit; end;
+  Result := Slot * 2;
+  MoveTyped(Result, Reg, Desc);
 end;
 
 function TDroidMethodGen.EmitCompare(const Op: string; L, R: Integer): Integer;
@@ -499,7 +509,7 @@ begin
             R := EnsureStringReg(EmitExpr(Node.Kid(1)), Node.Kid(1).Desc);
             Result := AllocWords(1);
             FCode.Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;',
-              [Scratch(L, 0), Scratch(R, 1)]);
+              [ScratchT(L, 0, 'Ljava/lang/String;'), ScratchT(R, 1, 'Ljava/lang/String;')]);
             FCode.I11x(OP_MOVE_RESULT_OBJECT, Result);
           end
           else if (Node.Text = '==') or (Node.Text = '!=') then
@@ -508,7 +518,7 @@ begin
             R := EnsureStringReg(EmitExpr(Node.Kid(1)), Node.Kid(1).Desc);
             Result := AllocWords(1);
             FCode.Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/String;->equals(Ljava/lang/Object;)Z',
-              [Scratch(L, 0), Scratch(R, 1)]);
+              [ScratchT(L, 0, 'Ljava/lang/String;'), ScratchT(R, 1, 'Ljava/lang/Object;')]);
             FCode.I11x(OP_MOVE_RESULT, Result);
             if Node.Text = '!=' then
             begin
@@ -626,8 +636,8 @@ begin
         begin
           { a wide field is two registers; IGET_WIDE's target must leave room for the high half (A <= 14) }
           Result := AllocWords(2);
-          if Result <= 14 then FCode.I22c(OP_IGET_WIDE, Result, Scratch(L, 0), drField, S.FieldRef)
-          else begin FCode.I22c(OP_IGET_WIDE, 8, Scratch(L, 0), drField, S.FieldRef); MoveTyped(Result, 8, S.Desc); end;
+          if Result <= 14 then FCode.I22c(OP_IGET_WIDE, Result, ScratchT(L, 0, Node.Kid(0).Desc), drField, S.FieldRef)
+          else begin FCode.I22c(OP_IGET_WIDE, 8, ScratchT(L, 0, Node.Kid(0).Desc), drField, S.FieldRef); MoveTyped(Result, 8, S.Desc); end;
         end
         else
         begin
@@ -635,8 +645,8 @@ begin
           { IGET's register fields are 4-bit (v0..v15): read into a low temp when the result is a high register, then
             move it out; the object goes into the other low scratch slot }
           if Result < 16 then X := Result else X := 2;
-          if SdIsRef(S.Desc) then FCode.I22c(OP_IGET_OBJECT, X, Scratch(L, 0), drField, S.FieldRef)
-          else FCode.I22c(OP_IGET, X, Scratch(L, 0), drField, S.FieldRef);
+          if SdIsRef(S.Desc) then FCode.I22c(OP_IGET_OBJECT, X, ScratchT(L, 0, Node.Kid(0).Desc), drField, S.FieldRef)
+          else FCode.I22c(OP_IGET, X, ScratchT(L, 0, Node.Kid(0).Desc), drField, S.FieldRef);
           if Result >= 16 then MoveTyped(Result, X, S.Desc);
         end;
       end;
@@ -767,9 +777,11 @@ begin
             X := EmitExpr(Node.Kid(0).Kid(0));     { the object }
             R := EmitExpr(Node.Kid(1));            { the value }
             if S = nil then AddError('unknown field on the left of =', Node)
-            else if SdIsRef(S.Desc) then FCode.I22c(OP_IPUT_OBJECT, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef)
-            else if SdIsWide(S.Desc) then FCode.I22c(OP_IPUT_WIDE, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef)
-            else FCode.I22c(OP_IPUT, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef);
+            else if SdIsRef(S.Desc) then FCode.I22c(OP_IPUT_OBJECT, ScratchT(R, 1, Node.Kid(1).Desc),
+              ScratchT(X, 0, Node.Kid(0).Kid(0).Desc), drField, S.FieldRef)
+            else if SdIsWide(S.Desc) then FCode.I22c(OP_IPUT_WIDE, ScratchT(R, 1, S.Desc),
+              ScratchT(X, 0, Node.Kid(0).Kid(0).Desc), drField, S.FieldRef)
+            else FCode.I22c(OP_IPUT, Scratch(R, 1), ScratchT(X, 0, Node.Kid(0).Kid(0).Desc), drField, S.FieldRef);
           end
           else
           begin
@@ -779,8 +791,8 @@ begin
             if (S <> nil) and (S.Reg >= 0) then MoveTyped(S.Reg, X, S.Desc)
             else if (S <> nil) and (S.Kind = skStaticField) then
             begin
-              if SdIsRef(S.Desc) then FCode.I21c(OP_SPUT_OBJECT, Scratch(X, 0), drField, S.FieldRef)
-              else if SdIsWide(S.Desc) then FCode.I21c(OP_SPUT_WIDE, Scratch(X, 0), drField, S.FieldRef)
+              if SdIsRef(S.Desc) then FCode.I21c(OP_SPUT_OBJECT, ScratchT(X, 0, Node.Kid(1).Desc), drField, S.FieldRef)
+              else if SdIsWide(S.Desc) then FCode.I21c(OP_SPUT_WIDE, ScratchT(X, 0, S.Desc), drField, S.FieldRef)
               else FCode.I21c(OP_SPUT, Scratch(X, 0), drField, S.FieldRef);
             end;
           end;
@@ -862,7 +874,7 @@ begin
         if Node.Count > 0 then
         begin
           X := EmitExpr(Node.Kid(0));
-          FCode.I11x(OP_THROW, Scratch(X, 0));
+          FCode.I11x(OP_THROW, ScratchT(X, 0, Node.Kid(0).Desc));
         end
         else
           AddError('a bare throw is not lowered yet', Node);

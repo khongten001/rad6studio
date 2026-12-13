@@ -47,9 +47,10 @@ uses
   Windows, ShellScaling;
 
 const
-  { properties of the designer or of Windows, never the program's on Android }
-  Skipped: array[0..13] of string = ('Left', 'Top', 'OldCreateOrder', 'PixelsPerInch', 'TextHeight', 'Font.Charset',
-    'Font.Name', 'Font.Style', 'Position', 'Scaled', 'TabOrder', 'DesignSize', 'ParentColor', 'AutoScroll');
+  { properties of the designer or of Windows, never the program's on Android (State is a check box's tristate, which the
+    Android runtime derives from Checked) }
+  Skipped: array[0..14] of string = ('Left', 'Top', 'OldCreateOrder', 'PixelsPerInch', 'TextHeight', 'Font.Charset',
+    'Font.Name', 'Font.Style', 'Position', 'Scaled', 'TabOrder', 'DesignSize', 'ParentColor', 'AutoScroll', 'State');
 
 function IsSkipped(const Path: string; Root: Boolean): Boolean;
 var
@@ -416,12 +417,18 @@ begin
         dvkNumber, dvkSet: Value := Trim(P.Raw);
         dvkName:
           begin
+            { an event (OnClick ...): a method pointer, which the C++ writer does not emit yet }
+            if SameText(Copy(P.Path, 1, 2), 'On') then Continue;
             Value := Trim(P.Raw);
-            if not SameText(Copy(P.Path, 1, 2), 'On') and (L.Names.IndexOf(Value) >= 0) then
+            if L.Names.IndexOf(Value) >= 0 then
             begin
+              { a reference to another component (Menu = MainMenu1): set it once all are made }
               L.Late := L.Late + '  ' + Path + ' = ' + Value + ';'#13#10;
               Continue;
             end;
+            { C++ spells the booleans lower case }
+            if SameText(Value, 'True') then Value := 'true'
+            else if SameText(Value, 'False') then Value := 'false';
           end;
         dvkList:
           begin
