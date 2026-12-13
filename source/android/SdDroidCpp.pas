@@ -646,10 +646,21 @@ begin
       end;
     aIndex:
       begin
-        { obj[i]: an imported class's default array property (Items[i], Strings[i]) - a getter call Get(i) }
+        { obj[i]: a user class's member operator[] (a call to $index), or an imported class's default array property
+          (Items[i], Strings[i]) - a getter call Get(i) }
         Recv := LowerExpr(Node.Kid(0));
         Idx := LowerExpr(Node.Kid(1));
-        if (Recv <> nil) and FSem.FindExternalDefaultProp(Recv.Desc, GJ, GP, PJ, PP) then
+        if (Recv <> nil) and (FSem.FindClassByDesc(Recv.Desc) <> nil) and
+           (FSem.FindClassByDesc(Recv.Desc).FindOperator('[]') <> nil) then
+        begin
+          Result := TSdIrNode.Create(ikCallExpr);
+          Result.Text := 'operator[]';
+          Result.Sym := FSem.FindClassByDesc(Recv.Desc).FindOperator('[]');
+          Result.Desc := Result.Sym.Desc;
+          Result.AddNode(Recv);
+          Result.AddNode(Idx);
+        end
+        else if (Recv <> nil) and FSem.FindExternalDefaultProp(Recv.Desc, GJ, GP, PJ, PP) then
         begin
           Result := TSdIrNode.Create(ikCallExpr);
           Result.Text := '[]';
@@ -663,7 +674,7 @@ begin
           Result := TSdIrNode.Create(ikConstInt);
           Result.IntValue := 0;
           Result.Desc := 'I';
-          Error('array indexing is supported for a class''s default array property (Items[i], Strings[i]) only', Node);
+          Error('array indexing is supported for a class''s operator[] or default array property (Items[i], Strings[i]) only', Node);
         end;
       end;
     aNew:

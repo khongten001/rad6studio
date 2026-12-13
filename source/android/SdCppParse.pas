@@ -813,7 +813,7 @@ begin
       { a declaration or an expression }
       if (Cur.Kind = tkKeyword) and ((Cur.Text = 'int') or (Cur.Text = 'char') or (Cur.Text = 'double') or
          (Cur.Text = 'float') or (Cur.Text = 'long') or (Cur.Text = 'short') or (Cur.Text = 'unsigned') or
-         (Cur.Text = 'signed') or (Cur.Text = 'bool') or (Cur.Text = 'void')) then
+         (Cur.Text = 'signed') or (Cur.Text = 'bool') or (Cur.Text = 'void') or (Cur.Text = 'wchar_t')) then
         Init.AddNode(ParseLocalDeclBody)
       else
         Init.AddNode(ParseExpression);
@@ -909,7 +909,8 @@ begin
   if (Cur.Kind = tkKeyword) and ((Cur.Text = 'int') or (Cur.Text = 'char') or (Cur.Text = 'double') or
      (Cur.Text = 'float') or (Cur.Text = 'long') or (Cur.Text = 'short') or (Cur.Text = 'unsigned') or
      (Cur.Text = 'signed') or (Cur.Text = 'bool') or (Cur.Text = 'void') or (Cur.Text = 'const') or
-     (Cur.Text = 'static') or (Cur.Text = 'auto') or (Cur.Text = 'register') or (Cur.Text = 'volatile')) then
+     (Cur.Text = 'static') or (Cur.Text = 'auto') or (Cur.Text = 'register') or (Cur.Text = 'volatile') or
+     (Cur.Text = 'wchar_t')) then
   begin Result := ParseLocalDecl; Exit; end;
   if (Cur.Kind = tkIdent) and LooksLikeLocalDecl then
   begin Result := ParseLocalDecl; Exit; end;

@@ -705,7 +705,7 @@ begin
   if (S = 'int') or (S = 'unsigned') or (S = 'unsigned int') or (S = 'signed') or (S = 'signed int') or
      (S = 'long') or (S = 'long int') or (S = 'unsigned long') or (S = 'short') or (S = 'unsigned short') then
     Result := tyInt
-  else if (S = 'char') or (S = 'unsigned char') or (S = 'signed char') then Result := tyChar
+  else if (S = 'char') or (S = 'unsigned char') or (S = 'signed char') or (S = 'wchar_t') then Result := tyChar
   else if S = 'bool' then Result := tyBool
   else if (S = 'double') or (S = 'long double') then Result := tyDouble
   else if (S = 'float') then Result := tyFloat
