@@ -33,6 +33,10 @@ type
   added to Assets (a TDroidAsset each, owned by the caller) }
 function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
 
+{ the same method written as C++, for a C++ form: the body of TForm1::_DfmLoad. Member access is '.' - the C++
+  front end treats a.b and a->b alike; strings are C++-quoted; a component is made with new TClass(this). }
+function DfmLoaderTextCpp(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
+
 { Into (sorted): the components of the Android runtime in RtlDir - the classes its units declare that descend from
   TComponent -, which a form of an Android program can hold }
 procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
@@ -364,6 +368,133 @@ begin
     Result := Result + Components(D.Root, 'Self', L) + L.Late + 'end;';
     { one line }
     Result := StringReplace(StringReplace(Result, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+  finally
+    L.Names.Free;
+    D.Free;
+  end;
+end;
+
+{ ---- the C++ writer ------------------------------------------------------------------------------------------- }
+
+function CppStr(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '"';
+  for I := 1 to Length(S) do
+    case S[I] of
+      '\': Result := Result + '\\';
+      '"': Result := Result + '\"';
+      #9: Result := Result + '\t';
+      #13: Result := Result + '\r';
+      #10: Result := Result + '\n';
+    else
+      Result := Result + S[I];
+    end;
+  Result := Result + '"';
+end;
+
+function CppAssignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText): string;
+var
+  I, J: Integer;
+  P: TDfmProp;
+  Path, Value: string;
+  Items: TStringList;
+begin
+  Result := '';
+  Items := TStringList.Create;
+  try
+    for I := 0 to Obj.Props.Count - 1 do
+    begin
+      P := Obj.Props[I];
+      if P.Item >= 0 then Continue;
+      Path := P.Path;
+      if IsSkipped(Path, Root) then Continue;
+      if Target <> '' then Path := Target + '.' + Path;
+      case P.Kind of
+        dvkString: Value := CppStr(DfmDecode(P.Raw));
+        dvkNumber, dvkSet: Value := Trim(P.Raw);
+        dvkName:
+          begin
+            Value := Trim(P.Raw);
+            if not SameText(Copy(P.Path, 1, 2), 'On') and (L.Names.IndexOf(Value) >= 0) then
+            begin
+              L.Late := L.Late + '  ' + Path + ' = ' + Value + ';'#13#10;
+              Continue;
+            end;
+          end;
+        dvkList:
+          begin
+            { a string list: Path is 'X.Strings' (or the last segment of a dotted path); emit X.Add("...") }
+            if (Length(Path) >= 9) and SameText(Copy(Path, Length(Path) - 7, 8), '.Strings') then
+            begin
+              Items.Clear;
+              ListItems(P.Raw, Items);
+              for J := 0 to Items.Count - 1 do
+                Result := Result + '  ' + Copy(Path, 1, Length(Path) - 8) + '.Add(' +
+                  CppStr(StringReplace(Items[J], '''', '', [rfReplaceAll])) + ');'#13#10;
+            end;
+            Continue;
+          end;
+      else
+        Continue;   { binary (pictures) not emitted by the C++ writer yet }
+      end;
+      Result := Result + '  ' + Path + ' = ' + Value + ';'#13#10;
+    end;
+  finally
+    Items.Free;
+  end;
+end;
+
+function CppComponents(Obj: TDfmObject; const ParentName: string; var L: TLoaderText): string;
+var
+  I: Integer;
+  C: TDfmObject;
+  Parent: string;
+begin
+  Result := '';
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if (C.Name = '') or (C.Kind <> dokObject) then Continue;
+    Parent := ParentName;
+    if SameText(C.ClassName, 'TMenuItem') and not SameText(Obj.ClassName, 'TMenuItem') then Parent := Parent + '.Items';
+    Result := Result + '  ' + C.Name + ' = new ' + C.ClassName + '(this);'#13#10 +
+      '  ' + C.Name + '.Name = ' + CppStr(C.Name) + ';'#13#10 +
+      '  ' + C.Name + '.Parent = ' + Parent + ';'#13#10 +
+      CppAssignments(C, C.Name, False, L) + CppComponents(C, C.Name, L);
+  end;
+end;
+
+function DfmLoaderTextCpp(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
+var
+  D: TDfmText;
+  L: TLoaderText;
+  Client: string;
+begin
+  Result := '';
+  Err := '';
+  FormClass := '';
+  D := TDfmText.Create(Dfm);
+  L.Names := TStringList.Create;
+  try
+    if not D.Valid or (D.Root = nil) then
+    begin
+      Err := Format('The form''s text cannot be read (line %d)', [D.ErrorLine]);
+      Exit;
+    end;
+    FormClass := D.Root.ClassName;
+    L.FormName := D.Root.Name;
+    L.Assets := Assets;
+    L.Names.Sorted := True;
+    L.Names.CaseSensitive := False;
+    CollectNames(D.Root, L.Names);
+    L.Late := '';
+    Client := StringReplace(RootClientSize(D.Root), ':=', '=', [rfReplaceAll]);
+    Result := 'void ' + FormClass + '::_DfmLoad()'#13#10'{'#13#10 +
+      CppAssignments(D.Root, '', True, L);
+    if Client <> '' then Result := Result + '  ' + Trim(Client) + #13#10;
+    Result := Result + CppComponents(D.Root, 'this', L) + L.Late + '}'#13#10;
   finally
     L.Names.Free;
     D.Free;
