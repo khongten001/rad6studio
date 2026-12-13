@@ -11,6 +11,9 @@ this file into Delphi 6's `Bin`; *Help ▸ Android Programs with D6 Studio* open
 What D6 Studio is and how Setup installs it: [README.md](README.md). What its IDE adds to Delphi 6's:
 [FEATURES.md](FEATURES.md). Building on a build server: [D6BUILD.md](D6BUILD.md).
 
+D6 Studio also builds Android programs from C++Builder 6's C++ (a first version, a subset) - see
+[C++ programs](#c-programs).
+
 ## What you need
 
 - D6 Studio, installed by its Setup into your Delphi 6 (the Android runtime comes with it, as sources in Delphi 6's
@@ -180,3 +183,63 @@ builds the package as the IDE does. A release keystore's password comes from the
 3. Choose your *Keystore*: the debug key is for testing; a package you publish is signed by a key of your own, and
    every update must be signed by the same key as the version it replaces.
 4. *Project ▸ Build*: `<project>.apk` in the output folder is the package to publish.
+
+## C++ programs
+
+D6 Studio also builds Android programs from C++Builder 6's C++, through a C++ front end of its own: it reads the C++
+source, lowers it onto the same runtime the Pascal side uses, and puts it in the same package (`.apk`). C++ code and
+Pascal units can even share one package. This is a first version: it takes a subset of C++Builder 6's C++ (below), and
+what it does not take it stops at with the reason, at its place.
+
+*File ▸ New ▸ Other... ▸ C++ Android Application* writes a project whose form is designed as any Android form and
+whose program is C++ that loads the form (`_DfmLoad`) and shows it. *Run*, *Compile* and *Build* work as for a Pascal
+program, and *Run* stops at your C++ breakpoints under the debugger.
+
+### The C++ it takes
+
+- classes with single inheritance, access sections, constructors and destructors (`~T()`), `this`;
+- `__property` / `__published` members, and properties that read and write through their `read` / `write` methods;
+- **pure-virtual interfaces**: a member written `= 0` makes the class abstract and the member virtual - a derived class
+  overrides it; a class that is `throw`n is made to extend `java.lang.Throwable`;
+- pointers and references to classes - a class pointer **is** the object's reference (as in Java) - `new` / `delete`
+  (the garbage collector frees a constructed object; `delete p` runs `~T()`), `*p` and `&x`;
+- stack objects: `Foo f;` / `Foo f(args);` builds a real object; with a destructor it is destroyed at the end of its
+  scope and on `return` (the return value is taken first);
+- exceptions: `try` / `catch (T *e)` / `throw e`;
+- `String` / `AnsiString` (joined with `+`, compared with `==` / `!=`), `char`, `wchar_t` (a `Char`), `bool`;
+- enums (their names are constants); `const` member functions; fixed member operator overloads (`+ - * / % == != < > <= >=`
+  returning a basic type) and `operator[]`;
+- free functions; `if` / `while` / `do` / `for`; `break` / `continue` / `return`;
+- forms: a `.dfm` becomes C++ that builds the same controls through the runtime (`_DfmLoad`), events included; a C++
+  program can also build controls itself and read and set their properties.
+
+### What it does not take
+
+The compiler stops with the message, at the place (the `cppandroidlint` check reports the same messages):
+
+- `asm is not supported on Android` - inline `__asm`;
+- `exports is not supported on Android` - `__declspec(dllexport)` / `dllimport`;
+- `The Windows API is not available on Android` - `#include <windows.h>`, `Winapi.*`, `WinMain`;
+- `A pointer cannot be turned into an integer on Android` - `reinterpret_cast<int>` and the like;
+- `Templates are not supported on Android yet` - `template <...>`, and so STL;
+- `Message maps are not available on Android` - `BEGIN_MESSAGE_MAP`;
+- multiple inheritance other than from interfaces, and passing a class **by value**;
+- `static arrays` (`T a[N]`), `Set<>` and `DynamicArray<>`; bitfields; SEH (`__try` / `__except`);
+- the conditional operator (`a ? b : c`) and `switch`, which are not lowered yet; and a struct or union only as a
+  pointer (not by value).
+
+### Unlike C++Builder 6
+
+- A class pointer is the object's reference: `p->field` and `p.field` reach the same object, and two pointers to one
+  object are equal; there is no arithmetic on an object pointer.
+- `delete p` runs `p`'s destructor, then the garbage collector frees the memory; leaving a stack object's scope runs its
+  destructor too (an exception, or `break` / `continue`, that leaves the scope does not in this first version).
+- `String` is Android's (its characters are UTF-16), and `wchar_t` is a `Char`.
+
+### Debugging a C++ program
+
+*Run* starts the program and attaches the debugger: breakpoints, the steps, the call stack, Local Variables, the Watch
+List, Evaluate/Modify with **C++ expressions** (`a.b`, `a->b`, `a[i]`, arithmetic, casts, string `==`), and stopping at a
+caught `throw` all work; the Event Log shows the program's output. A C++ *Run* starts the program normally and attaches
+to it, so a breakpoint stops in code that runs after the start (an event handler, a timer); code that has already run
+during startup is past. The CPU and FPU views are for Windows programs only.
