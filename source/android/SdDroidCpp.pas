@@ -532,14 +532,16 @@ begin
           ThisNode.Desc := 'Ljava/lang/Object;';
           Result.AddNode(ThisNode);
         end
-        else if FSem.FindPredefConst(Node.Text, CV) then
+        else if (Sym = nil) and (FSem.FindPredefConst(Node.Text, CV) or FSem.FindConst(Node.Text, CV)) then
         begin
-          { a constant the RTL declares (a color, ...) }
+          { a constant - the RTL declares (a color, ...), or one of the program's own enum values - only when no local,
+            global or field has that name (the tables compare names case-insensitively, so a local 'c' must win over an
+            enum value 'C') }
           Result := TSdIrNode.Create(ikConstInt);
           Result.IntValue := CV;
           Result.Desc := 'I';
         end
-        else if (FCurOwner <> '') and FSem.FindExternalProp(FCurOwner, Node.Text, True, DeclOwner, Jvm, Sig) then
+        else if (Sym = nil) and (FCurOwner <> '') and FSem.FindExternalProp(FCurOwner, Node.Text, True, DeclOwner, Jvm, Sig) then
         begin
           { an unqualified property of the form itself: this.Prop -> this.GetProp() or a field read }
           ThisNode := TSdIrNode.Create(ikThis);

@@ -51,9 +51,12 @@ type
     FExtGetters: TStringList; // imported properties' getters: 'OwnerDesc|Prop|Jvm|ProtoOrFieldDesc'
     FExtSetters: TStringList; // imported properties' setters: same shape
     FPredefs: TStringList;    // predefined integer constants the RTL declares (colors, ...): Name=IntValue
+    FConsts: TStringList;     // the program's own enum values: Name=IntValue
+    FEnumTypes: TStringList;  // the program's enumeration type names (an enum-typed value is an int)
     FExtFuncSyms: TList;    // TSdSym made for external routines (freed with the sem)
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
+    procedure CollectEnum(Node: TSdAstNode);
     procedure CollectFunc(Node: TSdAstNode);
     procedure CollectGlobal(Node: TSdAstNode);
     function MangledName(const Name, Proto: string; IsConst: Boolean): string;
@@ -97,6 +100,8 @@ type
     function MakeExtField(const OwnerDesc, Jvm, Desc: string): TSdSym;
     { an integer value the RTL declares as a constant (clBtnFace, ...), e.g. a .dfm's Color = clBtnFace; False if not one }
     function FindPredefConst(const Name: string; out Value: Int64): Boolean;
+    // a value the program's own enumerations declare (enum A, B=5, C;), as an int constant; False if not one
+    function FindConst(const Name: string; out Value: Int64): Boolean;
     { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
     function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
@@ -215,6 +220,8 @@ begin
   FExtGetters := TStringList.Create;
   FExtSetters := TStringList.Create;
   FPredefs := TStringList.Create;
+  FConsts := TStringList.Create;
+  FEnumTypes := TStringList.Create;
   { the color constants Graphics declares, which a .dfm's Color may name }
   FPredefs.Add('clBlack=0');
   FPredefs.Add('clMaroon=128');
@@ -284,6 +291,8 @@ begin
   FExtGetters.Free;
   FExtSetters.Free;
   FPredefs.Free;
+  FConsts.Free;
+  FEnumTypes.Free;
   for I := 0 to FExtFuncSyms.Count - 1 do TSdSym(FExtFuncSyms[I]).Free;
   FExtFuncSyms.Free;
   inherited Destroy;
@@ -512,6 +521,23 @@ begin
   end;
 end;
 
+function TSdCppSem.FindConst(const Name: string; out Value: Int64): Boolean;
+var
+  I, P: Integer;
+  S: string;
+begin
+  Result := False;
+  Value := 0;
+  I := FConsts.IndexOfName(Name);
+  if I >= 0 then
+  begin
+    S := FConsts[I];
+    P := Pos('=', S);
+    if P > 0 then Value := StrToInt64Def(Copy(S, P + 1, MaxInt), 0);
+    Result := True;
+  end;
+end;
+
 function TSdCppSem.FindExternalProp(const OwnerDesc, Prop: string; WantRead: Boolean;
   out DeclOwner, Jvm, Sig: string): Boolean;
 var
@@ -597,6 +623,7 @@ begin
   else if (S = 'void') then Result := tyVoid
   else if (S = 'string') or (S = 'ansistring') or (S = 'unicodestring') or (S = 'widestring') then Result := tyString
   else if (S = 'tobject') or (S = 'tcomponent') then Result := tyObject
+  else if FEnumTypes.IndexOf(Trim(Specs)) >= 0 then Result := tyInt   { an enumeration-typed value is an int }
   else Result := tyObject; { a class type }
 end;
 
@@ -714,7 +741,31 @@ begin
       aClass: CollectClass(N);
       aFunc: CollectFunc(N);
       aVarDecl: CollectGlobal(N);
+      aEnum: CollectEnum(N);
     end;
+  end;
+end;
+
+{ an enumeration's values as int constants: the first 0, then each the previous + 1, or the value an explicit '= expr'
+  gives when it is a plain integer literal. A class-scoped enum's values go to the same table (their class scope is not
+  modelled). }
+procedure TSdCppSem.CollectEnum(Node: TSdAstNode);
+var
+  I: Integer;
+  V: TSdAstNode;
+  Next: Int64;
+begin
+  if (Node.Text <> '') and (FEnumTypes.IndexOf(Node.Text) < 0) then FEnumTypes.Add(Node.Text);
+  Next := 0;
+  for I := 0 to Node.Count - 1 do
+  begin
+    V := Node.Kid(I);
+    if V.Kind <> aEnumValue then Continue;
+    if (V.Count > 0) and (V.Kid(0) <> nil) and (V.Kid(0).Kind = aInt) then
+      Next := V.Kid(0).IntValue;
+    if FConsts.IndexOfName(V.Text) < 0 then
+      FConsts.Add(V.Text + '=' + IntToStr(Next));
+    Inc(Next);
   end;
 end;
 
@@ -754,6 +805,8 @@ begin
       Sym.Slot := C.Fields.Count;
       C.Fields.Add(Sym);
     end
+    else if M.Kind = aEnum then
+      CollectEnum(M)   { a class-scoped enum: its values are int constants }
     else if M.Kind = aFunc then
     begin
       Sym := TSdSym.Create(skMethod, M.Text, 'V');
