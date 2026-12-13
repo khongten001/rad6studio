@@ -11,6 +11,13 @@ installing in [README.md](source/README.md).
 
 ## [Unreleased]
 
+## [1.9.5.5] - 2026-12-13
+
+### Fixed
+
+- **Form designer**
+  - The scroll bars of a list view without a border are no longer black when the form is shown.
+
 ## [1.9.5.4] - 2026-12-12
 
 ### Fixed
@@ -1823,7 +1830,8 @@ The first release.
   - Updates in place, keeping the settings.
   - Installs Microsoft's WinHelp viewer for Delphi 6's help.
 
-[Unreleased]: https://github.com/tony2u/d6studio/compare/v1.9.5.4...HEAD
+[Unreleased]: https://github.com/tony2u/d6studio/compare/v1.9.5.5...HEAD
+[1.9.5.5]: https://github.com/tony2u/d6studio/compare/v1.9.5.4...v1.9.5.5
 [1.9.5.4]: https://github.com/tony2u/d6studio/compare/v1.9.5.3...v1.9.5.4
 [1.9.5.3]: https://github.com/tony2u/d6studio/compare/v1.9.5.2...v1.9.5.3
 [1.9.5.2]: https://github.com/tony2u/d6studio/compare/v1.9.5.1...v1.9.5.2

@@ -7,6 +7,16 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [1.9.5.7] - 2026-12-13
+
+The shared source tree is D6 Studio 1.9.5.5's (d7studio 1.9.5.4).
+
+### Fixed
+
+- **Form designer**: the scroll bars of a list view without a border are no longer black when the
+  form is shown. The shared change only; no C++-specific change, and the Toggle Breakpoint work of
+  1.9.5.6 stays.
+
 ## [1.9.5.6] - 2026-12-12
 
 The shared source tree is D6 Studio 1.9.5.4's (d7studio 1.9.5.3).

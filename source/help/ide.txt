@@ -185,6 +185,8 @@ Uninstall D6 Studio from Windows' Settings (Apps) or from its Start menu group. 
 - removes the experts and the Windows 11 components from Delphi 6's installed packages and library path.
 What D6 Studio shares with Delphi 6 stays Delphi 6's (see [[shared_settings]]).
 
+Packages you built while D6 Studio was installed - your own, or a third party's built from its sources - and programs you built with runtime packages were compiled against the modernized RTL and VCL, and they import from its runtime packages what Borland's do not have. After uninstalling, Delphi 6 cannot load them and names the entry point it misses, such as `@Utf8mode@initialization$qqrv`: build them again in Delphi 6 (**Project|Build**; a third-party package by its own installer or build script). Programs built without runtime packages keep working.
+
 # Patching Delphi 6 without Setup
 The patch comes with its own `patch.ps1`, which does what Setup does with the RTL and VCL. Run it from an elevated PowerShell in the patch's folder:
 

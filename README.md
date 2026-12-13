@@ -45,6 +45,8 @@ version-check the installed build: use the C++Builder 6 Update 4 (English, 32-bi
   under `Lib`, the C++ headers under `Include\vcl`, and the VCL sources under `Source\vcl`.
 - Keeps the original files under `<C++Builder 6>\RAD6Studio\backup`. Uninstalling RAD Studio
   restores them and removes the IDE; your `D6Studio.ini` settings are kept across updates.
+  Packages built while it was installed, and programs built with run-time packages, were compiled
+  against the modernized RTL/VCL and need building again in C++Builder 6 after uninstalling.
 - Leaves C++Builder 6's own compiler, IDE and design packages in place: RAD Studio is an
   additional IDE, not a C++Builder 6 replacement.
 

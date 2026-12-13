@@ -3784,7 +3784,7 @@ end;
 type
   { what the buffer of a swap's paint covers, listed before it }
   TSwapCovered = record
-    Edges: TList;                    // the shown windows with a client edge
+    Frames: TList;                   // the shown windows with a client edge or scroll bars
     OnWindow: TList;                 // the shown windows that draw on themselves (UIDrawsOnWindow)
   end;
   PSwapCovered = ^TSwapCovered;
@@ -3793,7 +3793,9 @@ function AddSwapCovered(Wnd: HWND; Param: LPARAM): BOOL; stdcall;
 begin
   if IsWindowVisible(Wnd) then
   begin
-    if GetWindowLong(Wnd, GWL_EXSTYLE) and WS_EX_CLIENTEDGE <> 0 then PSwapCovered(Param).Edges.Add(Pointer(Wnd));
+    if (GetWindowLong(Wnd, GWL_EXSTYLE) and WS_EX_CLIENTEDGE <> 0) or
+      (GetWindowLong(Wnd, GWL_STYLE) and (WS_HSCROLL or WS_VSCROLL) <> 0) then
+      PSwapCovered(Param).Frames.Add(Pointer(Wnd));
     if UIDrawsOnWindow(Wnd) then PSwapCovered(Param).OnWindow.Add(Pointer(Wnd));
   end;
   Result := True;
@@ -3802,9 +3804,11 @@ end;
 { What is painted through the window's DC does not survive the paint through the buffer: it is
   covered by the buffer's black when the buffer comes to the screen. The themed client edge of
   comctl32's controls (measured: a list view in report view, which makes its frame invalid when it
-  is shown - the user saw the black edge until something repainted it), and the whole of a window
-  that draws on itself (an OpenGL control on a designed form). Those are painted again at once after
-  it, without the style; the windows are listed before, so that only they are painted then. }
+  is shown - the user saw the black edge until something repainted it) and the scroll bars of any
+  window (a list view without a border: its scroll bars were black) - their frames -, and the whole
+  of a window that draws on itself (an OpenGL control on a designed form). Those are painted again
+  at once after it, without the style; the windows are listed before, so that only they are painted
+  then. }
 procedure TSwapPaint.Hook(var Message: TMessage);
 var
   H: HWND;
@@ -3818,21 +3822,21 @@ begin
   end;
   FPending := False;
   H := FControl.Handle;
-  Covered.Edges := TList.Create;
+  Covered.Frames := TList.Create;
   Covered.OnWindow := TList.Create;
   try
     EnumChildWindows(H, @AddSwapCovered, LPARAM(@Covered));
     RedrawWindow(H, nil, 0, RDW_UPDATENOW or RDW_ALLCHILDREN);
     ReleaseCompanions(True);
     SetWindowLong(H, GWL_EXSTYLE, GetWindowLong(H, GWL_EXSTYLE) and not WS_EX_COMPOSITED);
-    for I := 0 to Covered.Edges.Count - 1 do
-      if IsWindow(HWND(Covered.Edges[I])) then SendMessage(HWND(Covered.Edges[I]), WM_NCPAINT, 1, 0);
+    for I := 0 to Covered.Frames.Count - 1 do
+      if IsWindow(HWND(Covered.Frames[I])) then SendMessage(HWND(Covered.Frames[I]), WM_NCPAINT, 1, 0);
     for I := 0 to Covered.OnWindow.Count - 1 do
       if IsWindow(HWND(Covered.OnWindow[I])) then
         RedrawWindow(HWND(Covered.OnWindow[I]), nil, 0, RDW_INVALIDATE or RDW_UPDATENOW);
   finally
     Covered.OnWindow.Free;
-    Covered.Edges.Free;
+    Covered.Frames.Free;
   end;
 end;
 

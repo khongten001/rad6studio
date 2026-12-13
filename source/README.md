@@ -144,6 +144,13 @@ Uninstalling D6 Studio puts Delphi 6's `Bin`, `Lib` and `Source` back as they we
   and design windows, is deleted, for the user who uninstalls. What D6 Studio shares with Delphi 6
 (below) stays Delphi 6's.
 
+Packages you built while D6 Studio was installed - your own, or a third party's built from its
+sources - and programs you built with run-time packages were compiled against the modernized
+RTL/VCL, and they import from its run-time packages what Borland's do not have. After uninstalling,
+Delphi 6 cannot load them and names the entry point it misses (`@Utf8mode@initialization$qqrv`, for
+example): build them again in Delphi 6 (*Project | Build*; a third-party package by its own installer
+or build script). Programs built without run-time packages keep working.
+
 Close D6 Studio, Delphi 6 and any WinHelp window first, and every program built with run-time
 packages: Setup and the uninstaller change nothing while a program runs from `Bin`, uses Delphi 6's
 run-time packages - wherever it runs from - or the WinHelp viewer runs. They name the programs and
