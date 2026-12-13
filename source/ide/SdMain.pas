@@ -16635,9 +16635,34 @@ var
   Msgs: TStringList;
   Sink: TCpp64IdeSink;
   MakeOk: Boolean;
+  Dfm, Err: string;
 begin
   Result := False;
 {$IFDEF RAD6}
+  { an Android project: the C++ front end builds the .apk (from the project's form) with the shared Android runtime,
+    signed by D6 Studio's debug key; Run then deploys it to the device and attaches the debugger }
+  if P.Platform = spAndroid then
+  begin
+    ClearBuildMessages;
+    if EnvOptions.AutosaveEditor then SaveAllPages;
+    StatusBar.Panels[spMessage].Text := 'Building ' + ExtractFileName(P.FileName) + ' [Android]...';
+    StatusBar.Update;
+    Dfm := ChangeFileExt(P.FileName, '.dfm');
+    if not FileExists(Dfm) then
+      AddMessage('[Fatal Error] a C++ Android project needs its form ' + ExtractFileName(Dfm) + ' beside the project', nil)
+    else if BuildCppFormFromDfm(Dfm, P.ExeName, AndroidRtlDir, SettingsDir + 'android-debug.key',
+      AndroidPackage(P), Err) then
+    begin
+      AddMessage('Built ' + ExtractFileName(P.ExeName), nil);
+      Result := True;
+    end
+    else
+      AddMessage('[Error] ' + Err, nil);
+    if Result then StatusBar.Panels[spMessage].Text := 'Build succeeded: ' + ExtractFileName(P.ExeName)
+    else StatusBar.Panels[spMessage].Text := 'Build failed.';
+    ShowBottom(BT_MESSAGES);
+    Exit;
+  end;
   { a Win64 project: bcc64 of RAD Studio XE3 or later (SdCpp64), the program in the Win64 folder }
   if P.Platform = spWin64 then
   begin

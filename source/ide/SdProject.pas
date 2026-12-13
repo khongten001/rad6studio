@@ -3792,6 +3792,9 @@ begin
 {$IFDEF RAD6}
   if FCpp then
   begin
+    { a C++Builder project on Android builds an .apk (like a Pascal one); else its .exe }
+    if Platform = spAndroid then
+    begin Result := OutputDir + Name + '.apk'; Exit; end;
     if FCppExe = '' then Result := OutputDir + Name + '.exe'
     else Result := ExpandFileName(OutputDir + FCppExe);
     Exit;
@@ -3810,7 +3813,7 @@ function TSdProject.TargetExt: string;
 begin
   if FCpp then
   begin
-    Result := 'exe';
+    if Platform = spAndroid then Result := 'apk' else Result := 'exe';
     Exit;
   end;
   if Platform = spAndroid then

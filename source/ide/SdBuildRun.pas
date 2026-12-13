@@ -333,6 +333,8 @@ begin
       AddPathList(Dirs, EnvOptions.CppBrowsingPath);
       AddPathList(Dirs, EnvOptions.CppIncludePath);
     end;
+    { a C++ Android project also looks in the shared Android runtime for the sources of its RTL }
+    if IsAndroid(P) and (AndroidRtlDir <> '') then Dirs.Add(ExcludeTrailingPathDelimiter(AndroidRtlDir));
     Exit;
   end;
   { an Android program's units are its own and its runtime's, never Delphi 6's }
