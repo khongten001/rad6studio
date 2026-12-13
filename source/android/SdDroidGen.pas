@@ -220,8 +220,7 @@ end;
 function TDroidMethodGen.EmitCall(Node: TSdIrNode): Integer;
 var
   Regs: array of Integer;
-  I: Integer;
-  Mark: Integer;
+  I, First, N: Integer;
 begin
   if Node.Sym = nil then
   begin
@@ -230,11 +229,24 @@ begin
     LoadInt(Result, 0);
     Exit;
   end;
-  { evaluate the arguments into consecutive temporaries }
-  Mark := FNextReg;
-  SetLength(Regs, Node.Count);
-  for I := 0 to Node.Count - 1 do
-    Regs[I] := EmitExpr(Node.Kid(I));
+  if Node.Sym.IsStatic then
+    First := 0           { every child is an argument }
+  else
+    First := 1;          { child 0 is the receiver }
+  N := Node.Count - First;
+  if N < 0 then N := 0;
+  SetLength(Regs, N);
+  if not Node.Sym.IsStatic then
+  begin
+    { the receiver register first, then the arguments }
+    SetLength(Regs, N + 1);
+    Regs[0] := EmitExpr(Node.Kid(0));
+    for I := 0 to N - 1 do
+      Regs[I + 1] := EmitExpr(Node.Kid(First + I));
+  end
+  else
+    for I := 0 to N - 1 do
+      Regs[I] := EmitExpr(Node.Kid(I));
   if Node.Sym.IsStatic then
     FCode.Invoke(OP_INVOKE_STATIC, Node.Sym.MethodRef, Regs)
   else
@@ -251,15 +263,15 @@ begin
     else if SdIsWide(Node.Desc) then FCode.I11x(OP_MOVE_RESULT_WIDE, Result)
     else FCode.I11x(OP_MOVE_RESULT, Result);
   end;
-  { registers are allocated monotonically and freed only at the statement boundary by the caller's mark, so the
-    result register keeps its value until then }
 end;
 
 function TDroidMethodGen.EmitExpr(Node: TSdIrNode): Integer;
 var
-  L, R, Mark: Integer;
+  L, R, Mark, I: Integer;
   Op: Byte;
   S: TSdSym;
+  Regs: array of Integer;
+  Proto: string;
 begin
   Result := 0;
   if Node = nil then Exit;
@@ -346,6 +358,56 @@ begin
       begin Result := EmitCall(Node); end;
     ikCast:
       begin Result := EmitExpr(Node.Kid(0)); end;
+    ikThis:
+      begin
+        Result := AllocWords(1);
+        S := Node.Sym;
+        if (S <> nil) and (S.Reg >= 0) then Move(Result, S.Reg)
+        else Move(Result, ArgBase);
+      end;
+    ikField:
+      begin
+        { obj.field: the object's register, then IGET according to the field's type }
+        L := EmitExpr(Node.Kid(0));
+        Result := AllocWords(1);
+        S := Node.Sym;
+        if S = nil then
+        begin
+          AddError('unknown field: ' + Node.Text, Node);
+          LoadInt(Result, 0);
+        end
+        else if SdIsRef(S.Desc) then FCode.I22c(OP_IGET_OBJECT, Result, Scratch(L, 0), drField, S.FieldRef)
+        else if SdIsWide(S.Desc) then FCode.I22c(OP_IGET_WIDE, Result, Scratch(L, 0), drField, S.FieldRef)
+        else FCode.I22c(OP_IGET, Result, Scratch(L, 0), drField, S.FieldRef);
+      end;
+    ikNew:
+      begin
+        Result := AllocWords(1);
+        FCode.I21c(OP_NEW_INSTANCE, Result, drType, Node.Desc);
+        { call the constructor: NewInstance leaves the uninitialised object in Result }
+        if Node.Sym = nil then
+          AddError('new of an unknown class: ' + Node.Text, Node)
+        else
+        begin
+          SetLength(Regs, Node.Count + 1);
+          Regs[0] := Result;
+          Proto := '(';
+          for I := 0 to Node.Count - 1 do
+          begin
+            Regs[I + 1] := EmitExpr(Node.Kid(I));
+            Proto := Proto + Node.Kid(I).Desc;
+          end;
+          Proto := Proto + ')V';
+          FCode.Invoke(OP_INVOKE_DIRECT, Node.Desc + '-><init>' + Proto, Regs);
+        end;
+      end;
+    ikDelete:
+      begin
+        { delete is a no-op: the GC reclaims the object }
+        EmitExpr(Node.Kid(0));
+        Result := AllocWords(1);
+        LoadInt(Result, 0);
+      end;
   else
     AddError('expression not lowered yet', Node);
     Result := AllocWords(1);
@@ -401,16 +463,38 @@ begin
       end;
     ikAssign:
       begin
-        S := nil;
-        if Node.Kid(0) <> nil then S := Node.Kid(0).Sym;
         if (Node.Text = '=') then
         begin
-          X := EmitExpr(Node.Kid(1));
-          if (S <> nil) and (S.Reg >= 0) then Move(S.Reg, X);
+          if (Node.Kid(0) <> nil) and (Node.Kid(0).Kind = ikField) then
+          begin
+            { obj.field = value: IPUT }
+            S := Node.Kid(0).Sym;
+            X := EmitExpr(Node.Kid(0).Kid(0));     { the object }
+            R := EmitExpr(Node.Kid(1));            { the value }
+            if S = nil then AddError('unknown field on the left of =', Node)
+            else if SdIsRef(S.Desc) then FCode.I22c(OP_IPUT_OBJECT, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef)
+            else if SdIsWide(S.Desc) then FCode.I22c(OP_IPUT_WIDE, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef)
+            else FCode.I22c(OP_IPUT, Scratch(R, 1), Scratch(X, 0), drField, S.FieldRef);
+          end
+          else
+          begin
+            S := nil;
+            if Node.Kid(0) <> nil then S := Node.Kid(0).Sym;
+            X := EmitExpr(Node.Kid(1));
+            if (S <> nil) and (S.Reg >= 0) then Move(S.Reg, X)
+            else if (S <> nil) and (S.Kind = skStaticField) then
+            begin
+              if SdIsRef(S.Desc) then FCode.I21c(OP_SPUT_OBJECT, Scratch(X, 0), drField, S.FieldRef)
+              else if SdIsWide(S.Desc) then FCode.I21c(OP_SPUT_WIDE, Scratch(X, 0), drField, S.FieldRef)
+              else FCode.I21c(OP_SPUT, Scratch(X, 0), drField, S.FieldRef);
+            end;
+          end;
         end
         else
         begin
-          { a compound assignment x op= y }
+          { a compound assignment x op= y (a local only, for now) }
+          S := nil;
+          if Node.Kid(0) <> nil then S := Node.Kid(0).Sym;
           if (S <> nil) and (S.Reg >= 0) then
           begin
             R := EmitExpr(Node.Kid(1));
@@ -418,7 +502,9 @@ begin
             else if Node.Text = '-=' then FCode.I23x(OP_SUB_INT, S.Reg, Scratch(S.Reg, 0), Scratch(R, 1))
             else if Node.Text = '*=' then FCode.I23x(OP_MUL_INT, S.Reg, Scratch(S.Reg, 0), Scratch(R, 1))
             else AddError('compound assignment not lowered yet: ' + Node.Text, Node);
-          end;
+          end
+          else
+            AddError('compound assignment target not supported yet', Node);
         end;
       end;
     ikExprStmt: EmitExpr(Node.Kid(0));
@@ -492,13 +578,14 @@ end;
 function SdDroidEmitDex(Prog: TSdIrProgram; out Dex: string; out DexSize: Integer; out GenErrors: TStrings): Boolean;
 var
   DexFile: TDexFile;
-  Cls: TDexClass;
+  Cls, Owner: TDexClass;
+  C: TSdCppClass;
+  Field: TSdSym;
   Method: TSdIrMethod;
   Code: TDexCode;
   G: TDroidMethodGen;
-  I, J: Integer;
-  UnitDesc: string;
-  IsStatic: Boolean;
+  I, J, BaseWord: Integer;
+  UnitDesc, BaseDesc, ThisReg: string;
 begin
   Result := False;
   Dex := '';
@@ -507,22 +594,53 @@ begin
   DexFile := TDexFile.Create;
   try
     UnitDesc := Prog.Sem.UnitClassDesc;
+    { the program class (the unit's free functions and globals live here) }
     Cls := DexFile.AddClass(UnitDesc, 'Ljava/lang/Object;', ACC_PUBLIC);
+    for I := 0 to Prog.Sem.Globals.Count - 1 do
+    begin
+      Field := TSdSym(Prog.Sem.Globals[I]);
+      Cls.AddField(Field.JvmName, Field.Desc, ACC_PUBLIC or ACC_STATIC);
+    end;
+    { every user class, with its fields }
+    for I := 0 to Prog.Sem.Classes.Count - 1 do
+    begin
+      C := TSdCppClass(Prog.Sem.Classes[I]);
+      Cls := DexFile.AddClass(C.Sym.Desc, C.BaseDesc, ACC_PUBLIC);
+      for J := 0 to C.Fields.Count - 1 do
+      begin
+        Field := TSdSym(C.Fields[J]);
+        Cls.AddField(Field.JvmName, Field.Desc, ACC_PUBLIC);
+      end;
+    end;
+    { the methods, into their owner class }
     for I := 0 to Prog.Methods.Count - 1 do
     begin
       Method := TSdIrMethod(Prog.Methods[I]);
       if Method.Sym = nil then Continue;
-      IsStatic := Method.Sym.IsStatic;
-      if IsStatic then
-        Code := Cls.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_STATIC).Code
+      Owner := DexFile.FindClass(Method.Sym.Owner);
+      if Owner = nil then Owner := DexFile.FindClass(UnitDesc);
+      if Method.Sym.IsStatic then
+        Code := Owner.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC or ACC_STATIC).Code
       else
-        Code := Cls.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC).Code;
+        Code := Owner.AddMethod(Method.Sym.JvmName, Method.Sym.Proto, ACC_PUBLIC).Code;
       G := TDroidMethodGen.Create(Code, Method.Sym);
       try
         for J := 0 to Method.Params.Count - 1 do
           G.AddParam(TSdSym(Method.Params[J]));
+        { a constructor first calls its base class's <init>()V on 'this' }
+        if Method.Sym.JvmName = '<init>' then
+        begin
+          BaseDesc := 'Ljava/lang/Object;';
+          if Prog.Sem.FindClassByDesc(Method.Sym.Owner) <> nil then
+            BaseDesc := Prog.Sem.FindClassByDesc(Method.Sym.Owner).BaseDesc;
+          ThisReg := 'Ljava/lang/Object;';
+          if Method.Params.Count > 0 then
+          begin
+            BaseWord := ArgBase;
+            G.FCode.Invoke(OP_INVOKE_DIRECT, BaseDesc + '-><init>()V', [BaseWord]);
+          end;
+        end;
         G.EmitBlock(Method.Body);
-        { a void method with no explicit return at the end still needs one }
         if Method.Sym.Desc = 'V' then
           G.FCode.I10x(OP_RETURN_VOID);
         G.Finish;
@@ -531,6 +649,7 @@ begin
       finally
         G.Free;
       end;
+      if ThisReg = '' then ; { referenced to avoid an unused hint }
     end;
     Dex := DexFile.Build;
     DexSize := Length(Dex);

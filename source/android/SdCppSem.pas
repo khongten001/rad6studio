@@ -59,6 +59,8 @@ type
     function FindClassByDesc(const Desc: string): TSdCppClass;
     function FindFunc(const Name: string): TSdSym;
     function FindGlobal(const Name: string): TSdSym;
+    function FindField(const Name: string): TSdSym;        // across all classes
+    function FindMethodByName(const Name: string): TSdSym; // across all classes
     { the program's class descriptor: the DEX name of the unit }
     function UnitClassDesc: string;
     property Errors: TStrings read FErrors;
@@ -286,6 +288,30 @@ begin
     if TSdSym(FGlobals[I]).Name = Name then begin Result := TSdSym(FGlobals[I]); Exit; end;
 end;
 
+function TSdCppSem.FindField(const Name: string): TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to FClasses.Count - 1 do
+  begin
+    Result := TSdCppClass(FClasses[I]).FindField(Name);
+    if Result <> nil then Exit;
+  end;
+end;
+
+function TSdCppSem.FindMethodByName(const Name: string): TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to FClasses.Count - 1 do
+  begin
+    Result := TSdCppClass(FClasses[I]).FindMethod(Name);
+    if Result <> nil then Exit;
+  end;
+end;
+
 function TSdCppSem.MangledName(const Name, Proto: string; IsConst: Boolean): string;
 begin
   Result := Name;
@@ -314,7 +340,7 @@ var
   I: Integer;
   M: TSdAstNode;
   Sym: TSdSym;
-  BaseDesc: string;
+  S, BaseName: string;
 begin
   C := TSdCppClass.Create;
   C.Sym := TSdSym.Create(skClass, Node.Text, ClassDescOf(Node.Text));
@@ -325,22 +351,41 @@ begin
     if M.Kind = aClass then
     begin
       { a base marker node: Text 'base:access:Name' }
-      BaseDesc := Copy(M.Text, Pos('Name', M.Text) + 0, MaxInt);
-      if Pos('base:', M.Text) = 1 then
-        C.BaseDesc := ClassDescOf(Copy(M.Text, Pos(':', Copy(M.Text, 6, MaxInt)) + 6, MaxInt));
+      S := M.Text;
+      if (Length(S) > 5) and (Copy(S, 1, 5) = 'base:') then
+      begin
+        Delete(S, 1, 5);                       { access:Name }
+        BaseName := S;
+        if Pos(':', S) > 0 then Delete(BaseName, 1, Pos(':', S));
+        if BaseName <> '' then C.BaseDesc := ClassDescOf(BaseName);
+      end;
     end
     else if (M.Kind = aField) and (M.Text <> 'property') then
     begin
-      Sym := TSdSym.Create(skField, M.Text, 'I');
+      Sym := TSdSym.Create(skField, M.Text, TypeDescOf(M.StrValue));
       Sym.Owner := C.Sym.Desc;
+      Sym.Slot := C.Fields.Count;
       C.Fields.Add(Sym);
     end
     else if M.Kind = aFunc then
     begin
       Sym := TSdSym.Create(skMethod, M.Text, 'V');
       Sym.Owner := C.Sym.Desc;
+      if SameText(M.Text, Node.Text) then
+      begin
+        { a constructor: <init>, returns void }
+        Sym.JvmName := '<init>';
+        Sym.Desc := 'V';
+        Sym.IsStatic := False;
+      end
+      else
+      begin
+        Sym.JvmName := M.Text;
+        Sym.Desc := TypeDescOf(M.StrValue);
+        if Sym.Desc = '' then Sym.Desc := 'V';
+        Sym.IsStatic := False;
+      end;
       C.Methods.Add(Sym);
-      { the real field/method types are filled by SdDroidCpp as it lowers each declaration }
     end;
   end;
   FClasses.Add(C);
@@ -350,10 +395,12 @@ procedure TSdCppSem.CollectFunc(Node: TSdAstNode);
 var
   Sym: TSdSym;
 begin
-  Sym := TSdSym.Create(skMethod, Node.Text, 'V');
+  Sym := TSdSym.Create(skMethod, Node.Text, TypeDescOf(Node.StrValue));
+  if Sym.Desc = '' then Sym.Desc := 'V';
   Sym.Owner := UnitClassDesc;
   Sym.JvmName := Node.Text;
   Sym.IsStatic := True;
+  Sym.Slot := -1;
   FFuncs.Add(Sym);
 end;
 
@@ -361,8 +408,9 @@ procedure TSdCppSem.CollectGlobal(Node: TSdAstNode);
 var
   Sym: TSdSym;
 begin
-  Sym := TSdSym.Create(skStaticField, Node.Text, 'I');
+  Sym := TSdSym.Create(skStaticField, Node.Text, TypeDescOf(Node.StrValue));
   Sym.Owner := UnitClassDesc;
+  Sym.Slot := FGlobals.Count;
   FGlobals.Add(Sym);
 end;
 

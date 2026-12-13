@@ -33,6 +33,7 @@ type
     function LowerExpr(Node: TSdAstNode): TSdIrNode;
     function FindScope(const Name: string): TSdSym;
     procedure DeclareLocal(Sym: TSdSym);
+    function StripMember(const Text: string): string;
     function TypeDesc(const Specs: string): string;
     procedure Error(const Msg: string; Node: TSdAstNode);
   public
@@ -125,6 +126,13 @@ begin
     if TSdSym(FScope[I]).Name = Name then begin Result := TSdSym(FScope[I]); Exit; end;
 end;
 
+function TSdCppCompile.StripMember(const Text: string): string;
+begin
+  if Copy(Text, 1, 2) = '->' then Result := Copy(Text, 3, MaxInt)
+  else if (Text <> '') and (Text[1] = '.') then Result := Copy(Text, 2, MaxInt)
+  else Result := Text;
+end;
+
 function TSdCppCompile.LowerParams(FuncNode: TSdAstNode): string;
 var
   Params, P: TSdAstNode;
@@ -157,6 +165,7 @@ var
   Body, BlockNode: TSdAstNode;
   IrBody: TSdIrNode;
   I: Integer;
+  ThisSym: TSdSym;
 begin
   if Owner = '' then
     Sym := FSem.FindFunc(Node.Text)
@@ -176,6 +185,13 @@ begin
   RetDesc := TypeDesc(Node.StrValue);
   if RetDesc = '' then RetDesc := 'V';
   FCurMethod := FProg.AddMethod(Sym, nil);
+  { an instance method's implicit 'this' is its first argument (v0 at ArgBase) }
+  if not Sym.IsStatic then
+  begin
+    ThisSym := TSdSym.Create(skParam, 'this', Sym.Owner);
+    FCurMethod.AddParam(ThisSym);
+    DeclareLocal(ThisSym);
+  end;
   Proto := LowerParams(Node) + RetDesc;
   Sym.Proto := Proto;
   Sym.Desc := RetDesc;
@@ -364,7 +380,34 @@ begin
         if Sym <> nil then Result.Desc := Sym.Desc;
       end;
     aThis:
-      begin Result := TSdIrNode.Create(ikThis); Result.Desc := 'Ljava/lang/Object;'; end;
+      begin
+        Result := TSdIrNode.Create(ikThis);
+        Result.Sym := FindScope('this');
+        Result.Desc := 'Ljava/lang/Object;';
+      end;
+    aMember:
+      begin
+        Result := TSdIrNode.Create(ikField);
+        Result.Text := StripMember(Node.Text);
+        Result.Sym := FSem.FindField(Result.Text);
+        if Result.Sym <> nil then Result.Desc := Result.Sym.Desc;
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+      end;
+    aNew:
+      begin
+        Result := TSdIrNode.Create(ikNew);
+        Result.Text := Node.Text;
+        Result.Desc := ClassDescOf(Node.Text);
+        Result.Sym := FSem.FindClass(Node.Text).Sym;
+        if (Node.Count > 0) and (Node.Kid(0).Kind = aExprList) then
+          for I := 0 to Node.Kid(0).Count - 1 do
+            Result.AddNode(LowerExpr(Node.Kid(0).Kid(I)));
+      end;
+    aDelete:
+      begin
+        Result := TSdIrNode.Create(ikDelete);
+        Result.AddNode(LowerExpr(Node.Kid(0)));
+      end;
     aUnary:
       begin
         Result := TSdIrNode.Create(ikUn);
@@ -405,8 +448,11 @@ begin
         end
         else if Callee.Kind = aMember then
         begin
-          { obj.method(...) - class methods are the next increment; record the name }
-          Result.Text := Callee.Text;
+          { obj.method(args): an instance call; the receiver is the first lowered child }
+          Result.Text := StripMember(Callee.Text);
+          Result.Sym := FSem.FindMethodByName(Result.Text);
+          if Result.Sym <> nil then Result.Desc := Result.Sym.Desc;
+          Result.AddNode(LowerExpr(Callee.Kid(0)));
         end;
         Args := nil;
         if Node.Count > 1 then Args := Node.Kid(1);
