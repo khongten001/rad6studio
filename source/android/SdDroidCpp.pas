@@ -265,7 +265,7 @@ end;
 
 procedure TSdCppCompile.LowerUnit;
 var
-  I, J: Integer;
+  I, J, BaseCount: Integer;
   N, M: TSdAstNode;
 begin
   for I := 0 to FRoot.Count - 1 do
@@ -274,12 +274,21 @@ begin
     if N.Kind = aFunc then
       LowerFunction(N, '')
     else if N.Kind = aClass then
+    begin
+      { only single inheritance is lowered (the classes have one base descriptor): a second base would be silently
+        dropped, so refuse it here, where the error is reported, instead of miscompiling }
+      BaseCount := 0;
+      for J := 0 to N.Count - 1 do
+        if (N.Kid(J).Kind = aClass) and (Copy(N.Kid(J).Text, 1, 5) = 'base:') then Inc(BaseCount);
+      if BaseCount > 1 then
+        Error('Only one base class is supported on Android yet (multiple inheritance, even of interfaces, is not)', N);
       for J := 0 to N.Count - 1 do
       begin
         M := N.Kid(J);
         if (M.Kind = aFunc) then
           LowerFunction(M, FSem.FindClass(N.Text).Sym.Desc);
       end;
+    end;
   end;
 end;
 
