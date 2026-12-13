@@ -133,6 +133,8 @@ type
     function FindField(C: TDroidClass; const Name: string; Static: Boolean): Integer;
     { C's superclass (0: none), asked once }
     function SuperOf(C: TDroidClass): TJdwpId;
+    { C's superclass chain reaches java.lang.Throwable (so an instance of C can be thrown) }
+    function ExtendsThrowable(C: TDroidClass): Boolean;
     { the engine's source breakpoints marked as set in no program (FBpResolved when one was) }
     procedure ForgetBreakpoints;
     { the process as the Event Log names it: "name (pid)" }
@@ -358,7 +360,9 @@ begin
     WatchPackage('system');
     Classes := FClient.AllClasses;
     for I := 0 to High(Classes) do
-      if FPackages.IndexOf(DescPackage(Classes[I].Signature)) >= 0 then AddClass(Classes[I].Id, Classes[I].Signature);
+      if (FPackages.IndexOf(DescPackage(Classes[I].Signature)) >= 0) or
+         (FCppProgram and IsOwnClass(Classes[I].Signature)) then
+        AddClass(Classes[I].Id, Classes[I].Signature);
     { what nobody catches, Java's included }
     FClient.SetEvent(jeException, jsAll, [FClient.ModException(0, False, True)]);
     FClient.Resume;
@@ -473,6 +477,29 @@ begin
   begin
     FPascalThrow := Id;
     if FStopOnExceptions then FClient.SetEvent(jeException, jsAll, [FClient.ModException(Id, True, True)]);
+  end;
+  { a C++ program's own exception classes (a class that is thrown extends Throwable, and has no single wrapper the way
+    Pascal's exceptions have TPascalThrow): stop when one is raised, caught or not, as Stop on Language Exceptions does -
+    the per-class request covers it }
+  if FCppProgram and FStopOnExceptions and (Signature <> PascalThrowSig) and IsOwnClass(Signature) and
+     ExtendsThrowable(Result) then
+    FClient.SetEvent(jeException, jsAll, [FClient.ModException(Id, True, True)]);
+end;
+
+{ C's superclass chain reaches java.lang.Throwable (so an instance of C can be thrown and caught) }
+function TDroidDebugSession.ExtendsThrowable(C: TDroidClass): Boolean;
+var
+  Id: TJdwpId;
+  K: Integer;
+begin
+  Result := False;
+  Id := C.Id;
+  K := 0;
+  while (Id <> 0) and (K < 64) do
+  begin
+    if FClient.Signature(Id) = 'Ljava/lang/Throwable;' then begin Result := True; Exit; end;
+    Id := FClient.Superclass(Id);
+    Inc(K);
   end;
 end;
 
