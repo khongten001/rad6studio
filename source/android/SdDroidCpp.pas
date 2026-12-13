@@ -285,6 +285,9 @@ var
   Local: TSdSym;
   CatchBlk, Inner: TSdIrNode;
   CatchSym: TSdSym;
+  AssignExpr: TSdAstNode;
+  Recv, Fld: TSdIrNode;
+  Name, DeclOwner, Jvm, Sig: string;
   I: Integer;
 begin
   Result := nil;
@@ -308,6 +311,44 @@ begin
       begin
         if (Node.Count > 0) and (Node.Kid(0).Kind = aAssign) then
         begin
+          AssignExpr := Node.Kid(0);
+          { obj.Prop = value where Prop is an imported RTL property: a setter call, or a field write }
+          if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
+             (FSem.FindField(StripMember(AssignExpr.Kid(0).Text)) = nil) then
+          begin
+            Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
+            Name := StripMember(AssignExpr.Kid(0).Text);
+            if (Recv <> nil) and FSem.FindExternalProp(Recv.Desc, Name, False, DeclOwner, Jvm, Sig) then
+            begin
+              if (Sig <> '') and (Sig[1] = '(') then
+              begin
+                { obj.Prop = v -> obj.SetProp(v), as a statement }
+                Fld := TSdIrNode.Create(ikCallExpr);
+                Fld.Text := Name;
+                Fld.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
+                Fld.Desc := 'V';
+                Fld.AddNode(Recv);
+                Fld.AddNode(LowerExpr(AssignExpr.Kid(1)));
+                Result := TSdIrNode.Create(ikExprStmt);
+                Result.Line := Node.Line; Result.Col := Node.Col;
+                Result.AddNode(Fld);
+              end
+              else
+              begin
+                Result := TSdIrNode.Create(ikAssign);      { obj.Prop = v -> obj.Prop(field) = v }
+                Result.Line := Node.Line; Result.Col := Node.Col;
+                Result.Text := '=';
+                Fld := TSdIrNode.Create(ikField);
+                Fld.Sym := FSem.MakeExtField(DeclOwner, Jvm, Sig);
+                Fld.Desc := Sig;
+                Fld.AddNode(Recv);
+                Result.AddNode(Fld);
+                Result.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              end;
+              Exit;
+            end;
+            Recv.Free;   { not a property: fall back to a plain assignment (receiver lowered again below) }
+          end;
           Result := TSdIrNode.Create(ikAssign);
           Result.Line := Node.Line; Result.Col := Node.Col;
           Result.Text := Node.Kid(0).Text;
@@ -408,7 +449,7 @@ var
   Callee: TSdAstNode;
   Args, A: TSdAstNode;
   I, ArgN: Integer;
-  Name: string;
+  Name, DeclOwner, Jvm, Sig: string;
   ThisNode, Recv: TSdIrNode;
 begin
   Result := nil;
@@ -454,15 +495,48 @@ begin
       begin
         Result := TSdIrNode.Create(ikThis);
         Result.Sym := FindScope('this');
-        Result.Desc := 'Ljava/lang/Object;';
+        if FCurOwner <> '' then Result.Desc := FCurOwner else Result.Desc := 'Ljava/lang/Object;';
       end;
     aMember:
       begin
-        Result := TSdIrNode.Create(ikField);
-        Result.Text := StripMember(Node.Text);
-        Result.Sym := FSem.FindField(Result.Text);
-        if Result.Sym <> nil then Result.Desc := Result.Sym.Desc;
-        Result.AddNode(LowerExpr(Node.Kid(0)));
+        { obj.Prop: a C++ field, or an imported RTL property (a getter call or a field read) }
+        Recv := LowerExpr(Node.Kid(0));
+        Name := StripMember(Node.Text);
+        Sym := FSem.FindField(Name);
+        if Sym <> nil then
+        begin
+          Result := TSdIrNode.Create(ikField);
+          Result.Text := Name;
+          Result.Sym := Sym;
+          Result.Desc := Sym.Desc;
+          Result.AddNode(Recv);
+        end
+        else if (Recv <> nil) and FSem.FindExternalProp(Recv.Desc, Name, True, DeclOwner, Jvm, Sig) then
+        begin
+          if (Sig <> '') and (Sig[1] = '(') then
+          begin
+            Result := TSdIrNode.Create(ikCallExpr);   { a getter method: this.Prop -> this.GetProp() }
+            Result.Text := Name;
+            Result.Sym := FSem.MakeExtMethod(DeclOwner, Jvm, Sig);
+            Result.Desc := Result.Sym.Desc;
+            Result.AddNode(Recv);
+          end
+          else
+          begin
+            Result := TSdIrNode.Create(ikField);       { a field-backed property: read the field }
+            Result.Text := Name;
+            Result.Sym := FSem.MakeExtField(DeclOwner, Jvm, Sig);
+            Result.Desc := Sig;
+            Result.AddNode(Recv);
+          end;
+        end
+        else
+        begin
+          Result := TSdIrNode.Create(ikField);
+          Result.Text := Name;
+          Result.Sym := nil;
+          Result.AddNode(Recv);
+        end;
       end;
     aNew:
       begin

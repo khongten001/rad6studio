@@ -47,6 +47,9 @@ type
     FExtDesc: TStringList;  // imported (RTL) classes: Name=Descriptor, so a C++ class can extend one
     FExtFuncs: TStringList; // imported routines: Name=Owner|JvmName|Proto|RetDesc
     FExtMethods: TStringList; // imported class methods: one 'OwnerDesc|JvmName|Proto' line each
+    FExtSuper: TStringList;   // imported class ancestors: Desc=Super
+    FExtGetters: TStringList; // imported properties' getters: 'OwnerDesc|Prop|Jvm|ProtoOrFieldDesc'
+    FExtSetters: TStringList; // imported properties' setters: same shape
     FExtFuncSyms: TList;    // TSdSym made for external routines (freed with the sem)
     procedure Collect;
     procedure CollectClass(Node: TSdAstNode);
@@ -82,6 +85,15 @@ type
     function FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
     { a symbol for an imported class (so 'new T' has a class), or nil if TypeName is not imported }
     function ExternalClassSym(const TypeName: string): TSdSym;
+    { an imported class's property accessor (walking ancestors): the declaring class's descriptor, the accessor's JVM
+      name and its proto '(...)R' (a routine) or field descriptor (a field). False when the property or that accessor is
+      missing. }
+    function FindExternalProp(const OwnerDesc, Prop: string; WantRead: Boolean;
+      out DeclOwner, Jvm, Sig: string): Boolean;
+    { a method symbol for an imported method (for a property's routine accessor) }
+    function MakeExtMethod(const OwnerDesc, Jvm, Proto: string): TSdSym;
+    { a field symbol for an imported field (for a property's field accessor) }
+    function MakeExtField(const OwnerDesc, Jvm, Desc: string): TSdSym;
     { the descriptor for a class name: an imported (RTL) class's, else the standard 'L<name>;' }
     function ResolveClassDesc(const Name: string): string;
     { the program's class descriptor: the DEX name of the unit }
@@ -196,6 +208,9 @@ begin
   FExtDesc := TStringList.Create;
   FExtFuncs := TStringList.Create;
   FExtMethods := TStringList.Create;
+  FExtSuper := TStringList.Create;
+  FExtGetters := TStringList.Create;
+  FExtSetters := TStringList.Create;
   FExtFuncSyms := TList.Create;
   if ExtClasses <> nil then
     for I := 0 to ExtClasses.Count - 1 do
@@ -233,6 +248,9 @@ begin
   FExtDesc.Free;
   FExtFuncs.Free;
   FExtMethods.Free;
+  FExtSuper.Free;
+  FExtGetters.Free;
+  FExtSetters.Free;
   for I := 0 to FExtFuncSyms.Count - 1 do TSdSym(FExtFuncSyms[I]).Free;
   FExtFuncSyms.Free;
   inherited Destroy;
@@ -324,6 +342,7 @@ begin
         Parts.Clear;
         SplitAll(Line, Parts);
         if Parts.Count >= 3 then RegisterExternalClass(Parts[1], Parts[2]);
+        if Parts.Count >= 4 then FExtSuper.Values[Parts[2]] := Parts[3];
       end
       else if Kind = 'M' then
       begin
@@ -331,6 +350,20 @@ begin
         Parts.Clear;
         SplitAll(Line, Parts);
         if Parts.Count >= 4 then FExtMethods.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[3]);
+      end
+      else if Kind = 'G' then
+      begin
+        { G|OwnerDesc|Prop|PropDesc|Jvm|ProtoOrFieldDesc }
+        Parts.Clear;
+        SplitAll(Line, Parts);
+        if Parts.Count >= 6 then FExtGetters.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[4] + '|' + Parts[5]);
+      end
+      else if Kind = 'S' then
+      begin
+        { S|OwnerDesc|Prop|PropDesc|Jvm|ProtoOrFieldDesc }
+        Parts.Clear;
+        SplitAll(Line, Parts);
+        if Parts.Count >= 6 then FExtSetters.Add(Parts[1] + '|' + Parts[2] + '|' + Parts[4] + '|' + Parts[5]);
       end;
     end;
   finally
@@ -387,6 +420,67 @@ begin
   if FExtDesc.IndexOfName(TypeName) < 0 then Exit;
   Result := TSdSym.Create(skClass, TypeName, FExtDesc.Values[TypeName]);
   FExtFuncSyms.Add(Result);
+end;
+
+function RetOf(const Proto: string): string;
+var P: Integer;
+begin
+  P := Pos(')', Proto);
+  if P > 0 then Result := Copy(Proto, P + 1, MaxInt) else Result := '';
+end;
+
+function TSdCppSem.MakeExtMethod(const OwnerDesc, Jvm, Proto: string): TSdSym;
+begin
+  Result := TSdSym.Create(skMethod, Jvm, RetOf(Proto));
+  Result.Owner := OwnerDesc;
+  Result.JvmName := Jvm;
+  Result.Proto := Proto;
+  Result.IsStatic := False;
+  FExtFuncSyms.Add(Result);
+end;
+
+function TSdCppSem.MakeExtField(const OwnerDesc, Jvm, Desc: string): TSdSym;
+begin
+  Result := TSdSym.Create(skField, Jvm, Desc);
+  Result.Owner := OwnerDesc;
+  Result.JvmName := Jvm;
+  Result.IsStatic := False;
+  FExtFuncSyms.Add(Result);
+end;
+
+function TSdCppSem.FindExternalProp(const OwnerDesc, Prop: string; WantRead: Boolean;
+  out DeclOwner, Jvm, Sig: string): Boolean;
+var
+  Cur: string;
+  List: TStringList;
+  I, P: Integer;
+  Line, O, Pr: string;
+begin
+  Result := False;
+  DeclOwner := ''; Jvm := ''; Sig := '';
+  if WantRead then List := FExtGetters else List := FExtSetters;
+  Cur := OwnerDesc;
+  { a C++ class of the program has no properties of its own here: start from its (imported) base }
+  if (Cur <> '') and (FindClassByDesc(Cur) <> nil) then
+    Cur := FindClassByDesc(Cur).BaseDesc;
+  while (Cur <> '') do
+  begin
+    for I := 0 to List.Count - 1 do
+    begin
+      Line := List[I];
+      P := Pos('|', Line); O := Copy(Line, 1, P - 1);
+      if O <> Cur then Continue;
+      Delete(Line, 1, P);
+      P := Pos('|', Line); Pr := Copy(Line, 1, P - 1);
+      if not SameText(Pr, Prop) then Continue;
+      Delete(Line, 1, P);
+      P := Pos('|', Line); Jvm := Copy(Line, 1, P - 1); Sig := Copy(Line, P + 1, MaxInt);
+      DeclOwner := Cur;
+      Result := True;
+      Exit;
+    end;
+    if FExtSuper.IndexOfName(Cur) >= 0 then Cur := FExtSuper.Values[Cur] else Cur := '';
+  end;
 end;
 
 procedure SplitBar(const S: string; out A, B, C, D: string);
