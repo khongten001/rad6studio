@@ -45,6 +45,11 @@ procedure WriteCppConsoleApplication(const Dir, ProjName: string);
   Wizard makes it }
 procedure WriteCppDllApplication(const Dir, ProjName: string);
 
+{ writes <Dir><ProjName>.bpr: a C++Builder project whose main source is <ProjName>.cpp - the C++ Android form
+  program SdDroidForms writes - and whose form is <ProjName>.dfm, which an Android Target platform builds from;
+  what New Items' C++ Android Application saves }
+procedure WriteCppAndroidProject(const Dir, ProjName: string);
+
 { writes <Dir><UnitName>.h/.cpp/.dfm: a data module of an open project (the
   .bpr is added to by TSdProject.AddCppUnit) }
 procedure WriteCppDataModuleUnit(const Dir, UnitName, ModuleName, ClassName: string);
@@ -133,6 +138,66 @@ begin
     '      <FILE FILENAME="' + ProjName + '.cpp" FORMNAME="" UNITNAME="' + ProjName +
       '" CONTAINERID="CCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>'#13#10 +
     '      <FILE FILENAME="' + UnitName + '.cpp" FORMNAME="Form1" UNITNAME="' + UnitName +
+      '" CONTAINERID="CCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>'#13#10 +
+    '  </FILELIST>'#13#10 +
+    '  <BUILDTOOLS>'#13#10 +
+    '  </BUILDTOOLS>'#13#10 +
+    '</PROJECT>'#13#10;
+end;
+
+{ the .bpr of a C++ Android form project: one source, <ProjName>.cpp (the C++ form program that news the form and
+  shows it), whose form is <ProjName>.dfm - unlike CppProjectBpr, which has a main .cpp and a separate form unit }
+function CppAndroidProjectBpr(const ProjName: string): string;
+begin
+  Result :=
+    '<?xml version=''1.0'' encoding=''utf-8'' ?>'#13#10 +
+    '<!-- C++Builder XML Project - made by RAD Studio -->'#13#10 +
+    '<PROJECT>'#13#10 +
+    '  <MACROS>'#13#10 +
+    '    <VERSION value="BCB.06.00"/>'#13#10 +
+    '    <PROJECT value="' + ProjName + '.exe"/>'#13#10 +
+    '    <OBJFILES value="' + ProjName + '.obj"/>'#13#10 +
+    '    <RESFILES value="' + ProjName + '.res"/>'#13#10 +
+    '    <IDLFILES value=""/>'#13#10 +
+    '    <IDLGENFILES value=""/>'#13#10 +
+    '    <DEFFILE value=""/>'#13#10 +
+    '    <RESDEPEN value="$(RESFILES) ' + ProjName + '.dfm"/>'#13#10 +
+    '    <LIBFILES value=""/>'#13#10 +
+    '    <LIBRARIES value=""/>'#13#10 +
+    '    <SPARELIBS value="vcl.lib rtl.lib"/>'#13#10 +
+    '    <PACKAGES value="vcl.bpi rtl.bpi"/>'#13#10 +
+    '    <PATHCPP value=".;"/>'#13#10 +
+    '    <PATHPAS value=".;"/>'#13#10 +
+    '    <PATHRC value=".;"/>'#13#10 +
+    '    <PATHASM value=".;"/>'#13#10 +
+    '    <DEBUGLIBPATH value="$(BCB)\lib\debug"/>'#13#10 +
+    '    <RELEASELIBPATH value="$(BCB)\lib\release"/>'#13#10 +
+    '    <LINKER value="ilink32"/>'#13#10 +
+    '    <USERDEFINES value="_DEBUG"/>'#13#10 +
+    '    <SYSDEFINES value="_RTLDLL;NO_STRICT;USEPACKAGES"/>'#13#10 +
+    '    <MAINSOURCE value="' + ProjName + '.cpp"/>'#13#10 +
+    '    <INCLUDEPATH value="$(BCB)\include;$(BCB)\include\vcl"/>'#13#10 +
+    '    <LIBPATH value="$(BCB)\lib\obj;$(BCB)\lib\release"/>'#13#10 +
+    '    <WARNINGS value="-w-par"/>'#13#10 +
+    '    <OTHERFILES value=""/>'#13#10 +
+    '  </MACROS>'#13#10 +
+    '  <OPTIONS>'#13#10 +
+    '    <IDLCFLAGS value="-src_suffix cpp -I$(BCB)\include -I$(BCB)\include\vcl -boa"/>'#13#10 +
+    '    <CFLAG1 value="-Od -Hc -Vx -Ve -X- -r- -a8 -b- -k -y -v -vi- -c -tW -tWM"/>'#13#10 +
+    '    <PFLAGS value="-$YD -$W -$O- -$A8 -v -JPHNE -M"/>'#13#10 +
+    '    <RFLAGS value=""/>'#13#10 +
+    '    <AFLAGS value="/mx /w2 /zd"/>'#13#10 +
+    '    <LFLAGS value="-D&quot;&quot; -aa -Tpe -x -Gn -v"/>'#13#10 +
+    '    <OTHERFILES value=""/>'#13#10 +
+    '  </OPTIONS>'#13#10 +
+    '  <LINKER>'#13#10 +
+    '    <ALLOBJ value="c0w32.obj $(PACKAGES) Memmgr.Lib sysinit.obj $(OBJFILES)"/>'#13#10 +
+    '    <ALLRES value="$(RESFILES)"/>'#13#10 +
+    '    <ALLLIB value="$(LIBFILES) $(LIBRARIES) import32.lib cp32mti.lib"/>'#13#10 +
+    '    <OTHERFILES value=""/>'#13#10 +
+    '  </LINKER>'#13#10 +
+    '  <FILELIST>'#13#10 +
+    '      <FILE FILENAME="' + ProjName + '.cpp" FORMNAME="Form1" UNITNAME="' + ProjName +
       '" CONTAINERID="CCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>'#13#10 +
     '  </FILELIST>'#13#10 +
     '  <BUILDTOOLS>'#13#10 +
@@ -503,6 +568,18 @@ begin
   WriteText(D + UnitName + '.h', CppUnitHeader(UnitName, FormName, 'T' + FormName));
   WriteText(D + UnitName + '.cpp', CppUnitSource(UnitName, FormName, 'T' + FormName));
   WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, 'T' + FormName));
+end;
+
+{ writes <Dir><ProjName>.bpr: a C++Builder project whose main source is <ProjName>.cpp - the C++ Android form
+  program SdDroidForms writes - and whose form is <ProjName>.dfm, which an Android Target platform builds from;
+  what New Items' C++ Android Application saves }
+procedure WriteCppAndroidProject(const Dir, ProjName: string);
+var
+  D: string;
+begin
+  D := IncludeTrailingPathDelimiter(Dir);
+  ForceDirectories(D);
+  WriteText(D + ProjName + '.bpr', CppAndroidProjectBpr(ProjName));
 end;
 
 procedure WriteCppFormUnit(const Dir, UnitName, FormName, ClassName: string);

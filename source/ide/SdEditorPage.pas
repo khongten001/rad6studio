@@ -1707,6 +1707,9 @@ begin
     __published section, their classes' units into its includes }
   if FPage.IsCpp then
   begin
+    { a C++ form with no header beside it - a C++ Android form, whose whole class is in the .cpp that the build
+      makes anew from the .dfm: the components live in the .dfm only, so there are no fields here to add }
+    if not FileExistsU(CppHeaderFile) then Exit;
     Src := CppHeaderText;
     for I := 0 to List.Count - 1 do
     begin
@@ -1761,6 +1764,8 @@ begin
 {$IFDEF RAD6}
   if FPage.IsCpp then
   begin
+    { a C++ Android form has no header (its components live in the .dfm): nothing to remove there }
+    if not FileExistsU(CppHeaderFile) then Exit;
     Src := CppHeaderText;
     for I := 0 to Names.Count - 1 do Src := CppRemoveField(Src, Names[I]);
     SetCppHeaderText(Src);

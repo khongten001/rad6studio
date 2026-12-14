@@ -2987,7 +2987,7 @@ begin
   Bytes := ReadFileU(AFileName);
   E := FileEncoding(AFileName, Bytes);
   S := DecodeFile(Bytes, E, False);
-  if SameText(CppMacroValue(S, 'PLATFORM'), PlatformNames[spWin64]) then FCppPlatform := spWin64;
+  if not PlatformByName(CppMacroValue(S, 'PLATFORM'), FCppPlatform) then FCppPlatform := spWin32;
   Dir := ExtractFilePath(FFileName);
   FCppExe := Macro('PROJECT');
 

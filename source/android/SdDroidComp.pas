@@ -142,6 +142,10 @@ type
       G|OwnerDesc|Prop|PropDesc|GetterJvm|GetterProto / S|...|SetterJvm|SetterProto, or with a field accessor
       GF|OwnerDesc|Prop|PropDesc|FieldJvm|FieldDesc / SF|... }
     procedure DumpModel(Strings: TStrings);
+    { the unit-level routines (free procedures/functions) of the units compiled so far, as the C++ front end's ExtFuncs
+      lines 'Name=OwnerDesc|JvmName|Proto|RetDesc' - so C++ code can call the RTL's own routines (ShowMessage, ...).
+      A name is written once (its first overload) }
+    procedure DumpRoutines(ExtFuncs: TStrings);
     { the units compiled, in their order of initialization }
     function UnitCount: Integer;
     function UnitAt(I: Integer): TDroidUnit;
@@ -8927,6 +8931,35 @@ begin
           end;
         end;
       end;
+    end;
+  end;
+end;
+
+{ the units' free routines, so C++ code can call the RTL's own procedures (ShowMessage ...): each a static method of its
+  unit's class (U.Desc); the result descriptor is the method prototype's tail ('V' for a procedure) }
+procedure TDroidCompiler.DumpRoutines(ExtFuncs: TStrings);
+var
+  I, J, P: Integer;
+  U: TDroidUnit;
+  R: TDSym;
+  Proto, Ret: string;
+begin
+  if ExtFuncs = nil then Exit;
+  for I := 0 to FUnits.Count - 1 do
+  begin
+    U := TDroidUnit(FUnits.Objects[I]);
+    if (U = nil) or (U.Routines = nil) or (U.Desc = '') then Continue;
+    for J := 0 to U.Routines.Count - 1 do
+    begin
+      R := TDSym(U.Routines[J]);
+      if (R = nil) or (R.Kind <> dsRoutine) or (R.JavaName = '') then Continue;
+      Proto := R.Proto;
+      if (Proto = '') or (Proto[1] <> '(') then Continue;
+      P := Pos(')', Proto);
+      if P = 0 then Continue;
+      Ret := Copy(Proto, P + 1, MaxInt);
+      if ExtFuncs.IndexOfName(R.Name) < 0 then
+        ExtFuncs.Add(R.Name + '=' + U.Desc + '|' + R.JavaName + '|' + Proto + '|' + Ret);
     end;
   end;
 end;

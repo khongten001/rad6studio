@@ -43,6 +43,12 @@ function DfmLoaderTextCpp(const Dfm: string; Assets: TStrings; out FormClass, Er
   False and Err when the text is no form text. }
 function SdCppFormProjectSource(const Dfm: string; out CppSource, FormClass, Err: string): Boolean;
 
+{ the same, but keeping the methods the project's .cpp already holds after its main(): the class fields, _DfmLoad and
+  the event wiring are made anew from the Dfm (the form is the designer's current text), the methods the user wrote
+  (void __fastcall TForm1::Button1Click(TObject *Sender) with its body) are kept and the class declares them - so
+  editing the form and running keeps the code. ExistingCpp is the project's .cpp ('' when it has none yet). }
+function SdCppFormProjectSourceMerged(const Dfm, ExistingCpp: string; out CppSource, FormClass, Err: string): Boolean;
+
 { write a new C++ Android form project to Dir: <ProjName>.cpp from SdCppFormProjectSource of DfmFile, and the .dfm
   copied to <ProjName>.dfm (its root form stays Form1: TForm1). False (and Err) when the .dfm cannot be read. }
 function WriteCppAndroidFormProject(const Dir, ProjName, DfmFile: string; out Err: string): Boolean;
@@ -434,18 +440,25 @@ begin
         dvkNumber, dvkSet: Value := Trim(P.Raw);
         dvkName:
           begin
-            { an event (OnClick ...): a method pointer, which the C++ writer does not emit yet }
-            if SameText(Copy(P.Path, 1, 2), 'On') then Continue;
             Value := Trim(P.Raw);
-            if L.Names.IndexOf(Value) >= 0 then
+            { an event (OnClick ...): the handler's method pointer, wired here (Path = Button1.OnClick). The class
+              declares the handler from the C++ the user writes (SdCppFormProjectSourceMerged) }
+            if SameText(Copy(P.Path, 1, 2), 'On') then
             begin
-              { a reference to another component (Menu = MainMenu1): set it once all are made }
-              L.Late := L.Late + '  ' + Path + ' = ' + Value + ';'#13#10;
-              Continue;
+              if Value = '' then Continue;
+            end
+            else
+            begin
+              if L.Names.IndexOf(Value) >= 0 then
+              begin
+                { a reference to another component (Menu = MainMenu1): set it once all are made }
+                L.Late := L.Late + '  ' + Path + ' = ' + Value + ';'#13#10;
+                Continue;
+              end;
+              { C++ spells the booleans lower case }
+              if SameText(Value, 'True') then Value := 'true'
+              else if SameText(Value, 'False') then Value := 'false';
             end;
-            { C++ spells the booleans lower case }
-            if SameText(Value, 'True') then Value := 'true'
-            else if SameText(Value, 'False') then Value := 'false';
           end;
         dvkList:
           begin
@@ -589,6 +602,338 @@ begin
     '  f->Show();'#10 +
     '  return 0;'#10 +
     '}'#10;
+  Result := True;
+end;
+
+{ everything after int main() of a generated .cpp - its braces and the code inside them: the methods the user wrote
+  (which a regenerated form must keep). '' when there is no main() }
+function CppUserTail(const Existing: string): string;
+var
+  P, B, Q, Depth: Integer;
+begin
+  Result := '';
+  P := Pos('int main', Existing);
+  if P = 0 then Exit;
+  B := P;
+  while (B <= Length(Existing)) and (Existing[B] <> '{') do Inc(B);
+  if B > Length(Existing) then Exit;
+  Depth := 0;
+  Q := B;
+  while Q <= Length(Existing) do
+  begin
+    if Existing[Q] = '{' then Inc(Depth)
+    else if Existing[Q] = '}' then
+    begin
+      Dec(Depth);
+      if Depth = 0 then Break;
+    end;
+    Inc(Q);
+  end;
+  if Q >= Length(Existing) then Exit;
+  Result := Trim(Copy(Existing, Q + 1, MaxInt));
+end;
+
+{ move the out-of-class method definitions a .cpp has after main() into the class body as in-class methods, and return
+  them; S is left without them (its free functions stay). The C++ front end takes a method's body only when it is in the
+  class (a qualified "TForm1::Button1Click" definition's body is dropped), so the form's handlers must be in-class.
+  Recognises "RetType [calling convention] TForm1::Name(params) [const] and its braced body" }
+function CppSplitMethods(const S, FormClass: string; out Rest: string): string;
+var
+  P, R, Owner, K, Q, B, E, Depth, RE, TB: Integer;
+  Name, Params, RetType, Body, Word, Ptr: string;
+
+  function IdentChar(C: Char): Boolean;
+  begin
+    Result := (C in ['A'..'Z', 'a'..'z', '0'..'9', '_']);
+  end;
+  function SpaceChar(C: Char): Boolean;
+  begin
+    Result := (C = ' ') or (C = #13) or (C = #10) or (C = #9);
+  end;
+  function IsConv(const W: string): Boolean;
+  begin
+    Result := SameText(W, '__fastcall') or SameText(W, '__cdecl') or SameText(W, '__stdcall') or
+      SameText(W, '__pascal') or SameText(W, '__usercall');
+  end;
+  { RetType (with any * / &) ending just before Owner, skipping a calling-convention keyword; RetType receives the
+    type text and TB its start offset }
+  procedure ReturnTypeBefore(OwnerPos: Integer);
+  var
+    X, Y: Integer;
+  begin
+    Ptr := '';
+    X := OwnerPos - 1;
+    while (X >= 1) and SpaceChar(S[X]) do Dec(X);
+    while (X >= 1) and ((S[X] = '*') or (S[X] = '&')) do
+    begin
+      Ptr := S[X] + Ptr;
+      Dec(X);
+      while (X >= 1) and SpaceChar(S[X]) do Dec(X);
+    end;
+    Y := X;
+    while (X >= 1) and IdentChar(S[X]) do Dec(X);
+    Word := Copy(S, X + 1, Y - X);
+    if IsConv(Word) then
+    begin
+      while (X >= 1) and SpaceChar(S[X]) do Dec(X);
+      while (X >= 1) and ((S[X] = '*') or (S[X] = '&')) do
+      begin
+        Ptr := S[X] + Ptr;
+        Dec(X);
+        while (X >= 1) and SpaceChar(S[X]) do Dec(X);
+      end;
+      Y := X;
+      while (X >= 1) and IdentChar(S[X]) do Dec(X);
+      Word := Copy(S, X + 1, Y - X);
+    end;
+    RetType := Word + Ptr;
+    TB := X + 1;
+  end;
+
+begin
+  Result := '';
+  Rest := '';
+  P := 1;
+  while P <= Length(S) do
+  begin
+    R := Pos(FormClass + '::', Copy(S, P, MaxInt));
+    Owner := 0;
+    if R > 0 then Owner := P + R - 1;
+    { the qualified name must start a declarator: the char before it is a space (not part of a larger word) }
+    if (Owner > 0) and (Owner > 1) and not IdentChar(S[Owner - 1]) then
+    begin
+      K := Owner + Length(FormClass) + 2;
+      while (K <= Length(S)) and IdentChar(S[K]) do Inc(K);
+      Name := Copy(S, Owner + Length(FormClass) + 2, K - (Owner + Length(FormClass) + 2));
+      while (K <= Length(S)) and SpaceChar(S[K]) do Inc(K);
+      if (Name <> '') and (Name <> '_DfmLoad') and (K <= Length(S)) and (S[K] = '(') then
+      begin
+        Depth := 0;
+        Q := K;
+        while Q <= Length(S) do
+        begin
+          if S[Q] = '(' then Inc(Depth)
+          else if S[Q] = ')' then begin Dec(Depth); if Depth = 0 then Break; end;
+          Inc(Q);
+        end;
+        Params := Copy(S, K + 1, Q - K - 1);
+        K := Q + 1;
+        while (K <= Length(S)) and SpaceChar(S[K]) do Inc(K);
+        if Copy(S, K, 5) = 'const' then
+        begin
+          Inc(K, 5);
+          while (K <= Length(S)) and SpaceChar(S[K]) do Inc(K);
+        end;
+        if (K <= Length(S)) and (S[K] = '{') then
+        begin
+          B := K;
+          Depth := 0;
+          E := K;
+          while E <= Length(S) do
+          begin
+            if S[E] = '{' then Inc(Depth)
+            else if S[E] = '}' then begin Dec(Depth); if Depth = 0 then Break; end;
+            Inc(E);
+          end;
+          Body := Copy(S, B, E - B + 1);
+          ReturnTypeBefore(Owner);
+          { everything from P up to the return type's start stays (free code before this method) }
+          Rest := Rest + Copy(S, P, TB - P);
+          Result := Result + '  ' + RetType + ' ' + Name + '(' + Params + ') ' + Body + #10;
+          P := E + 1;
+          Continue;
+        end;
+      end;
+    end;
+    { not a method of FormClass here: keep one char and go on }
+    if P <= Length(S) then
+    begin
+      Rest := Rest + S[P];
+      Inc(P);
+    end;
+  end;
+end;
+
+{ the text between the outermost braces of a class declaration "class FormClass" - '' when there is none }
+function CppClassBody(const S, FormClass: string): string;
+var
+  P, K, B, E, Depth: Integer;
+  Ok: Boolean;
+begin
+  Result := '';
+  P := 1;
+  while P <= Length(S) do
+  begin
+    K := Pos('class', Copy(S, P, MaxInt));
+    if K = 0 then Exit;
+    K := P + K - 1;
+    P := K + 5;
+    { "class" must be a word of its own }
+    Ok := (K = 1) or not (S[K - 1] in ['A'..'Z', 'a'..'z', '0'..'9', '_']);
+    if not Ok then Continue;
+    if (K + 5 <= Length(S)) and (S[K + 5] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then Continue;
+    { the class name just after it must be FormClass, a word of its own }
+    B := K + 5;
+    while (B <= Length(S)) and ((S[B] = ' ') or (S[B] = #13) or (S[B] = #10) or (S[B] = #9)) do Inc(B);
+    Ok := (Copy(S, B, Length(FormClass)) = FormClass) and
+      ((B + Length(FormClass) > Length(S)) or not (S[B + Length(FormClass)] in ['A'..'Z', 'a'..'z', '0'..'9', '_']));
+    if not Ok then Continue;
+    { its body: from the first opening brace to the one that closes it }
+    K := B + Length(FormClass);
+    while (K <= Length(S)) and (S[K] <> '{') and (S[K] <> ';') do Inc(K);
+    if (K > Length(S)) or (S[K] <> '{') then Exit;
+    Depth := 0;
+    E := K;
+    while E <= Length(S) do
+    begin
+      if S[E] = '{' then Inc(Depth)
+      else if S[E] = '}' then
+      begin
+        Dec(Depth);
+        if Depth = 0 then Break;
+      end;
+      Inc(E);
+    end;
+    if E > Length(S) then Exit;
+    Result := Copy(S, K + 1, E - K - 1);
+    Exit;
+  end;
+end;
+
+{ the methods a class body defines in place ("void Button1Click(TObject *Sender)" and its braced body), as the
+  inline method text a class holds - the constructor and _DfmLoad left out, being made anew from the form. So a
+  form whose .cpp was written with its methods inside the class keeps them when it is built again }
+function CppInlineMethods(const ClassBody, FormClass: string): string;
+var
+  P, K, Q, B, E, Depth, X, Y: Integer;
+  Name, Params, RetType, Word: string;
+
+  function IdentChar(C: Char): Boolean;
+  begin
+    Result := (C in ['A'..'Z', 'a'..'z', '0'..'9', '_']);
+  end;
+  function SpaceChar(C: Char): Boolean;
+  begin
+    Result := (C = ' ') or (C = #13) or (C = #10) or (C = #9);
+  end;
+  function IsConv(const W: string): Boolean;
+  begin
+    Result := SameText(W, '__fastcall') or SameText(W, '__cdecl') or SameText(W, '__stdcall') or
+      SameText(W, '__pascal') or SameText(W, '__usercall');
+  end;
+
+begin
+  Result := '';
+  P := 1;
+  while P <= Length(ClassBody) do
+  begin
+    { the next parameter list a method definition could have }
+    K := P;
+    while (K <= Length(ClassBody)) and (ClassBody[K] <> '(') do Inc(K);
+    if K > Length(ClassBody) then Exit;
+    { its name: the identifier that ends just before the open parenthesis }
+    X := K - 1;
+    while (X >= 1) and SpaceChar(ClassBody[X]) do Dec(X);
+    Y := X;
+    while (X >= 1) and IdentChar(ClassBody[X]) do Dec(X);
+    Name := Copy(ClassBody, X + 1, Y - X);
+    { its return type: the type before the name, a calling convention skipped }
+    B := X;
+    while (B >= 1) and SpaceChar(ClassBody[B]) do Dec(B);
+    Y := B;
+    while (B >= 1) and IdentChar(ClassBody[B]) do Dec(B);
+    Word := Copy(ClassBody, B + 1, Y - B);
+    if IsConv(Word) then
+    begin
+      while (B >= 1) and SpaceChar(ClassBody[B]) do Dec(B);
+      Y := B;
+      while (B >= 1) and IdentChar(ClassBody[B]) do Dec(B);
+      RetType := Copy(ClassBody, B + 1, Y - B);
+    end
+    else
+      RetType := Word;
+    { the parameters: up to the matching close parenthesis }
+    Depth := 0;
+    Q := K;
+    while Q <= Length(ClassBody) do
+    begin
+      if ClassBody[Q] = '(' then Inc(Depth)
+      else if ClassBody[Q] = ')' then
+      begin
+        Dec(Depth);
+        if Depth = 0 then Break;
+      end;
+      Inc(Q);
+    end;
+    Params := Copy(ClassBody, K + 1, Q - K - 1);
+    B := Q + 1;
+    while (B <= Length(ClassBody)) and SpaceChar(ClassBody[B]) do Inc(B);
+    if Copy(ClassBody, B, 5) = 'const' then
+    begin
+      Inc(B, 5);
+      while (B <= Length(ClassBody)) and SpaceChar(ClassBody[B]) do Inc(B);
+    end;
+    if (B <= Length(ClassBody)) and (ClassBody[B] = '{') then
+    begin
+      Depth := 0;
+      E := B;
+      while E <= Length(ClassBody) do
+      begin
+        if ClassBody[E] = '{' then Inc(Depth)
+        else if ClassBody[E] = '}' then
+        begin
+          Dec(Depth);
+          if Depth = 0 then Break;
+        end;
+        Inc(E);
+      end;
+      if (Name <> '') and (Name <> FormClass) and (Name <> '_DfmLoad') and (RetType <> '') then
+        Result := Result + '  ' + RetType + ' ' + Name + '(' + Params + ') ' +
+          Copy(ClassBody, B, E - B + 1) + #10;
+      P := E + 1;
+    end
+    else
+      P := Q + 1;
+  end;
+end;
+
+function SdCppFormProjectSourceMerged(const Dfm, ExistingCpp: string; out CppSource, FormClass, Err: string): Boolean;
+var
+  Body, Stmts, Fields, Methods, Free, Tail, ClassBody, InlineM: string;
+begin
+  Result := False;
+  CppSource := '';
+  Body := DfmLoaderTextCpp(Dfm, nil, FormClass, Err);
+  if Err <> '' then Exit;
+  Stmts := CppInnerBody(Body);
+  Fields := CppComponentFields(Stmts);
+  Tail := CppUserTail(ExistingCpp);
+  Methods := CppSplitMethods(Tail, FormClass, Free);
+  { and the methods a prior build wrote inside the class body: recovered, so building again never drops a handler }
+  ClassBody := CppClassBody(ExistingCpp, FormClass);
+  if ClassBody <> '' then
+  begin
+    InlineM := CppInlineMethods(ClassBody, FormClass);
+    if InlineM <> '' then Methods := InlineM + Methods;
+  end;
+  CppSource :=
+    'class ' + FormClass + ' : public TForm {'#10 +
+    'public:'#10 +
+    Fields +
+    '  ' + FormClass + '(TComponent *Owner) { }'#10 +
+    Methods +
+    '  void _DfmLoad() {'#10 +
+    Stmts +
+    '  }'#10 +
+    '};'#10 +
+    'int main() {'#10 +
+    '  ' + FormClass + ' *f = new ' + FormClass + '((TComponent *)0);'#10 +
+    '  f->Show();'#10 +
+    '  return 0;'#10 +
+    '}'#10;
+  { any code of the .cpp that was not a method of the form (rare: a free function) keeps after main() }
+  Free := Trim(Free);
+  if Free <> '' then CppSource := CppSource + #10 + Free + #10;
   Result := True;
 end;
 

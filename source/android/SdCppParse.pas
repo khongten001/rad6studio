@@ -347,6 +347,13 @@ begin
   { type and qualifier keywords/identifiers up to the declarator }
   while (Cur.Kind = tkKeyword) or (Cur.Kind = tkIdent) do
   begin
+    { a calling-convention keyword is not part of the type: void __fastcall Button1Click(...) is a void function }
+    if (Cur.Kind = tkKeyword) and (SameText(Cur.Text, '__fastcall') or SameText(Cur.Text, '__cdecl') or
+       SameText(Cur.Text, '__stdcall') or SameText(Cur.Text, '__pascal') or SameText(Cur.Text, '__usercall')) then
+    begin
+      Take;
+      Continue;
+    end;
     { the deferred container types: Set<> and DynamicArray<> are not supported on Android yet - report, do not drop }
     if (Cur.Kind = tkIdent) and (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = '<') and
        (SameText(Cur.Text, 'Set') or SameText(Cur.Text, 'DynamicArray')) then

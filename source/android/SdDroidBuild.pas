@@ -198,6 +198,7 @@ const
 var
   C: TDroidCompiler;
   Model: TStringList;
+  ExtFuncs: TStringList;
   Prog: TSdIrProgram;
   Errs, GenErrs: TStrings;
   PDex, MergedDex, PDesc, CppDesc, MainDesc, PasFile, TmpDir, SeedSrc: string;
@@ -217,6 +218,7 @@ begin
   Prog := nil; Errs := nil;
   C := TDroidCompiler.Create;
   Model := TStringList.Create;
+  ExtFuncs := TStringList.Create;
   try
     { a synthetic Pascal program that uses the form's control units: compiling it puts the RTL in the DEX }
     TmpDir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) + 'cppmixedbuild';
@@ -238,7 +240,8 @@ begin
     PDesc := C.ProgramClassDesc;
 
     C.DumpModel(Model);
-    if not SdCppLowerToIrExt(CppSource, CppFileName, 'CppUnit', nil, nil, Model, Prog, Errs) then
+    C.DumpRoutines(ExtFuncs);
+    if not SdCppLowerToIrExt(CppSource, CppFileName, 'CppUnit', nil, ExtFuncs, Model, Prog, Errs) then
     begin
       if Errs.Count > 0 then Result.ErrorText := Errs[0] else Result.ErrorText := 'C++ front end failed';
       Result.ErrorFile := CppFileName;
@@ -329,6 +332,7 @@ begin
     end;
   finally
     Model.Free;
+    ExtFuncs.Free;
     Prog.Free;
     Errs.Free;
     C.Free;
@@ -338,17 +342,31 @@ end;
 function BuildCppFormFromDfm(const DfmFile, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
 var
   SL: TStringList;
-  DfmText, CppSrc, FormClass: string;
+  DfmText, CppSrc, FormClass, CppFile, Existing: string;
   O: TDroidBuildOptions;
   R: TDroidBuildResult;
   DexSize, ApkSize: Integer;
+  HasCpp: Boolean;
 begin
   Result := False;
   ErrorText := '';
   if not FileExists(DfmFile) then begin ErrorText := 'No such form: ' + DfmFile; Exit; end;
   SL := TStringList.Create;
   try SL.LoadFromFile(DfmFile); DfmText := SL.Text; finally SL.Free; end;
-  if not SdCppFormProjectSource(DfmText, CppSrc, FormClass, ErrorText) then Exit;
+  { the project's .cpp beside the .dfm: when it is there, the form code is made anew from the .dfm but the methods the
+    user wrote (after main()) are kept - so a Button1Click with ShowMessage survives editing the form and building }
+  CppFile := IncludeTrailingPathDelimiter(ExtractFilePath(ExpandFileName(DfmFile))) +
+    ChangeFileExt(ExtractFileName(DfmFile), '.cpp');
+  HasCpp := FileExists(CppFile);
+  if HasCpp then
+  begin
+    SL := TStringList.Create;
+    try SL.LoadFromFile(CppFile); Existing := SL.Text; finally SL.Free; end;
+    if not SdCppFormProjectSourceMerged(DfmText, Existing, CppSrc, FormClass, ErrorText) then Exit;
+    { the regenerated form (fields, _DfmLoad with its events wired, and the user's methods) back to the .cpp }
+    WriteFileU(CppFile, CppSrc);
+  end
+  else if not SdCppFormProjectSource(DfmText, CppSrc, FormClass, ErrorText) then Exit;
   DroidDefaults(O);
   O.Package := Package;
   O.OutApk := OutApk;
@@ -356,7 +374,10 @@ begin
   O.DebugKey := DebugKey;
   O.AppLabel := FormClass;
   O.Debuggable := True;
-  R := CppMixedBuild(O, CppSrc, ChangeFileExt(ExtractFileName(DfmFile), '.cpp'), 'Forms, StdCtrls', DexSize, ApkSize);
+  { the whole runtime, so the code a form holds finds its units (ShowMessage is in Dialogs, TLabel in StdCtrls, ...) }
+  R := CppMixedBuild(O, CppSrc, ChangeFileExt(ExtractFileName(DfmFile), '.cpp'),
+    'System, SysUtils, Types, Classes, Contnrs, Math, StrUtils, DateUtils, IniFiles, Graphics, Controls, StdCtrls, ' +
+    'ExtCtrls, Menus, Forms, Dialogs', DexSize, ApkSize);
   Result := R.Ok;
   if not R.Ok then ErrorText := R.ErrorText;
 end;

@@ -142,8 +142,11 @@ begin
     At := -1;
     for I := 0 to L.Count - 1 do
       if Pos('#include', L[I]) = 1 then At := I;
-    if At < 0 then At := 0;
-    L.Insert(At + 1, '#include <' + HeaderName + '>');
+    { after the last #include, or first when the text has none yet (an empty header stays valid: Insert(0)) }
+    if At < 0 then
+      L.Insert(0, '#include <' + HeaderName + '>')
+    else
+      L.Insert(At + 1, '#include <' + HeaderName + '>');
     Result := L.Text;
   finally
     L.Free;

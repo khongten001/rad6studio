@@ -7,10 +7,12 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
-## [2.0.0.0] - 2026-12-13
+## [1.9.7.0] - 2026-12-14
 
 The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). This is the version where the
-**C++ page builds Android too**: both pages now do, so RAD Studio takes the family's 2.0.0.0.
+**C++ page builds Android too**: a C++Builder 6 project can target Android and be built, run and
+debugged from RAD Studio's own C++ front end. It stays on the 1.9.7.x line, below the family's
+2.0.0.0, until the C++ page is as complete as the Delphi page's.
 
 ### Added
 
@@ -37,6 +39,13 @@ The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). This is the ve
 - The shared IDE changes of D6 Studio 1.9.6.0 come with this release - the Android subsystem, and
   its changes to the form designer, code insight, the debugger and the AI Assistant. See
   [RELEASE-NOTES.md](RELEASE-NOTES.md) and [source/FEATURES.md](source/FEATURES.md).
+
+### Fixed
+
+- A C++ Android form's event handlers survive building and running again: the build keeps a handler
+  whether it is written out of the class or inside it, and reads a handler that a double click has
+  just made even before the .cpp is saved, so a *Button1Click* whose body calls *ShowMessage* is not
+  lost on the next build or reload.
 
 ## [1.9.6.0] - 2026-12-13
 

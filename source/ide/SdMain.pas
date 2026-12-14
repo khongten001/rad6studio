@@ -1710,6 +1710,8 @@ type
 {$IFDEF RAD6}
     { File | New | C++Builder Application: the .bpr, WinMain and one form unit }
     procedure NewCppApplication(const FileName: string);
+    { File | New | C++ Android Application: the .bpr, its C++ form program and the blank form (Target platform Android) }
+    function NewCppAndroidProject(const BprFileName: string; out Err: string): Boolean;
 {$ENDIF}
     procedure NewProjectOfKind(Kind: TNewProjectKind);
     procedure InstallComponent(const UnitFile: string = '');
@@ -7759,6 +7761,18 @@ begin
   else if Verb = 'newcppandroidapp' then // newcppandroidapp <file.cpp>: a starter C++ Android form project (the .cpp
   begin // and a blank .dfm, next to it), as New Items' C++ Android Application writes them
     if not NewCppAndroidFormProject(Arg, BuildErr) then
+      FTestResult := 5;
+  end
+  else if Verb = 'newcppandroidproj' then // newcppandroidproj <file.bpr>: New Items' C++ Android Application without its
+  begin // Save dialog - the .bpr, its C++ form program (<Proj>.cpp) and the blank form (<Proj>.dfm), opened as an
+    if not NewCppAndroidProject(Arg, BuildErr) then // Android C++ project (5: files; 6: not opened as one)
+      FTestResult := 5
+    else if (FProject = nil) or not FProject.IsCpp or (FProject.Platform <> spAndroid) then
+      FTestResult := 6;
+  end
+  else if Verb = 'runapp' then // runapp: the active project run as Run | Run does (an Android project: built, then
+  begin // installed and started on the device adb reaches; 5: it failed)
+    if (FProject = nil) or not RunWithoutDebugging then
       FTestResult := 5;
   end
   else if Verb = 'cppformapp' then // cppformapp <dfm> <apk>: build a C++ Android form from its .dfm (the C++ front end:
@@ -16737,7 +16751,8 @@ var
   Msgs: TStringList;
   Sink: TCpp64IdeSink;
   MakeOk: Boolean;
-  Dfm, Err: string;
+  Dfm, Err, FormSrc: string;
+  Fp: TEditorPage;
 begin
   Result := False;
 {$IFDEF RAD6}
@@ -16750,6 +16765,20 @@ begin
     StatusBar.Panels[spMessage].Text := 'Building ' + ExtractFileName(P.FileName) + ' [Android]...';
     StatusBar.Update;
     Dfm := ChangeFileExt(P.FileName, '.dfm');
+    { the form as the designer has it now: a control just dropped is not on disk until a save, and the .apk is built
+      from the .dfm file - write the current form text, so a control added and not saved reaches the build }
+    Fp := FindPage(ChangeFileExt(P.FileName, '.cpp'));
+    if Fp = nil then Fp := FindPage(Dfm);
+    if Fp <> nil then
+    begin
+      FormSrc := Fp.CurrentDfm;
+      if FormSrc <> '' then WriteFileU(Dfm, FormSrc);
+      { the C++ code as the editor has it now, too: a handler a double click made (or an edit not yet saved) is only in
+        the page, and the build reads the .cpp from disk - write its bytes (the file's own encoding), so a new
+        Button1Click reaches the build. Only when the source has unsaved changes }
+      if SameText(ExtractFileExt(Fp.FileName), '.cpp') and Fp.SourceModified then
+        WriteFileU(ChangeFileExt(P.FileName, '.cpp'), Fp.Editor.FileBytes);
+    end;
     if not FileExists(Dfm) then
       AddMessage('[Fatal Error] a C++ Android project needs its form ' + ExtractFileName(Dfm) + ' beside the project', nil)
     else if BuildCppFormFromDfm(Dfm, P.ExeName, AndroidRtlDir, SettingsDir + 'android-debug.key',
@@ -16760,6 +16789,10 @@ begin
     end
     else
       AddMessage('[Error] ' + Err, nil);
+    { a Run, not a plain Build or Compile: install the package on the device adb reaches and start it, and a debug
+      Run attaches the debugger - the steps a Pascal Android Run takes (DeployToDevice, below) }
+    if Result and (FDeployProject = P) then
+      Result := DeployToDevice;
     if Result then StatusBar.Panels[spMessage].Text := 'Build succeeded: ' + ExtractFileName(P.ExeName)
     else StatusBar.Panels[spMessage].Text := 'Build failed.';
     ShowBottom(BT_MESSAGES);
@@ -19492,6 +19525,27 @@ begin
   NewCppProjectRes(Dir + ProjName + '.bpr');
   OpenProject(Dir + ProjName + '.bpr', FNewProjectMode);
 end;
+
+{ File | New | C++ Android Application at BprFileName: the .bpr C++Builder project (Target platform Android), the C++
+  form program <Proj>.cpp and the blank form <Proj>.dfm beside it, as New Items' C++ Android Application saves them; the
+  project is opened, so Build and Run build the .apk from its form (CompileCppProject's Android path). }
+function TAppBuilder.NewCppAndroidProject(const BprFileName: string; out Err: string): Boolean;
+var
+  Bpr, Dir, ProjName: string;
+begin
+  Result := False;
+  Err := '';
+  Bpr := ChangeFileExt(ExpandFileName(BprFileName), '.bpr');
+  Dir := ExtractFilePath(Bpr);
+  ProjName := ChangeFileExt(ExtractFileName(Bpr), '');
+  { the C++ form program (<Proj>.cpp) and the blank form (<Proj>.dfm) }
+  if not NewCppAndroidFormProject(Bpr, Err) then Exit;
+  { the project file that holds them: the main source is <Proj>.cpp and the form <Proj>.dfm }
+  WriteCppAndroidProject(Dir, ProjName);
+  NewCppProjectRes(Bpr);
+  OpenNewProject(Bpr, spAndroid);
+  Result := True;
+end;
 {$ENDIF}
 
 procedure TAppBuilder.ActNewConsole(Sender: TObject);
@@ -19679,13 +19733,11 @@ begin
       nkCppUnit:
         ActNewUnit(nil);
       nkCppAndroidApplication:
-        if AskNewProject('C++ Android Application', 'cpp', N, TName) then
+        if AskNewProject('C++ Android Application', 'bpr', N, TName) then
         begin
-          if not NewCppAndroidFormProject(N, Err) then
+          if not NewCppAndroidProject(N, Err) then
             MessageBox(Handle, PChar('The project could not be written: ' + Err), 'New Items',
-              MB_OK or MB_ICONWARNING)
-          else
-            OpenAny(N);
+              MB_OK or MB_ICONWARNING);
         end;
 {$ENDIF}
       nkApplication:
