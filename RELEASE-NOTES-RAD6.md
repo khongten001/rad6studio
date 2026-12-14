@@ -17,7 +17,9 @@ page's Android support is being completed before 2.0.0.0 promises it.
 - **A new C++ Android project is a C++Builder VCL project**: *File | New | C++ Android Application*
   writes `<Proj>.bpr`, `<Proj>.cpp` (`int main()` with `Application->Initialize()`,
   `Application->CreateForm(__classid(TForm1), &Form1)` and `Application->Run()`) and the form unit
-  `Unit1.h`/`Unit1.cpp`/`Unit1.dfm`. The form designer edits `Unit1` - a control dropped is a field in
+  `Unit1.h`/`Unit1.cpp`/`Unit1.dfm`. The form is a phone's size in the designer - 360 x 640, no
+  AutoScroll, as a Delphi Android project's form is (and *File | New | Form* in an Android C++ project
+  too) -. The form designer edits `Unit1` - a control dropped is a field in
   `Unit1.h` and an object in `Unit1.dfm`, and a double click writes its handler into `Unit1.h` and
   `Unit1.cpp` -, and *Run* builds the project from its files (the unsaved form and code included),
   installs the package and starts it.

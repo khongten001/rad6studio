@@ -30,8 +30,9 @@ uses
 procedure WriteCppApplication(const Dir, ProjName, UnitName, FormName: string);
 
 { writes <Dir><UnitName>.h/.cpp/.dfm: a new form unit of an open project (the
-  .bpr is added to by TSdProject.AddCppUnit) }
-procedure WriteCppFormUnit(const Dir, UnitName, FormName, ClassName: string);
+  .bpr is added to by TSdProject.AddCppUnit). Phone: an Android project's form, at a
+  phone's design size (as a Delphi Android project's form is) }
+procedure WriteCppFormUnit(const Dir, UnitName, FormName, ClassName: string; Phone: Boolean = False);
 
 { writes <Dir><UnitName>.h/.cpp: a new unit without a form }
 procedure WriteCppPlainUnit(const Dir, UnitName: string);
@@ -68,7 +69,9 @@ function CppProjectBpr(const ProjName, UnitName: string): string;
 function CppMainSource(const ProjName, UnitName, FormName: string): string;
 function CppUnitHeader(const UnitName, FormName, ClassName: string): string;
 function CppUnitSource(const UnitName, FormName, ClassName: string): string;
-function CppFormDfm(const FormName, ClassName: string): string;
+{ the form's .dfm: Phone - an Android project's form, at a phone's design size and without AutoScroll, so the
+  VCL stores its client size (ClientWidth / ClientHeight) and not the window's -, as NewFormDfm(, Phone) }
+function CppFormDfm(const FormName, ClassName: string; Phone: Boolean = False): string;
 
 { the .bpr text with a unit in it: its .obj after OBJFILES, its .dfm after
   RESDEPEN (a unit with a form) and its <FILE> line in FILELIST (added once);
@@ -323,22 +326,44 @@ begin
     '//---------------------------------------------------------------------------'#13#10;
 end;
 
-function CppFormDfm(const FormName, ClassName: string): string;
+function CppFormDfm(const FormName, ClassName: string; Phone: Boolean): string;
+var
+  Head, Size, Top, FontName, Position: string;
 begin
+  { a phone's form as a Delphi Android project's is (SdProject.NewFormDfm, Phone): no AutoScroll, and the
+    client size the designer was given - 360 x 640, a phone's -, which is also what the VCL then stores at
+    every save instead of the window's }
+  if Phone then
+  begin
+    Head := '  AutoScroll = False'#13#10;
+    Size := '  ClientHeight = 640'#13#10 + '  ClientWidth = 360'#13#10;
+    Top := '107';
+    FontName := 'Tahoma';
+    Position := '  Position = poScreenCenter'#13#10;
+  end
+  else
+  begin
+    Head := '  Width = 320'#13#10 + '  Height = 240'#13#10;
+    Size := '';
+    Top := '108';
+    FontName := 'MS Sans Serif';
+    Position := '';
+  end;
   Result :=
     'object ' + FormName + ': ' + ClassName + #13#10 +
     '  Left = 192'#13#10 +
-    '  Top = 108'#13#10 +
-    '  Width = 320'#13#10 +
-    '  Height = 240'#13#10 +
+    '  Top = ' + Top + #13#10 +
+    Head +
     '  Caption = ''' + FormName + ''''#13#10 +
+    Size +
     '  Color = clBtnFace'#13#10 +
     '  Font.Charset = DEFAULT_CHARSET'#13#10 +
     '  Font.Color = clWindowText'#13#10 +
     '  Font.Height = -11'#13#10 +
-    '  Font.Name = ''MS Sans Serif'''#13#10 +
+    '  Font.Name = ''' + FontName + ''''#13#10 +
     '  Font.Style = []'#13#10 +
     '  OldCreateOrder = False'#13#10 +
+    Position +
     '  PixelsPerInch = 96'#13#10 +
     '  TextHeight = 13'#13#10 +
     'end'#13#10;
@@ -608,7 +633,7 @@ begin
   WriteText(D + ProjName + '.cpp', CppAndroidMainSource(ProjName, UnitName, FormName));
   WriteText(D + UnitName + '.h', CppUnitHeader(UnitName, FormName, 'T' + FormName));
   WriteText(D + UnitName + '.cpp', CppUnitSource(UnitName, FormName, 'T' + FormName));
-  WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, 'T' + FormName));
+  WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, 'T' + FormName, True));
 end;
 
 { writes <Dir><ProjName>.bpr: a C++Builder project whose main source is <ProjName>.cpp - the C++ Android form
@@ -623,7 +648,7 @@ begin
   WriteText(D + ProjName + '.bpr', CppAndroidProjectBpr(ProjName));
 end;
 
-procedure WriteCppFormUnit(const Dir, UnitName, FormName, ClassName: string);
+procedure WriteCppFormUnit(const Dir, UnitName, FormName, ClassName: string; Phone: Boolean);
 var
   D: string;
 begin
@@ -631,7 +656,7 @@ begin
   ForceDirectories(D);
   WriteText(D + UnitName + '.h', CppUnitHeader(UnitName, FormName, ClassName));
   WriteText(D + UnitName + '.cpp', CppUnitSource(UnitName, FormName, ClassName));
-  WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, ClassName));
+  WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, ClassName, Phone));
 end;
 
 procedure WriteCppPlainUnit(const Dir, UnitName: string);

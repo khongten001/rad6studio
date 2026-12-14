@@ -20293,7 +20293,7 @@ begin
   begin
     FormName := UniqueRootName('Form');
     ClassName := 'T' + FormName;
-    WriteCppFormUnit(Dir, UnitName, FormName, ClassName);
+    WriteCppFormUnit(Dir, UnitName, FormName, ClassName, IsAndroid(FProject));
   end;
   FProject.AddCppUnit(UnitName, FormName);
   RefreshProjectTree;
