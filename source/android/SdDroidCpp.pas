@@ -402,12 +402,13 @@ begin
         M := N.Kid(J);
         if (M.Kind = aFunc) then
         begin
-          { a member with a body (an inline definition) is lowered here; a prototype in the class (the .h) is not -
-            its body is the .cpp's out-of-class definition, lowered above }
+          { a member with a body (an inline definition), or an abstract one (a pure virtual '= 0', which has no
+            body but must be in the class - its vtable), is lowered here. A plain prototype (the .h) with a body
+            elsewhere (the .cpp's out-of-class definition) is not - that definition is lowered above. }
           HasBody := False;
           for K := 0 to M.Count - 1 do
             if M.Kid(K).Kind = aBlock then HasBody := True;
-          if HasBody then
+          if HasBody or ((M.IntValue and 2) <> 0) then
             LowerFunction(M, FSem.FindClass(N.Text).Sym.Desc);
         end;
       end;
