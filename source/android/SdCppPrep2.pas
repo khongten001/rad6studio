@@ -4,8 +4,9 @@ unit SdCppPrep2;
     - object-like macros (#define NAME value / #undef NAME) are expanded (recursively, with a depth limit);
     - conditional compilation (#ifdef/#ifndef/#if/#elif/#else/#endif) selects the active lines, with a small
       constant-expression evaluator for #if (defined(X), integers, ! && || == != < > <= >= + - * / parentheses);
-    - #include is not followed: an Android program's runtime is the built-in type set the front end knows (its
-      headers are only for code insight), so an include line is dropped;
+    - #include "local header" is followed (resolved by the including file's folder, the same macro table, so
+      include guards work); an angle-bracket #include is the Android runtime's built-in type set the front
+      end knows, so it is dropped;
     - #line adjusts the reported line; #pragma and other directives are ignored.
   Function-like macros are not supported yet: a #define with a parameter list is recorded as an error.
 
@@ -40,6 +41,10 @@ type
     FMacros: TStringList;      // Name=Value, sorted, case-sensitive
     FErrors: TStrings;
     FFileName: string;
+    FOutput: TSdCppTokenArray; // the tokens being produced, across #includes
+    FOutCount: Integer;
+    FIncludeDepth: Integer;    // #include recursion, to stop a cycle
+    FHadError: Boolean;
     function MacroValue(const Name: string; out Value: string): Boolean;
     procedure SetMacro(const Name, Value: string);
     procedure ClearMacro(const Name: string);
@@ -47,6 +52,12 @@ type
     procedure ExpandInto(const Tok: TSdCppToken; var Output: TSdCppTokenArray;
       var OutCount: Integer; Depth: Integer);
     procedure AddError(const Msg: string; Line, Col: Integer);
+    { the source of a translation unit and of each #include it holds, appended to FOutput; ActiveStart is the
+      including file's activity (a #include inside an inactive #if is not processed) }
+    procedure ProcessInto(const Source, FileName: string; const ActiveStart: Boolean);
+    { a #include "Name" seen in FromFile: resolve it by FromFile's folder and process it (angle-bracket and
+      missing files are the built-in runtime, so left alone) }
+    procedure IncludeInto(const Arg, FromFile: string);
   public
     constructor Create;
     destructor Destroy; override;
@@ -365,18 +376,81 @@ begin
 end;
 
 function TSdCppPreprocessor.Process(const Source, FileName: string; out Tokens: TSdCppTokenArray): Boolean;
+begin
+  FErrors.Clear;
+  FFileName := FileName;
+  FHadError := False;
+  FOutCount := 0;
+  FOutput := nil;
+  SetLength(FOutput, 1024);
+  FIncludeDepth := 0;
+  ProcessInto(Source, FileName, True);
+  if FOutCount >= Length(FOutput) then SetLength(FOutput, FOutCount + 1);
+  FOutput[FOutCount].Kind := tkEof;
+  FOutput[FOutCount].Text := '';
+  FOutput[FOutCount].Line := 0;
+  FOutput[FOutCount].Col := 0;
+  FOutput[FOutCount].IntValue := 0;
+  FOutput[FOutCount].FloatValue := 0;
+  FOutput[FOutCount].StrValue := '';
+  Inc(FOutCount);
+  SetLength(FOutput, FOutCount);
+  Tokens := FOutput;
+  Result := (not FHadError) and (FErrors.Count = 0);
+end;
+
+procedure TSdCppPreprocessor.IncludeInto(const Arg, FromFile: string);
+var
+  Name, Path, Src: string;
+  FS: TFileStream;
+begin
+  { an angle-bracket include is the built-in runtime; only a quoted local header is read }
+  if (Arg = '') or (Arg[1] <> '"') then Exit;
+  Name := Arg;
+  Delete(Name, 1, 1);
+  if (Name <> '') and (Name[Length(Name)] = '"') then Delete(Name, Length(Name), 1);
+  if Name = '' then Exit;
+  if FIncludeDepth >= 32 then
+  begin
+    AddError('#include nested too deeply: ' + Name, 0, 0);
+    FHadError := True;
+    Exit;
+  end;
+  if (ExtractFileDrive(Name) <> '') or (Copy(Name, 1, 1) = '\') or (Copy(Name, 1, 1) = '/') then
+    Path := Name
+  else
+    Path := IncludeTrailingPathDelimiter(ExtractFileDir(FromFile)) + Name;
+  if not FileExists(Path) then
+  begin
+    AddError('cannot find #include file: ' + Name, 0, 0);
+    FHadError := True;
+    Exit;
+  end;
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Src, FS.Size);
+    if FS.Size > 0 then FS.ReadBuffer(Src[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+  Inc(FIncludeDepth);
+  try
+    ProcessInto(Src, Path, True);
+  finally
+    Dec(FIncludeDepth);
+  end;
+end;
+
+procedure TSdCppPreprocessor.ProcessInto(const Source, FileName: string; const ActiveStart: Boolean);
 var
   Lex: TSdCppLexer;
   T: TSdCppToken;
-  Output: TSdCppTokenArray;
-  OutCount: Integer;
   Parent: array of Boolean;    // per #if level: the parent's activity when it was entered
   EverTrue: array of Boolean;  // per #if level: has a branch of this #if been active
   Depth: Integer;
   Active: Boolean;
   Directive, Rest, Name, Value: string;
   P: Integer;
-  HadError: Boolean;
 
   function CurrentActive: Boolean;
   begin
@@ -406,14 +480,8 @@ var
 var
   ParentActive, Branch: Boolean;
 begin
-  HadError := False;
-  FErrors.Clear;
-  FFileName := FileName;
-  OutCount := 0;
-  Output := nil;
-  SetLength(Output, 1024);
   Depth := 0;
-  Active := True;
+  Active := ActiveStart;
   Lex := TSdCppLexer.Create(Source);
   try
     repeat
@@ -486,10 +554,12 @@ begin
           end
           else if Directive = 'undef' then
             ClearMacro(Trim(Rest))
+          else if Directive = 'include' then
+            IncludeInto(Rest, FileName)
           else if Directive = 'error' then
           begin
             AddError('#error ' + Rest, T.Line, T.Col);
-            HadError := True;
+            FHadError := True;
           end;
         end
         else
@@ -497,24 +567,12 @@ begin
         Continue;
       end;
       if not CurrentActive then Continue;
-      ExpandInto(T, Output, OutCount, 0);
+      ExpandInto(T, FOutput, FOutCount, 0);
     until False;
   finally
     Lex.Free;
   end;
-  if Depth <> 0 then begin AddError('unterminated #if', 0, 0); HadError := True; end;
-  if OutCount >= Length(Output) then SetLength(Output, OutCount + 1);
-  Output[OutCount].Kind := tkEof;
-  Output[OutCount].Text := '';
-  Output[OutCount].Line := 0;
-  Output[OutCount].Col := 0;
-  Output[OutCount].IntValue := 0;
-  Output[OutCount].FloatValue := 0;
-  Output[OutCount].StrValue := '';
-  Inc(OutCount);
-  SetLength(Output, OutCount);
-  Tokens := Output;
-  Result := (not HadError) and (FErrors.Count = 0);
+  if Depth <> 0 then begin AddError('unterminated #if', 0, 0); FHadError := True; end;
 end;
 
 end.
