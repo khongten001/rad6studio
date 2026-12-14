@@ -7,6 +7,44 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.0.0.0] - 2026-12-14
+
+The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). **2.0.0.0 is the family's version number
+from here on: both pages build Android programs** - the Delphi page from Pascal, the C++ page from
+C++Builder 6's C++ through RAD Studio's own C++ front end.
+
+### Added
+
+- **A new C++ Android project is a C++Builder VCL project** (1.9.8.0): *File | New | C++ Android
+  Application* writes `<Proj>.bpr`, `<Proj>.cpp` (`int main()` with `Application->Initialize()`,
+  `Application->CreateForm(__classid(TForm1), &Form1)` and `Application->Run()`) and the form unit
+  `Unit1.h`/`Unit1.cpp`/`Unit1.dfm` at a phone's design size (360 x 640). The form designer edits
+  `Unit1`, and *Run* builds from the project's files - the unsaved form and code included.
+- **struct and union values** (`dbc75a0`): copied on a declaration, an assignment, a parameter passed by
+  value and a `return`; a struct's struct field is an object of its own, made with the class's constructor
+  (a class without one gets `<init>()V`). A member operator may return a struct/union by value; a class
+  returned by value is its reference.
+- **`String` and `TDateTime` operators** (`dbc75a0`): `+` and `==` on `String`, and `TDateTime`/`TDate`/
+  `TTime` are a `Double`, so their arithmetic and comparisons lower.
+- **`Set<T>` and `DynamicArray<T>`** (2026-12-14): a set of up to 32 values kept in an int - `<<` inserts,
+  `>>` removes, `Contains` tests, `+` union, `-` difference, `*` intersection - and a dynamic array as a
+  Java array: `Length`, `High`, `Low`, `a[i]` (read and write) and `a.Length = n` resizing with the old
+  elements kept.
+- **`cb6build -platform Android`**: a C++Builder 6 project whose target platform is Android is built to its
+  `.apk` by the same front end, for a build server (a VCL project or one with a `.dfm` form; signed with
+  RAD Studio's debug key).
+
+### Fixed
+
+- `obj.field` resolved the field by its name across every class, so with two classes having an `x` the
+  wrong field could be taken (Dalvik refused the class); it resolves in the receiver's class and its bases.
+- A global operator definition is reported and skipped as a function, instead of the parser losing what
+  follows it.
+- One Android debug key per user (`android-debug.key` in `%LOCALAPPDATA%\D6Studio`), as Android's
+  `debug.keystore` is one per user: a package built by another copy of RAD Studio installs over the app on
+  the device.
+- `AndroidRtlDir` also finds the runtime's sources of a development tree and via `D6S_ANDROID_RTL`.
+
 ## [1.9.8.0] - 2026-12-14
 
 The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). On the 1.9.7.x line still: the C++

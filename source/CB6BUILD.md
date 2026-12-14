@@ -83,6 +83,26 @@ the log unless `-quiet`). The program is made when `make` succeeds and the `.bpr
 A `.bpg` builds its projects one after another, in the order its `PROJECTS` lists them, whether they
 are `.bpr`, `.bpk` or Delphi `.dpr`/`.dpk` projects.
 
+### Android
+
+A C++Builder 6 project whose target platform is Android is built to its package - the `.apk` - by RAD Studio's own
+C++ front end: no `bcc32`, `bpr2mak` or `make`.
+
+```powershell
+cb6build -platform Android MyApp.bpr
+```
+
+- A VCL project - its source names the form unit with `USEFORM("Unit1.cpp", Form1)` - is compiled from `MyApp.cpp`,
+  `Unit1.h`, `Unit1.cpp` and `Unit1.dfm`; a project with a `MyApp.dfm` form is compiled from that form and its source.
+  A project with neither is refused, with the reason.
+- The package is signed with RAD Studio's debug key (`android-debug.key` in `%LOCALAPPDATA%\D6Studio`).
+- The Android runtime's sources must be found: the setup's `Source\Android`, or the `D6S_ANDROID_RTL` environment
+  variable naming them (a development tree).
+- The package is `MyApp.apk` beside the project (the project's output folder), as the IDE's *Build* makes it.
+- `-config`, `-all-configs`, `-tests`, `-coverage`, `-junit` and `-cobertura` do not apply: a C++Builder 6 project
+  has no build configurations and no DUnit tests. Deploying to a device is not part of a build - the IDE's *Run* does
+  that.
+
 ## Exit code
 
 | Code | Meaning |

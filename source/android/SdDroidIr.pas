@@ -32,6 +32,7 @@ type
     IsStatic: Boolean;
     IsConst: Boolean;      // a const member function (mangled to name$c when a non-const sibling exists)
     IsAbstract: Boolean;   // a pure-virtual member function (declared '= 0'): no code, the class is abstract
+    IsSet: Boolean;        // a Set<T> value: an int, its elements bits (listed, shifted, tested as one)
     Reg: Integer;          // a local/parameter's register (set by the generator)
     Slot: Integer;         // a field's index in its class (set by the generator's caller)
     constructor Create(AKind: TSdSymKind; const AName, ADesc: string);
@@ -48,6 +49,7 @@ type
     { expressions }
     ikIdent, ikField, ikIndex, ikDeref, ikAddr, ikConstInt, ikConstLong, ikConstFloat, ikConstDouble,
     ikConstStr, ikConstNull, ikBool, ikBin, ikUn, ikCast, ikNew, ikDelete, ikCallExpr, ikThis, ikNewArray,
+    ikArrayLen, ikResize,
     ikMethodPtr);   { a method pointer: a TMethod of the receiver (child 0) and the method (Sym) }
 
   TSdIrNode = class

@@ -352,7 +352,7 @@ end;
 
 function TSdCppParser.ParseDeclSpecs: string;
 var
-  Parts: string;
+  Parts, Inner: string;
   Depth: Integer;
 begin
   Parts := '';
@@ -366,23 +366,34 @@ begin
       Take;
       Continue;
     end;
-    { the deferred container types: Set<> and DynamicArray<> are not supported on Android yet - report, do not drop }
+    { Set<X> / DynamicArray<X>: the inner type's text is kept; the semantic pass gives the type the form the runtime
+      has (a set in an int, a dynamic array a Java array) }
     if (Cur.Kind = tkIdent) and (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = '<') and
        (SameText(Cur.Text, 'Set') or SameText(Cur.Text, 'DynamicArray')) then
     begin
-      Error('Set<> and DynamicArray<> are not supported on Android yet');
+      Inner := Cur.Text + '<';
       Take;                              { the type name }
-      Depth := 0;
-      repeat
-        if Cur.Kind = tkEof then Break;
-        if IsOp('<') then Inc(Depth)
+      Take;                              { '<' }
+      Depth := 1;
+      while (Cur.Kind <> tkEof) and (Depth > 0) do
+      begin
+        if IsOp('<') then
+        begin
+          Inc(Depth);
+          Inner := Inner + '<';
+        end
         else if IsOp('>') then
         begin
           Dec(Depth);
-          if Depth <= 0 then begin Take; Break; end;
-        end;
+          if Depth > 0 then Inner := Inner + '>';
+        end
+        else if IsOp('*') or IsOp('&') then Inner := Trim(Inner) + Cur.Text
+        else if Inner = '' then Inner := Cur.Text
+        else if Copy(Inner, Length(Inner), 1) = '<' then Inner := Inner + Cur.Text
+        else Inner := Inner + ' ' + Cur.Text;
         Take;
-      until False;
+      end;
+      Parts := Parts + Inner + '> ';
       Continue;
     end;
     if Cur.Kind = tkKeyword then

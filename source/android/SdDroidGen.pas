@@ -500,6 +500,19 @@ begin
   end;
 end;
 
+{ the AGET/APUT opcode of an element type: Base is OP_AGET or OP_APUT, the variants follow it (wide, object, boolean,
+  byte, char, short) }
+function ArrayElemOp(const Desc: string; Base: Byte): Byte;
+begin
+  if (Desc = 'J') or (Desc = 'D') then Result := Base + 1
+  else if (Desc <> '') and ((Desc[1] = 'L') or (Desc[1] = '[')) then Result := Base + 2
+  else if Desc = 'Z' then Result := Base + 3
+  else if Desc = 'B' then Result := Base + 4
+  else if Desc = 'C' then Result := Base + 5
+  else if Desc = 'S' then Result := Base + 6
+  else Result := Base;
+end;
+
 function TDroidMethodGen.EmitExpr(Node: TSdIrNode): Integer;
 var
   L, R, Mark, I, X, Src: Integer;
@@ -513,6 +526,8 @@ begin
   case Node.Kind of
     ikConstInt:
       begin Result := AllocWords(1); LoadInt(Result, Node.IntValue); end;
+    ikConstNull:
+      begin Result := AllocWords(1); FCode.I11n(OP_CONST_4, Result, 0); end;
     ikBool:
       begin Result := AllocWords(1); LoadInt(Result, Node.IntValue); end;
     ikConstStr:
@@ -757,6 +772,20 @@ begin
             FCode.Invoke(OP_INVOKE_DIRECT, Node.Desc + '-><init>' + Proto, Regs);
         end;
       end;
+    ikArrayLen:
+      begin
+        L := EmitExpr(Node.Kid(0));
+        FCode.I12x(OP_ARRAY_LENGTH, 0, ScratchT(L, 0, Node.Kid(0).Desc));
+        Result := AllocWords(1);
+        MoveTyped(Result, 0, 'I');
+      end;
+    ikIndex:
+      begin
+        Result := AllocWords(1);
+        L := EmitExpr(Node.Kid(0));
+        R := EmitExpr(Node.Kid(1));
+        FCode.I23x(ArrayElemOp(Node.Desc, OP_AGET), Result, ScratchT(L, 0, Node.Kid(0).Desc), Scratch(R, 1));
+      end;
     ikDelete:
       begin
         { delete is a no-op: the GC reclaims the object }
@@ -830,8 +859,9 @@ end;
 procedure TDroidMethodGen.EmitStmt(Node: TSdIrNode);
 var
   Mark, L, R, X: Integer;
+  Arr, Len, NewArr, OldLen, MinLen: Integer;
   S: TSdSym;
-  LElse, LEnd, LLoop, LCont, LBreak: TDexLabel;
+  LElse, LEnd, LLoop, LCont, LBreak, LSkip: TDexLabel;
 begin
   if Node = nil then Exit;
   Mark := FNextReg;
@@ -864,7 +894,16 @@ begin
       begin
         if (Node.Text = '=') then
         begin
-          if (Node.Kid(0) <> nil) and (Node.Kid(0).Kind = ikField) then
+          if (Node.Kid(0) <> nil) and (Node.Kid(0).Kind = ikIndex) then
+          begin
+            { arr[i] = value: APUT, the opcode of the element's type }
+            X := EmitExpr(Node.Kid(0).Kid(0));      { the array }
+            R := EmitExpr(Node.Kid(0).Kid(1));      { the index }
+            L := EmitExpr(Node.Kid(1));             { the value }
+            FCode.I23x(ArrayElemOp(Node.Kid(0).Desc, OP_APUT), ScratchT(L, 2, Node.Kid(1).Desc),
+              ScratchT(X, 0, Node.Kid(0).Kid(0).Desc), Scratch(R, 1));
+          end
+          else if (Node.Kid(0) <> nil) and (Node.Kid(0).Kind = ikField) then
           begin
             { obj.field = value: IPUT }
             S := Node.Kid(0).Sym;
@@ -972,6 +1011,40 @@ begin
         end
         else
           AddError('a bare throw is not lowered yet', Node);
+      end;
+    ikResize:
+      begin
+        { a.Length = n: a new array of n, the old elements copied (up to n) - the lvalue takes the new array }
+        Arr := EmitExpr(Node.Kid(0));
+        Len := EmitExpr(Node.Kid(1));
+        NewArr := AllocWords(1);
+        { NEW_ARRAY's destination is a 4-bit register: make the array in v0 and move it out }
+        FCode.I22c(OP_NEW_ARRAY, 0, ScratchT(Len, 1, 'I'), drType, Node.Desc);
+        MoveTyped(NewArr, 0, Node.Desc);
+        LSkip := FCode.NewLabel;
+        OldLen := AllocWords(1);
+        R := AllocWords(1);
+        X := AllocWords(1);
+        { a null array (a fresh DynamicArray<T>) is just made }
+        FCode.I21t(OP_IF_EQZ, ScratchT(Arr, 1, Node.Desc), LSkip);
+        FCode.I12x(OP_ARRAY_LENGTH, 0, ScratchT(Arr, 2, Node.Desc));
+        MoveTyped(OldLen, 0, 'I');
+        FCode.Invoke(OP_INVOKE_STATIC, 'Ljava/lang/Math;->min(II)I',
+          [ScratchT(OldLen, 0, 'I'), ScratchT(Len, 1, 'I')]);
+        FCode.I11x(OP_MOVE_RESULT, R);
+        LoadInt(X, 0);
+        FCode.Invoke(OP_INVOKE_STATIC,
+          'Ljava/lang/System;->arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V',
+          [ScratchT(Arr, 0, Node.Desc), ScratchT(X, 1, 'I'), ScratchT(NewArr, 2, Node.Desc),
+           ScratchT(X, 1, 'I'), ScratchT(R, 3, 'I')]);
+        FCode.Mark(LSkip);
+        if (Node.Kid(0).Kind = ikIdent) and (Node.Kid(0).Sym <> nil) and (Node.Kid(0).Sym.Reg >= 0) then
+          MoveTyped(Node.Kid(0).Sym.Reg, NewArr, Node.Desc)
+        else if (Node.Kid(0).Kind = ikField) and (Node.Kid(0).Sym <> nil) then
+          FCode.I22c(OP_IPUT_OBJECT, ScratchT(NewArr, 1, Node.Desc), ScratchT(Arr, 0, Node.Desc),
+            drField, Node.Kid(0).Sym.FieldRef)
+        else
+          AddError('a dynamic array resized that is not a variable', Node);
       end;
   else
     AddError('statement not lowered yet', Node);

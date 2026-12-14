@@ -2,7 +2,7 @@ program TestArrayReject;
 {$APPTYPE CONSOLE}
 // F4 cleanup gate (device-free): the previously silent miscompiles now fail with a clear error.
 //   - static array declarations (global / local / class field) -> 'static arrays are not supported on Android yet'
-//   - Set<> / DynamicArray<> types -> 'Set<> and DynamicArray<> are not supported on Android yet'
+// Set<T> and DynamicArray<T> are supported (F4): a set is an int of bits, a dynamic array a Java array - they lower.
 // while ordinary array *indexing* on an RTL default array property still lowers (regression).
 //
 // Usage: TestArrayReject <RtlDir>   -> "ARRAY REJECT OK" when every case behaves as required.
@@ -75,11 +75,11 @@ begin
     ExpectFail('class field static array',
       'class C { public: int f[3]; int x() { return 0; } };'#10'int main() { return 0; }',
       'static arrays are not supported', Bad);
-    { deferred containers }
-    ExpectFail('DynamicArray<> type',
-      'int main() { DynamicArray<int> d; return 0; }', 'Set<> and DynamicArray<> are not supported', Bad);
-    ExpectFail('Set<> type',
-      'int main() { Set<int> s; return 0; }', 'Set<> and DynamicArray<> are not supported', Bad);
+    { the containers are supported now: Set<T> (an int of bits) and DynamicArray<T> (a Java array) }
+    ExpectOk('DynamicArray<> type (a Java array)',
+      'int main() { DynamicArray<int> d; d.Length = 3; d[0] = 1; return d[0] + d.Length; }', Bad);
+    ExpectOk('Set<> type (an int of bits)',
+      'enum E { A, B }; int main() { Set<E> s; s << A; s >> B; if (s.Contains(A)) return s * s; return 0; }', Bad);
     { regression: array indexing on an RTL default array property still lowers }
     ExpectOk('TStrings indexing (regression)',
       'int main() { TStringList *sl = new TStringList(); sl[0] = "x"; return sl->IndexOf(sl[0]); }', Bad);

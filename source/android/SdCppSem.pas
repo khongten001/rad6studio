@@ -751,8 +751,26 @@ end;
 function TSdCppSem.TypeDescOf(const Specs: string): string;
 var
   K: TSdTypeKind;
-  S: string;
+  S, Inner: string;
+  P: Integer;
 begin
+  { a container: Set<E> is a set kept in an int (an element is a bit, as the Pascal side's small sets are a long);
+    DynamicArray<E> is a Java array }
+  S := Trim(Specs);
+  if SameText(Copy(S, 1, 4), 'Set<') then
+  begin
+    Result := 'I';
+    Exit;
+  end;
+  if SameText(Copy(S, 1, 13), 'DynamicArray<') then
+  begin
+    Inner := Trim(Copy(S, 14, MaxInt));
+    P := Length(Inner);
+    while (P > 0) and (Inner[P] <> '>') do Dec(P);
+    if P > 0 then Inner := Trim(Copy(Inner, 1, P - 1));
+    Result := '[' + TypeDescOf(Inner);
+    Exit;
+  end;
   K := TypeKindOf(Specs);
   case K of
     tyInt: Result := 'I';
@@ -942,6 +960,7 @@ begin
     else if (M.Kind = aField) and (M.Text <> 'property') then
     begin
       Sym := TSdSym.Create(skField, M.Text, TypeDescOf(M.StrValue));
+      Sym.IsSet := SameText(Copy(Trim(M.StrValue), 1, 4), 'Set<');
       Sym.Owner := C.Sym.Desc;
       Sym.Slot := C.Fields.Count;
       C.Fields.Add(Sym);
@@ -1042,6 +1061,7 @@ begin
   Sym := TSdSym.Create(skStaticField, Node.Text, TypeDescOf(Node.StrValue));
   Sym.Owner := UnitClassDesc;
   Sym.Slot := FGlobals.Count;
+  Sym.IsSet := SameText(Copy(Trim(Node.StrValue), 1, 4), 'Set<');
   FGlobals.Add(Sym);
 end;
 

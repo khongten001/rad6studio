@@ -9,10 +9,10 @@
   The tree is git's, so commit before packing: the zip holds the committed sources, not
   uncommitted changes.
 
-  Usage:  .\Make-Release.ps1 [-Version 1.9.8.0] [-SkipSetup]
+  Usage:  .\Make-Release.ps1 [-Version 2.0.0.0] [-SkipSetup]
 #>
 param(
-  [string]$Version = '1.9.8.0',
+  [string]$Version = '2.0.0.0',
   [switch]$SkipSetup
 )
 $ErrorActionPreference = 'Stop'

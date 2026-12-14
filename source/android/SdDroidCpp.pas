@@ -59,6 +59,10 @@ type
     procedure SynthesizeCtors;
     { a struct/union parameter by value is a copy: the copied object is made at the function's entry }
     procedure AddParamCopies(Out: TSdIrNode);
+    function BinNode(const Op: string; A, B: TSdIrNode; const Desc: string): TSdIrNode;
+    function UnNode(const Op: string; A: TSdIrNode; const Desc: string): TSdIrNode;
+    function IntNode(Value: Integer): TSdIrNode;
+    function SetOp(Node: TSdAstNode; Left, Right: TSdIrNode): TSdIrNode;
     procedure Error(const Msg: string; Node: TSdAstNode);
   public
     constructor Create(Root: TSdAstNode; Sem: TSdCppSem);
@@ -94,7 +98,8 @@ const
     'Block','VarDecl','Local','Assign','Call','If','While','Do','Repeat','For','Case','Switch',
     'Try','Raise','Return','Break','Continue','Goto','Label','ExprStmt','Throw',
     'Ident','Field','Index','Deref','Addr','Int','Long','Float','Double',
-    'Str','Null','Bool','Bin','Un','Cast','New','Delete','CallExpr','This','NewArray','MethodPtr');
+    'Str','Null','Bool','Bin','Un','Cast','New','Delete','CallExpr','This','NewArray',
+    'ArrayLen','Resize','MethodPtr');
 begin
   Result := Names[K];
 end;
@@ -417,6 +422,47 @@ begin
   end;
 end;
 
+function TSdCppCompile.BinNode(const Op: string; A, B: TSdIrNode; const Desc: string): TSdIrNode;
+begin
+  Result := TSdIrNode.Create(ikBin);
+  Result.Text := Op;
+  Result.Desc := Desc;
+  Result.AddNode(A);
+  Result.AddNode(B);
+end;
+
+function TSdCppCompile.UnNode(const Op: string; A: TSdIrNode; const Desc: string): TSdIrNode;
+begin
+  Result := TSdIrNode.Create(ikUn);
+  Result.Text := Op;
+  Result.Desc := Desc;
+  Result.AddNode(A);
+end;
+
+function TSdCppCompile.IntNode(Value: Integer): TSdIrNode;
+begin
+  Result := TSdIrNode.Create(ikConstInt);
+  Result.IntValue := Value;
+  Result.Desc := 'I';
+end;
+
+{ a Set<T>'s operators, on the int holding its bits: '<<' lists an element, '>>' removes it, '+' is the union, '-' the
+  difference and '*' the intersection: an element is the bit (1 << it) }
+function TSdCppCompile.SetOp(Node: TSdAstNode; Left, Right: TSdIrNode): TSdIrNode;
+begin
+  Result := nil;
+  if Node.Text = '<<' then
+    Result := BinNode('|', Left, BinNode('<<', IntNode(1), Right, 'I'), 'I')
+  else if Node.Text = '>>' then
+    Result := BinNode('&', Left, UnNode('~', BinNode('<<', IntNode(1), Right, 'I'), 'I'), 'I')
+  else if Node.Text = '+' then
+    Result := BinNode('|', Left, Right, 'I')
+  else if Node.Text = '-' then
+    Result := BinNode('&', Left, UnNode('~', Right, 'I'), 'I')
+  else if Node.Text = '*' then
+    Result := BinNode('&', Left, Right, 'I');
+end;
+
 procedure TSdCppCompile.DeclareLocal(Sym: TSdSym);begin
   if Sym <> nil then FScope.Add(Sym);
 end;
@@ -480,6 +526,7 @@ begin
       if (Copy(FuncNode.Text, 1, 8) <> 'operator') and IsByValueClass(P.StrValue) and not IsValueSpecs(P.StrValue) then
         Error('A class cannot be passed by value on Android: use a pointer (a struct or a union can)', P);
       Sym := TSdSym.Create(skParam, P.Text, TypeDesc(P.StrValue));
+      Sym.IsSet := SameText(Copy(Trim(P.StrValue), 1, 4), 'Set<');
       if Sym.Name = '' then Sym.Name := 'arg' + IntToStr(I);
       FCurMethod.AddParam(Sym);
       DeclareLocal(Sym);
@@ -803,6 +850,7 @@ begin
     aLocalDecl:
       begin
         Local := TSdSym.Create(skLocal, Node.Text, TypeDesc(Node.StrValue));
+        Local.IsSet := SameText(Copy(Trim(Node.StrValue), 1, 4), 'Set<');
         DeclareLocal(Local);
         Result := TSdIrNode.Create(ikLocal);
         Result.Line := Node.Line; Result.Col := Node.Col;
@@ -853,7 +901,15 @@ begin
           if Cls.FindDestructor <> nil then FRaII.Add(Local);
         end
         else if Node.Count > 0 then
-          Result.AddNode(LowerExpr(Node.Kid(0)));
+          Result.AddNode(LowerExpr(Node.Kid(0)))
+        else if Local.IsSet then
+          Result.AddNode(IntNode(0))
+        else if (Local.Desc <> '') and (Local.Desc[1] = '[') then
+        begin
+          Nw := TSdIrNode.Create(ikConstNull);
+          Nw.Desc := Local.Desc;
+          Result.AddNode(Nw);
+        end;
         Exit;
         Exit;
       end;
@@ -869,6 +925,21 @@ begin
           begin
             Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
             Idx := LowerExpr(AssignExpr.Kid(0).Kid(1));
+            { a DynamicArray<T>: a Java array - APUT }
+            if (Recv <> nil) and (Recv.Desc <> '') and (Recv.Desc[1] = '[') then
+            begin
+              Fld := TSdIrNode.Create(ikIndex);
+              Fld.Text := '[]';
+              Fld.Desc := Copy(Recv.Desc, 2, MaxInt);
+              Fld.AddNode(Recv);
+              Fld.AddNode(Idx);
+              Result := TSdIrNode.Create(ikAssign);
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.Text := '=';
+              Result.AddNode(Fld);
+              Result.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              Exit;
+            end;
             if (Recv <> nil) and FSem.FindExternalDefaultProp(Recv.Desc, GJ, GP, PJ, PP) and (PJ <> '') then
             begin
               Fld := TSdIrNode.Create(ikCallExpr);
@@ -885,9 +956,28 @@ begin
             end;
             if Recv <> nil then Recv.Free;
             if Idx <> nil then Idx.Free;
-          end
+          end;
+          { a DynamicArray<T>'s Length = n: a new array of n, the old elements copied up to n }
+          if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
+             SameText(StripMember(AssignExpr.Kid(0).Text), 'Length') and
+             (AssignExpr.Kid(0).Kid(0) <> nil) then
+          begin
+            { a DynamicArray<T>'s Length = n: a new array of n, the old elements copied up to n }
+            Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
+            if (Recv <> nil) and (Recv.Desc <> '') and (Recv.Desc[1] = '[') then
+            begin
+              Result := TSdIrNode.Create(ikResize);
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.Desc := Recv.Desc;
+              Result.AddNode(Recv);
+              Result.AddNode(LowerExpr(AssignExpr.Kid(1)));
+              Exit;
+            end;
+            if Recv <> nil then Recv.Free;
+            Recv := nil;
+          end;
           { a property write on an imported RTL class: obj.Prop = v, or an unqualified Prop = v of the form itself }
-          else if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
+          if (AssignExpr.Kid(0) <> nil) and (AssignExpr.Kid(0).Kind = aMember) and
              (FSem.FindField(StripMember(AssignExpr.Kid(0).Text)) = nil) then
           begin
             Recv := LowerExpr(AssignExpr.Kid(0).Kid(0));
@@ -985,6 +1075,23 @@ begin
         end
         else
         begin
+          { 's << x;' / 's >> x;' on a Set<T> inserts/removes the element in s itself (its operators return the set) }
+          if (Node.Count > 0) and (Node.Kid(0).Kind = aBinary) and
+             ((Node.Kid(0).Text = '<<') or (Node.Kid(0).Text = '>>')) and
+             (Node.Kid(0).Kid(0) <> nil) and (Node.Kid(0).Kid(0).Kind = aIdent) then
+          begin
+            AsgSym := FindScope(Node.Kid(0).Kid(0).Text);
+            if (AsgSym = nil) or not AsgSym.IsSet then AsgSym := FSem.FindGlobal(Node.Kid(0).Kid(0).Text);
+            if (AsgSym <> nil) and AsgSym.IsSet then
+            begin
+              Result := TSdIrNode.Create(ikAssign);
+              Result.Line := Node.Line; Result.Col := Node.Col;
+              Result.Text := '=';
+              Result.AddNode(MakeSymPath(AsgSym, nil, Node.Line, Node.Col));
+              Result.AddNode(LowerExpr(Node.Kid(0)));
+              Exit;
+            end;
+          end;
           Result := TSdIrNode.Create(ikExprStmt);
           Result.Line := Node.Line; Result.Col := Node.Col;
           if Node.Count > 0 then Result.AddNode(LowerExpr(Node.Kid(0)));
@@ -1228,9 +1335,31 @@ begin
         { obj.Prop: a C++ field, or an imported RTL property (a getter call or a field read) }
         Recv := LowerExpr(Node.Kid(0));
         Name := StripMember(Node.Text);
-        { the field of the receiver's own class (or a base of it) - not the first field of that name in the unit: two
-          classes may both have an 'x', and a field of another class would be the wrong one }
-        Sym := nil;
+        if (Recv <> nil) and (Recv.Desc <> '') and (Recv.Desc[1] = '[') then
+        begin
+          { a DynamicArray<T>: its Length, High (Length - 1) and Low (0) }
+          if SameText(Name, 'Length') then
+          begin
+            Result := TSdIrNode.Create(ikArrayLen);
+            Result.Desc := 'I';
+            Result.AddNode(Recv);
+            Exit;
+          end;
+          if SameText(Name, 'High') then
+          begin
+            Result := TSdIrNode.Create(ikArrayLen);
+            Result.Desc := 'I';
+            Result.AddNode(Recv);
+            Result := BinNode('-', Result, IntNode(1), 'I');
+            Exit;
+          end;
+          if SameText(Name, 'Low') then
+          begin
+            Recv.Free;
+            Result := IntNode(0);
+            Exit;
+          end;
+        end;
         if (Recv <> nil) and (Recv.Desc <> '') and (FSem.FindClassByDesc(Recv.Desc) <> nil) then
           Sym := FindClassField(Recv.Desc, Name)
         else
@@ -1273,9 +1402,18 @@ begin
     aIndex:
       begin
         { obj[i]: a user class's member operator[] (a call to $index), or an imported class's default array property
-          (Items[i], Strings[i]) - a getter call Get(i) }
+          (Items[i], Strings[i]) - a getter call Get(i); a DynamicArray<T> is a Java array: AGET }
         Recv := LowerExpr(Node.Kid(0));
         Idx := LowerExpr(Node.Kid(1));
+        if (Recv <> nil) and (Recv.Desc <> '') and (Recv.Desc[1] = '[') then
+        begin
+          Result := TSdIrNode.Create(ikIndex);
+          Result.Text := '[]';
+          Result.Desc := Copy(Recv.Desc, 2, MaxInt);
+          Result.AddNode(Recv);
+          Result.AddNode(Idx);
+          Exit;
+        end;
         if (Recv <> nil) and (FSem.FindClassByDesc(Recv.Desc) <> nil) and
            (FSem.FindClassByDesc(Recv.Desc).FindOperator('[]') <> nil) then
         begin
@@ -1374,6 +1512,12 @@ begin
       begin
         Left := LowerExpr(Node.Kid(0));
         Right := LowerExpr(Node.Kid(1));
+        { a Set<T>: '<<' and '>>' list/remove an element, '+' is the union, '-' the difference, '*' the intersection }
+        if (Left <> nil) and (Left.Sym <> nil) and Left.Sym.IsSet then
+        begin
+          Result := SetOp(Node, Left, Right);
+          if Result <> nil then Exit;
+        end;
         { a member operator overload: if the left operand is a program class that declares the operator, rewrite
           'a OP b' into the member call 'a.$op(b)' }
         OpSym := Node.Text;
@@ -1437,6 +1581,16 @@ begin
           { obj.method(args): an instance call; the receiver is the first lowered child }
           Result.Text := StripMember(Callee.Text);
           Recv := LowerExpr(Callee.Kid(0));
+          { a Set<T>'s Contains(x): the bit (1 << x) is set - ((s >> x) & 1) != 0 }
+          if (Recv <> nil) and (Recv.Sym <> nil) and Recv.Sym.IsSet and
+             SameText(Result.Text, 'Contains') and (Node.Count > 1) and (Node.Kid(1).Count = 1) then
+          begin
+            Result.Free;
+            R := BinNode('>>', Recv, LowerExpr(Node.Kid(1).Kid(0)), 'I');
+            R := BinNode('&', R, IntNode(1), 'I');
+            Result := BinNode('!=', R, IntNode(0), 'I');
+            Exit;
+          end;
           Result.AddNode(Recv);
           Result.Sym := FSem.FindMethodByName(Result.Text);
           if (Result.Sym = nil) and (Recv <> nil) then

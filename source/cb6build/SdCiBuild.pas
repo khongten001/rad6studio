@@ -33,7 +33,7 @@ implementation
 uses
   Windows, SysUtils, Classes, SdEncoding, SdFileNames, SdSettings, SdDelphiDir, SdEnvOptions, SdDebuggerOptions,
   SdHash, SdProject, SdProjectGroup, SdBuildConfigs, SdBuildRun, SdSysInfo, SdTests, SdCiReport, SdCiTests,
-  SdCppBuild;
+  SdCppBuild, SdDroidBuild;
 
 const
   ExitOk = 0;
@@ -522,10 +522,44 @@ begin
   end;
 end;
 
+{ a C++Builder 6 project whose target platform is Android: its package .apk, built by the C++ front end - a VCL
+  project (USEFORM names its form unit) or one with a .dfm form - signed with RAD Studio's debug key }
+function BuildCppAndroidProject(P: TSdProject; out ErrText: string): Boolean;
+var
+  MainCpp, Dfm, Rtl, Key, Pkg, Src: string;
+begin
+  Result := False;
+  ErrText := '';
+  MainCpp := ChangeFileExt(ExpandFileName(P.FileName), '.cpp');
+  Dfm := ChangeFileExt(ExpandFileName(P.FileName), '.dfm');
+  Rtl := AndroidRtlDir;
+  Key := AndroidDebugKeyFile;
+  Pkg := AndroidPackage(P);
+  if not FileExists(MainCpp) then
+  begin
+    ErrText := 'no project source: ' + MainCpp;
+    Exit;
+  end;
+  if Rtl = '' then
+  begin
+    ErrText := 'the Android runtime''s sources were not found - install RAD Studio, or set D6S_ANDROID_RTL';
+    Exit;
+  end;
+  Src := ReadFileU(MainCpp);
+  if Pos('USEFORM(', Src) > 0 then
+    Result := BuildCppVclProject(MainCpp, P.ExeName, Rtl, Key, Pkg, ErrText)
+  else if FileExists(Dfm) then
+    Result := BuildCppFormFromDfm(Dfm, P.ExeName, Rtl, Key, Pkg, ErrText)
+  else
+    ErrText := 'a C++ Android project needs USEFORM("Unit1.cpp", Form1) naming its form unit, or a .dfm form';
+end;
+
 { a C++Builder 6 project (.bpr): bpr2mak and make (SdCppBuild); the summary on the output }
 function DoCppProject(const ProjectFile: string; Format: TCiFormat; Quiet: Boolean): Integer;
 var
   P: TSdProject;
+  Plat: TSdPlatform;
+  BuildErr: string;
 begin
   Result := ExitOk;
   P := TSdProject.Create;
@@ -546,11 +580,22 @@ begin
       Result := ExitBuildFailed;
       Exit;
     end;
-    { -platform: the project's PLATFORM macro is written like its other options }
-    if Opt.Platform = PlatformNames[spWin64] then P.SetPlatform(spWin64)
-    else if Opt.Platform = PlatformNames[spWin32] then P.SetPlatform(spWin32);
+    { -platform: the project built for it - Android builds the package (.apk) with the C++ front end, Win32/Win64
+      with bpr2mak and make }
+    if PlatformByName(Opt.Platform, Plat) then P.SetPlatform(Plat);
     if not Quiet then CiWrite(ExtractFileName(P.FileName) + ': building...');
-    if BuildCppProject(P, not Opt.Make, Format, Quiet) then
+    if P.Platform = spAndroid then
+    begin
+      if BuildCppAndroidProject(P, BuildErr) then
+        CiWrite(ExtractFileName(P.FileName) + ': built ' + ExtractFileName(P.ExeName))
+      else
+      begin
+        CiWrite(CiMessage(Format, mkError, ProjectFile, 0, 0, BuildErr));
+        CiWrite(ExtractFileName(P.FileName) + ': compile failed');
+        Result := ExitBuildFailed;
+      end;
+    end
+    else if BuildCppProject(P, not Opt.Make, Format, Quiet) then
       CiWrite(ExtractFileName(P.FileName) + ': built')
     else
     begin

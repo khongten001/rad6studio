@@ -216,6 +216,9 @@ breakpoints under the debugger. A C++ program can also be a hand-written source 
   constructor. A **class** by value is still a reference, so it is refused - pass a pointer instead;
 - exceptions: `try` / `catch (T *e)` / `throw e`;
 - `String` / `AnsiString` (joined with `+`, compared with `==` / `!=`), `char`, `wchar_t` (a `Char`), `bool`;
+- **`Set<T>`**: a set of up to 32 values kept in an int - `s << v` inserts, `s >> v` removes, `s.Contains(v)` tests,
+  `a + b` is the union, `a - b` the difference and `a * b` the intersection; and **`DynamicArray<T>`**: a Java array -
+  `a.Length`, `a.High`, `a.Low`, `a[i]` (read and write), and `a.Length = n` resizes it, the old elements kept;
 - enums (their names are constants); `const` member functions; fixed member operator overloads (`+ - * / % == != < > <= >=`
   returning a basic type) and `operator[]`;
 - free functions; `if` / `while` / `do` / `for`; `break` / `continue` / `return`;
@@ -234,7 +237,7 @@ The compiler stops with the message, at the place (the `cppandroidlint` check re
 - `Message maps are not available on Android` - `BEGIN_MESSAGE_MAP`;
 - multiple inheritance other than from interfaces, and passing a **class** by value (a struct or a union by value is a
   copy, so it is taken);
-- `static arrays` (`T a[N]`), `Set<>` and `DynamicArray<>`; bitfields; SEH (`__try` / `__except`);
+- `static arrays` (`T a[N]`); bitfields; SEH (`__try` / `__except`);
 - the conditional operator (`a ? b : c`) and `switch`, which are not lowered yet.
 
 ### Unlike C++Builder 6
