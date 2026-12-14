@@ -55,6 +55,7 @@ type
     procedure WMDestroy(var Message: TWMDestroy); message WM_DESTROY;
     function InnerWidth: Integer;
     procedure Layout;
+    procedure DrawGround(DC: HDC);
     procedure CMControlListChange(var Message: TCMControlListChange); message CM_CONTROLLISTCHANGE;
   protected
     procedure CreateParams(var Params: TCreateParams); override;
@@ -411,21 +412,29 @@ begin
   Layout;
 end;
 
-{ its ground: also the ground a flat tool bar on it asks for (DrawThemeParentBackground: WM_ERASEBKGND,
-  then WM_PRINTCLIENT into the tool bar's DC) }
-procedure TSdPageBar.EraseGround(DC: HDC);
-begin
-  UIFill(DC, ClientRect, Color);
-end;
-
-procedure TSdPageBar.Paint;
+{ its ground and the separators between its items: the erase and the paint draw the same, so an erase
+  before a paint (a parent redrawn with its children, as a splitter moves it) never wipes the
+  separators for a moment }
+procedure TSdPageBar.DrawGround(DC: HDC);
 var
   I, Top: Integer;
 begin
-  UIFill(Canvas.Handle, ClientRect, Color);
+  UIFill(DC, ClientRect, Color);
   Top := (FInner - FSepHeight) div 2;
   for I := 0 to High(FSeps) do
-    UIDrawToolSeparator(Canvas.Handle, Rect(FSeps[I], Top, FSeps[I] + SepWidth, Top + FSepHeight), Color);
+    UIDrawToolSeparator(DC, Rect(FSeps[I], Top, FSeps[I] + SepWidth, Top + FSepHeight), Color);
+end;
+
+{ also the ground a flat tool bar on it asks for (DrawThemeParentBackground: WM_ERASEBKGND, then
+  WM_PRINTCLIENT into the tool bar's DC) }
+procedure TSdPageBar.EraseGround(DC: HDC);
+begin
+  DrawGround(DC);
+end;
+
+procedure TSdPageBar.Paint;
+begin
+  DrawGround(Canvas.Handle);
 end;
 
 function TSdPageBar.TestText: string;

@@ -17,7 +17,7 @@ bar and the Diagram, with the unit's header declarations merged in.
 
 The setup is on the [Releases](https://github.com/tony2u/rad6studio/releases/latest) page:
 
-`RADStudio-1.9.4.0-setup.exe`
+`RADStudio-2.1.0.0-setup.exe`
 
 RAD Studio checks its [GitHub releases](https://github.com/tony2u/rad6studio/releases) for updates
 (*Help | Check for Updates*). **Update** downloads the new setup, verifies its SHA-256, restores the
@@ -371,6 +371,25 @@ setup installs them), and the 32-bit and 64-bit IDE of the RAD Studio version th
 that page names; the W11Demo gallery comes with the components and builds with either. An IDE must have started once.
 Uninstalling takes the packages and library paths out again.
 
+### What the 2.1 alignment adds
+
+RAD Studio now carries **d6studio 2.1.0.0** (d7studio 2.1.0.0):
+
+- **the Android runtime grown up** - a canvas to draw on, touches and keys, threads with `Synchronize`,
+  several forms with dialog forms and message boxes, ComCtrls' page control, list view, track and status
+  bars, more controls (buttons, trees, grids, pickers, splitters, scroll boxes), sockets (ScktComp's and
+  Indy's TCP and UDP clients and servers), the device (clipboard, share, notifications, sensors,
+  location, camera), the light or dark theme and the App Bundle Google Play takes;
+- **nine Android demos** in `Demos\AndroidDemos` (Pascal, one feature each) and the C++ demo beside them;
+- **the C++ page builds them too**: the front end takes a form's own `Show`, `Hide` and `Visible` (2.1's
+  `TCustomForm` declares them again), a `.dfm`'s sets (`Font.Style`, `Anchors`, `BorderIcons`) lower to the
+  value the runtime keeps them in, and the new runtime units' headers are in `Include\Android\`;
+- **the modernized RTL/VCL of 2.1** - the UTF-8 layer lives in `SysUtils` now -, rebuilt for C++Builder 6:
+  the run-time packages, the static libraries, the `.bpi`s and the headers;
+- **form zoom and scroll memory** in the form designer, and 2.1's other IDE changes.
+
+C++ specifics are in [RELEASE-NOTES-RAD6.md](RELEASE-NOTES-RAD6.md).
+
 ## What you get
 
 
@@ -460,7 +479,7 @@ Build the C++Builder 6 patch payload and the setup:
 `Build-PatchBCB6.ps1` writes `patch\Update4` (`Files\` and `manifest.txt`); it is generated, not
 committed. `Make-InstallerBCB6.ps1` assembles `installer\payload-bcb6` (the IDE from `work\p2\ide`
 and `cb6build.exe` from `work\cb6build`) and compiles `installer\RAD6Studio.iss`, producing
-`dist\RADStudio-1.9.4.0-setup.exe`.
+`dist\RADStudio-2.1.0.0-setup.exe`.
 
 ## This repository
 

@@ -70,6 +70,8 @@ var
   DateSeparator: Char = '/';
   TimeSeparator: Char = ':';
   ShortDateFormat: string = 'dd/mm/yyyy';
+  LongDateFormat: string = 'dddd, d mmmm yyyy';
+  ShortTimeFormat: string = 'hh:nn';
   LongTimeFormat: string = 'hh:nn:ss';
   CurrencyString: string = '$';
 function IntToStr(Value: Integer): string; overload;
@@ -80,12 +82,42 @@ function StrToIntDef(const S: string; Default: Integer): Integer;
 function FloatToStr(Value: Double): string;
 function StrToFloat(const S: string): Double;
 function BoolToStr(B: Boolean): string;
+{ as Delphi 7's: the letters of ASCII changed and compared without their case, any other character as it is; the Ansi
+  routines below by the device's locale, as Windows' }
 function UpperCase(const S: string): string;
 function LowerCase(const S: string): string;
 function Trim(const S: string): string;
 function SameText(const S1, S2: string): Boolean;
 function CompareText(const S1, S2: string): Integer;
 function CompareStr(const S1, S2: string): Integer;
+{ the locale's: every letter's case, its order of words (Java's Collator, as Windows' CompareString: case and accents
+  after the letters - AnsiCompareText leaves the case out -, punctuation before digits, digits before letters); a
+  comparison -1, 0 or 1 }
+function AnsiUpperCase(const S: string): string;
+function AnsiLowerCase(const S: string): string;
+function AnsiCompareStr(const S1, S2: string): Integer;
+function AnsiSameStr(const S1, S2: string): Boolean;
+function AnsiCompareText(const S1, S2: string): Integer;
+function AnsiSameText(const S1, S2: string): Boolean;
+function AnsiStrComp(S1, S2: PChar): Integer;
+function AnsiStrIComp(S1, S2: PChar): Integer;
+function AnsiStrLComp(S1, S2: PChar; MaxLen: Cardinal): Integer;
+function AnsiStrLIComp(S1, S2: PChar; MaxLen: Cardinal): Integer;
+function AnsiStrLower(Str: PChar): PChar;
+function AnsiStrUpper(Str: PChar): PChar;
+function AnsiLastChar(const S: string): PChar;
+function AnsiStrLastChar(P: PChar): PChar;
+function AnsiQuotedStr(const S: string; Quote: Char): string;
+function AnsiExtractQuotedStr(var Src: PChar; Quote: Char): string;
+function AnsiDequotedStr(const S: string; AQuote: Char): string;
+function AnsiPos(const Substr, S: string): Integer;
+function AnsiStrPos(Str, SubStr: PChar): PChar;
+function AnsiStrScan(Str: PChar; Chr: Char): PChar;
+function AnsiStrRScan(Str: PChar; Chr: Char): PChar;
+{ a file system that tells case apart, as Linux's in Delphi 7 }
+function AnsiCompareFileName(const S1, S2: string): Integer;
+function AnsiLowerCaseFileName(const S: string): string;
+function AnsiUpperCaseFileName(const S: string): string;
 procedure Abort;
 
 const
@@ -189,6 +221,15 @@ function DateTimeToStr(const DateTime: TDateTime): string;
 
 implementation
 
+type
+  {$JAVA 'java/text/Collator'}
+  JCollator = class(JObject)
+  public
+    class function getInstance: JCollator;
+    procedure setStrength(Strength: Integer);
+    function compare(A, B: string): Integer;
+  end;
+
 constructor Exception.Create(const Msg: string);
 begin
   FMessage := Msg;
@@ -257,14 +298,31 @@ begin
   if B then Result := 'True' else Result := 'False';
 end;
 
+{ S with ASCII's letters From .. From + 25 moved by Delta }
+function AsciiCase(const S: string; From: Char; Delta: Integer): string;
+var
+  B: JStringBuilder;
+  I: Integer;
+  C: Char;
+begin
+  B := JStringBuilder.Create;
+  B.append(S);
+  for I := 0 to Length(S) - 1 do
+  begin
+    C := B.charAt(I);
+    if (C >= From) and (Ord(C) <= Ord(From) + 25) then B.setCharAt(I, Chr(Ord(C) + Delta));
+  end;
+  Result := B.toString;
+end;
+
 function UpperCase(const S: string): string;
 begin
-  if Length(S) = 0 then Result := '' else Result := JString(S).toUpperCase;
+  if Length(S) = 0 then Result := '' else Result := AsciiCase(S, 'a', -32);
 end;
 
 function LowerCase(const S: string): string;
 begin
-  if Length(S) = 0 then Result := '' else Result := JString(S).toLowerCase;
+  if Length(S) = 0 then Result := '' else Result := AsciiCase(S, 'A', 32);
 end;
 
 function Trim(const S: string): string;
@@ -277,16 +335,164 @@ begin
   Result := CompareText(S1, S2) = 0;
 end;
 
-function CompareText(const S1, S2: string): Integer;
+{ a character in upper case as CompareText and StrIComp compare it: ASCII's letters }
+function UpChar(C: Char): Char;
 begin
-  if Length(S1) = 0 then
+  if (C >= 'a') and (C <= 'z') then Result := Chr(Ord(C) - 32) else Result := C;
+end;
+
+{ as Delphi 7's: the first difference of the characters, ASCII's letters in upper case, else of the lengths }
+function CompareText(const S1, S2: string): Integer;
+var
+  I, L: Integer;
+begin
+  L := Length(S1);
+  if Length(S2) < L then L := Length(S2);
+  for I := 1 to L do
   begin
-    if Length(S2) = 0 then Result := 0 else Result := -1;
-  end
-  else if Length(S2) = 0 then
-    Result := 1
-  else
-    Result := JString(S1).compareToIgnoreCase(S2);
+    Result := Ord(UpChar(S1[I])) - Ord(UpChar(S2[I]));
+    if Result <> 0 then Exit;
+  end;
+  Result := Length(S1) - Length(S2);
+end;
+
+threadvar
+  { the locale's comparisons of this thread (a Collator serves one thread at a time): with case, without it }
+  CaseCollator, TextCollator: JCollator;
+
+{ Java's -n, 0, n as -1, 0, 1, '' for a nil string }
+function Collate(IgnoreCase: Boolean; const S1, S2: string): Integer;
+var
+  C: JCollator;
+  A, B: string;
+begin
+  if IgnoreCase then C := TextCollator else C := CaseCollator;
+  if C = nil then
+  begin
+    C := JCollator.getInstance;
+    if IgnoreCase then
+    begin
+      C.setStrength(1);           // SECONDARY: letters and accents, not their case
+      TextCollator := C;
+    end
+    else
+    begin
+      C.setStrength(2);           // TERTIARY: the case too
+      CaseCollator := C;
+    end;
+  end;
+  if Length(S1) = 0 then A := '' else A := S1;
+  if Length(S2) = 0 then B := '' else B := S2;
+  Result := C.compare(A, B);
+  if Result < 0 then Result := -1 else if Result > 0 then Result := 1;
+end;
+
+function AnsiUpperCase(const S: string): string;
+begin
+  if Length(S) = 0 then Result := '' else Result := JString(S).toUpperCase;
+end;
+
+function AnsiLowerCase(const S: string): string;
+begin
+  if Length(S) = 0 then Result := '' else Result := JString(S).toLowerCase;
+end;
+
+function AnsiCompareStr(const S1, S2: string): Integer;
+begin
+  Result := Collate(False, S1, S2);
+end;
+
+function AnsiSameStr(const S1, S2: string): Boolean;
+begin
+  Result := AnsiCompareStr(S1, S2) = 0;
+end;
+
+function AnsiCompareText(const S1, S2: string): Integer;
+begin
+  Result := Collate(True, S1, S2);
+end;
+
+function AnsiSameText(const S1, S2: string): Boolean;
+begin
+  Result := AnsiCompareText(S1, S2) = 0;
+end;
+
+function AnsiCompareFileName(const S1, S2: string): Integer;
+begin
+  Result := AnsiCompareStr(S1, S2);
+end;
+
+function AnsiLowerCaseFileName(const S: string): string;
+begin
+  Result := AnsiLowerCase(S);
+end;
+
+function AnsiUpperCaseFileName(const S: string): string;
+begin
+  Result := AnsiUpperCase(S);
+end;
+
+function AnsiPos(const Substr, S: string): Integer;
+begin
+  Result := Pos(Substr, S);
+end;
+
+function AnsiQuotedStr(const S: string; Quote: Char): string;
+var
+  B: JStringBuilder;
+  I: Integer;
+begin
+  B := JStringBuilder.Create;
+  B.append(Quote);
+  for I := 1 to Length(S) do
+  begin
+    if S[I] = Quote then B.append(Quote);
+    B.append(S[I]);
+  end;
+  B.append(Quote);
+  Result := B.toString;
+end;
+
+{ as Delphi 7's: the text between the quote at Src and the one that ends it, a doubled quote inside one quote, Src
+  after it; '' when Src is not at a quote. Without an end the text up to its last character but one }
+function AnsiExtractQuotedStr(var Src: PChar; Quote: Char): string;
+var
+  B: JStringBuilder;
+begin
+  Result := '';
+  if (Src = nil) or (Src^ <> Quote) then Exit;
+  Inc(Src);
+  B := JStringBuilder.Create;
+  while Src^ <> #0 do
+  begin
+    if Src^ = Quote then
+    begin
+      Inc(Src);
+      if Src^ <> Quote then
+      begin
+        Result := B.toString;
+        Exit;
+      end;
+    end;
+    B.append(Src^);
+    Inc(Src);
+  end;
+  if B.length > 0 then B.setLength(B.length - 1);
+  Result := B.toString;
+end;
+
+function AnsiDequotedStr(const S: string; AQuote: Char): string;
+var
+  P: PChar;
+begin
+  P := PChar(S);
+  Result := AnsiExtractQuotedStr(P, AQuote);
+  if Result = '' then Result := S;
+end;
+
+function AnsiLastChar(const S: string): PChar;
+begin
+  if Length(S) = 0 then Result := nil else Result := @S[Length(S)];
 end;
 
 function CompareStr(const S1, S2: string): Integer;
@@ -411,16 +617,8 @@ begin
 end;
 
 function QuotedStr(const S: string): string;
-var
-  I: Integer;
 begin
-  Result := '''';
-  for I := 1 to Length(S) do
-  begin
-    if S[I] = '''' then Result := Result + '''';
-    Result := Result + S[I];
-  end;
-  Result := Result + '''';
+  Result := AnsiQuotedStr(S, '''');
 end;
 
 function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags): string;
@@ -436,8 +634,8 @@ begin
   end;
   if rfIgnoreCase in Flags then
   begin
-    Src := UpperCase(S);
-    Pat := UpperCase(OldPattern);
+    Src := AnsiUpperCase(S);
+    Pat := AnsiUpperCase(OldPattern);
   end
   else
   begin
@@ -508,12 +706,27 @@ begin
   end;
 end;
 
+{ Value not a number or an infinity: True, S Delphi 7's text of it - NAN, INF, -INF (a NaN is unequal to itself, an
+  infinity's difference with itself a NaN) }
+function SpecialFloat(Value: Double; out S: string): Boolean;
+begin
+  Result := True;
+  if Value <> Value then S := 'NAN'
+  else if Value - Value <> 0 then
+  begin
+    if Value > 0 then S := 'INF' else S := '-INF';
+  end
+  else
+    Result := False;
+end;
+
 { Value with Digits decimals, rounded half away from zero; Thousands: separators in the whole part }
 function FixedStr(Value: Double; Digits: Integer; Thousands: Boolean): string;
 var
   P, I: Integer;
   Whole, Fraction, Sign: string;
 begin
+  if SpecialFloat(Value, Result) then Exit;
   Result := JBigDecimal.valueOf(Value).setScale(Digits, 4).toPlainString;
   Sign := '';
   if (Result <> '') and (Result[1] = '-') then
@@ -546,6 +759,7 @@ var
   M: Double;
   Mant, ES: string;
 begin
+  if SpecialFloat(Value, Result) then Exit;
   E := 0;
   M := Abs(Value);
   if M <> 0 then
@@ -575,6 +789,7 @@ function GeneralStr(Value: Double): string;
 var
   P: Integer;
 begin
+  if SpecialFloat(Value, Result) then Exit;
   if (Value = 0) or ((Abs(Value) >= 1E-5) and (Abs(Value) < 1E15)) then
     Result := JBigDecimal.valueOf(Value).stripTrailingZeros.toPlainString
   else
@@ -607,6 +822,7 @@ var
   Thousands, AfterPoint: Boolean;
   Prefix, Suffix, Pattern, Whole, Fraction: string;
 begin
+  if SpecialFloat(Value, Result) then Exit;
   First := 0;
   Last := 0;
   for I := 1 to Length(Fmt) do
@@ -1152,12 +1368,6 @@ begin
   Result := Dest;
 end;
 
-{ a character in upper case as StrIComp compares it: ASCII's letters }
-function UpChar(C: Char): Char;
-begin
-  if (C >= 'a') and (C <= 'z') then Result := Chr(Ord(C) - 32) else Result := C;
-end;
-
 { up to MaxLen characters of two PChars compared, in upper case when IgnoreCase }
 function CompareChars(Str1, Str2: PChar; MaxLen: Integer; IgnoreCase: Boolean): Integer;
 var
@@ -1177,6 +1387,80 @@ end;
 function StrComp(const Str1, Str2: PChar): Integer;
 begin
   Result := CompareChars(Str1, Str2, MaxInt, False);
+end;
+
+{ up to MaxLen characters of a PChar (-1: all) as a string }
+function PCharText(P: PChar; MaxLen: Integer): string;
+begin
+  Result := StrPas(P);
+  if (MaxLen >= 0) and (Length(Result) > MaxLen) then Result := Copy(Result, 1, MaxLen);
+end;
+
+function AnsiStrComp(S1, S2: PChar): Integer;
+begin
+  Result := AnsiCompareStr(PCharText(S1, -1), PCharText(S2, -1));
+end;
+
+function AnsiStrIComp(S1, S2: PChar): Integer;
+begin
+  Result := AnsiCompareText(PCharText(S1, -1), PCharText(S2, -1));
+end;
+
+function AnsiStrLComp(S1, S2: PChar; MaxLen: Cardinal): Integer;
+begin
+  Result := AnsiCompareStr(PCharText(S1, MaxLen), PCharText(S2, MaxLen));
+end;
+
+function AnsiStrLIComp(S1, S2: PChar; MaxLen: Cardinal): Integer;
+begin
+  Result := AnsiCompareText(PCharText(S1, MaxLen), PCharText(S2, MaxLen));
+end;
+
+{ each character of Str in the locale's upper or lower case (the first of a case that is longer: German's sharp s) }
+function AnsiStrCase(Str: PChar; Upper: Boolean): PChar;
+var
+  P: PChar;
+  S: string;
+begin
+  Result := Str;
+  P := Str;
+  while P^ <> #0 do
+  begin
+    if Upper then S := AnsiUpperCase(P^) else S := AnsiLowerCase(P^);
+    P^ := S[1];
+    Inc(P);
+  end;
+end;
+
+function AnsiStrLower(Str: PChar): PChar;
+begin
+  Result := AnsiStrCase(Str, False);
+end;
+
+function AnsiStrUpper(Str: PChar): PChar;
+begin
+  Result := AnsiStrCase(Str, True);
+end;
+
+function AnsiStrLastChar(P: PChar): PChar;
+begin
+  Result := StrEnd(P);
+  if Result <> P then Dec(Result);
+end;
+
+function AnsiStrPos(Str, SubStr: PChar): PChar;
+begin
+  Result := StrPos(Str, SubStr);
+end;
+
+function AnsiStrScan(Str: PChar; Chr: Char): PChar;
+begin
+  Result := StrScan(Str, Chr);
+end;
+
+function AnsiStrRScan(Str: PChar; Chr: Char): PChar;
+begin
+  Result := StrRScan(Str, Chr);
 end;
 
 function StrIComp(const Str1, Str2: PChar): Integer;

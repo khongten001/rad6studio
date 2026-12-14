@@ -1,12 +1,12 @@
 <#
-  Builds the Android demo, AndroidDemo.apk, with RAD Studio's command-line build (cb6build.exe, which RAD Studio's Setup
-  installs into Delphi 6's Bin): AndroidDemo.dof names Android as the target platform, so RAD Studio's own compiler makes
-  the package, signed by RAD Studio's debug key. With -Run it is installed on the device adb reaches - a phone with USB
-  debugging on, or an emulator - and started.
+  Builds the Android demos of AndroidDemos.bpg with RAD Studio's command-line build (cb6build.exe, which RAD Studio's
+  Setup installs into C++Builder 6's Bin): each program's .dof names Android as its target platform, so RAD Studio's own
+  compiler makes its package, signed by RAD Studio's debug key. With -Run <folder> one of them is installed on the device
+  adb reaches - a phone with USB debugging on, or an emulator - and started.
 
-  Usage:  .\build.ps1 [-Run]
+  Usage:  .\build.ps1 [-Run Controls|ComCtrls|Canvas|Threads|Forms|Scrolling|MoreControls|Sockets|Device]
 #>
-param([switch]$Run)
+param([ValidateSet('', 'Controls', 'ComCtrls', 'Canvas', 'Threads', 'Forms', 'Scrolling', 'MoreControls', 'Sockets', 'Device')][string]$Run = '')
 $ErrorActionPreference = 'Stop'
 $cb6build = (Get-Command cb6build.exe -ErrorAction SilentlyContinue).Source
 if (-not $cb6build) {
@@ -16,16 +16,15 @@ if (-not $cb6build) {
     if ($p -and $p.RootDir -and (Test-Path (Join-Path $p.RootDir 'Bin\cb6build.exe'))) { $cb6build = Join-Path $p.RootDir 'Bin\cb6build.exe'; break }
   }
 }
-if (-not $cb6build) { throw 'no cb6build.exe (RAD Studio installs it into Delphi 6''s Bin)' }
-& $cb6build (Join-Path $PSScriptRoot 'AndroidDemo.dpr')
+if (-not $cb6build) { throw 'no cb6build.exe (RAD Studio installs it into C++Builder 6''s Bin)' }
+& $cb6build (Join-Path $PSScriptRoot 'AndroidDemos.bpg')
 if ($LASTEXITCODE -ne 0) { throw "cb6build failed ($LASTEXITCODE)" }
-$apk = Join-Path $PSScriptRoot 'AndroidDemo.apk'
-"built $apk"
 if ($Run) {
+  $apk = Join-Path $PSScriptRoot "$Run\${Run}Demo.apk"
   $adb = (Get-Command adb.exe -ErrorAction SilentlyContinue).Source
   if (-not $adb) { $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe' }
   if (-not (Test-Path $adb)) { throw 'no adb.exe: install Android''s platform tools' }
   & $adb install -r $apk
   if ($LASTEXITCODE -ne 0) { throw "adb install failed ($LASTEXITCODE)" }
-  & $adb shell am start -n 'org.rad6studio.androiddemo/.Main'
+  & $adb shell am start -n "org.rad6studio.demos.$($Run.ToLower())/.Main"
 }

@@ -1536,7 +1536,7 @@ object ProjOptionsFrame: TProjOptionsFrame
         Left = 9
         Top = 9
         Width = 620
-        Height = 165
+        Height = 194
         Caption = ' Package '
         TabOrder = 0
         object lblAndroidPackage: TLabel
@@ -1587,6 +1587,14 @@ object ProjOptionsFrame: TProjOptionsFrame
           Caption = 'Tar&get SDK:'
           FocusControl = edAndroidTargetSdk
         end
+        object lblAndroidTheme: TLabel
+          Left = 9
+          Top = 139
+          Width = 40
+          Height = 15
+          Caption = '&Theme:'
+          FocusControl = cbAndroidTheme
+        end
         object edAndroidPackage: TEdit
           Left = 138
           Top = 20
@@ -1629,28 +1637,41 @@ object ProjOptionsFrame: TProjOptionsFrame
           Height = 23
           TabOrder = 5
         end
+        object cbAndroidTheme: TComboBox
+          Left = 138
+          Top = 136
+          Width = 142
+          Height = 23
+          Style = csDropDownList
+          ItemHeight = 15
+          TabOrder = 6
+          Items.Strings = (
+            'Follow the device'
+            'Light'
+            'Dark')
+        end
         object chkAndroidDebuggable: TCheckBox
           Left = 138
-          Top = 138
+          Top = 167
           Width = 473
           Height = 19
           Caption = '&Debuggable (a debugger may attach to the program; off for a release)'
-          TabOrder = 6
+          TabOrder = 7
         end
       end
       object anGroupBox2: TGroupBox
         Left = 9
-        Top = 180
+        Top = 209
         Width = 620
-        Height = 111
+        Height = 82
         Caption = ' Permissions (one a line: android.permission.INTERNET ...) '
         TabOrder = 1
         object mmAndroidPermissions: TMemo
           Left = 9
           Top = 20
           Width = 602
-          Height = 81
-          ScrollBars = ssBoth
+          Height = 52
+          ScrollBars = ssVertical
           TabOrder = 0
           WordWrap = False
         end
@@ -1659,7 +1680,7 @@ object ProjOptionsFrame: TProjOptionsFrame
         Left = 9
         Top = 297
         Width = 620
-        Height = 92
+        Height = 115
         Caption = ' Signing '
         TabOrder = 2
         object lblAndroidKeystore: TLabel
@@ -1696,6 +1717,14 @@ object ProjOptionsFrame: TProjOptionsFrame
           Height = 26
           Action = aBrowseKeystore
           TabOrder = 1
+        end
+        object chkAndroidBundle: TCheckBox
+          Left = 138
+          Top = 88
+          Width = 473
+          Height = 19
+          Caption = 'Also write an App &Bundle (.aab) for Google Play, signed with the same key'
+          TabOrder = 2
         end
       end
     end

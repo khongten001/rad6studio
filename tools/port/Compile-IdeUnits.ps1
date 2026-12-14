@@ -54,7 +54,12 @@ if ($Only.Count -gt 0) {
 $dirs = New-Object System.Collections.Generic.List[string]
 $dirs.Add($OutDir)
 $dirs.Add($SourceDir)
-foreach ($d in (Get-ChildItem -LiteralPath $SourceDir -Recurse -Directory)) { $dirs.Add($d.FullName) }
+foreach ($d in (Get-ChildItem -LiteralPath $SourceDir -Recurse -Directory)) {
+  # android\rtl is the Android compiler's input, not the IDE's: its units shadow
+  # SysUtils and the rest with Android's own, and `{$JAVA}` is no dcc32 directive
+  if ($d.FullName -like '*\android\rtl') { continue }
+  $dirs.Add($d.FullName)
+}
 $dirs.Add($lib)
 $unitPath = ($dirs | Select-Object -Unique) -join ';'
 

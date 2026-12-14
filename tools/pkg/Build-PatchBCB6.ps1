@@ -97,12 +97,15 @@ foreach ($hpp in Get-ChildItem -LiteralPath (Join-Path $LibDir 'hpp') -Filter '*
   $files["Include\vcl\$($hpp.Name)"] = $hpp.FullName
 }
 
-# the sources the patch changes or adds
+# the sources the patch changes or adds: the unit sources and their resources, never the compiler's own
+# output (.obj, .hpp) that a build in the tree leaves beside them
 foreach ($src in Get-ChildItem -LiteralPath $SourceTree -File) {
+  if ($src.Extension -notin '.pas', '.inc', '.dpr', '.dpk', '.res', '.rc', '.manifest', '.dfm', '.txt') { continue }
   $files["Source\vcl\$($src.Name)"] = $src.FullName
 }
 
 # --- write or check ---------------------------------------------------------
+if (-not $Check) { $filesDir = Join-Path $OutDir 'Files'; if (Test-Path -LiteralPath $filesDir) { Remove-Item -LiteralPath $filesDir -Recurse -Force } }
 $stale = 0
 $lines = New-Object System.Collections.Generic.List[string]
 foreach ($target in $files.Keys) {

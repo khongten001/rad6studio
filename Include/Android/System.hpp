@@ -40,6 +40,7 @@ class JCharSequence
   int length();
   char charAt(int Index);
   String toString();
+  JCharSequence subSequence(int Start, int Stop);
 };
 
 // $JAVA java/lang/String
@@ -128,6 +129,58 @@ class JLog : public JObject
   static int i(String Tag, String Msg);
   static int e(String Tag, String Msg);
   static int e(String Tag, String Msg, JThrowable Tr);
+};
+
+// $JAVA java/lang/Runnable
+class JRunnable
+{
+  public:
+  void run();
+};
+
+// $JAVA java/lang/Thread
+class JThread : public JObject
+{
+  public:
+  JThread(JRunnable Target);
+  static JThread currentThread();
+  static void sleep(__int64 Millis);
+  __int64 getId();
+  void start();
+  void join(__int64 Millis);
+  bool isAlive();
+  void setPriority(int Priority);
+  int getPriority();
+};
+
+// $JAVA java/util/concurrent/locks/Condition
+class JCondition
+{
+  public:
+  void await();
+  __int64 awaitNanos(__int64 Nanos);
+  void signal();
+  void signalAll();
+};
+
+// $JAVA java/util/concurrent/locks/ReentrantLock
+class JReentrantLock : public JObject
+{
+  public:
+  JReentrantLock();
+  void lock();
+  void unlock();
+  bool tryLock();
+  JCondition newCondition();
+};
+
+// $JAVA java/util/concurrent/atomic/AtomicBoolean
+class JAtomicBoolean : public JObject
+{
+  public:
+  JAtomicBoolean();
+  bool get();
+  bool getAndSet(bool Value);
 };
 
 // $JAVA java/lang/Integer
@@ -305,6 +358,8 @@ class TObject : public JObject
   TObject();
   virtual ~TObject();
   void Free();
+  virtual void AfterConstruction();
+  virtual void BeforeDestruction();
   String ClassName();
   JClass ClassType();
   bool InheritsFrom(JClass AClass);
@@ -439,13 +494,20 @@ class TOptionsMenuHook : public TObject
 extern TOptionsMenuHook OptionsMenuHook;
 bool _OptionsMenu(JObject Menu);
 bool _OptionsItem(JObject Item);
+bool _KeyEvent(JObject E);
 void _SetActivity(JObject A);
 JObject _Activity();
+void _ActivityEvent(int Event);
+void _ActivityResult(int RequestCode, int ResultCode, JObject Data);
+void _PermissionsResult(int RequestCode, JObject Permissions, JObject Grants);
+void _SetThemeMode(int Mode);
 void _Write(const String &S);
 void _Writeln(const String &S);
 String _Output();
 void _SetHasContent();
 bool _HasContent();
+bool _Started();
+void _Reattach();
 void _Unhandled(JThrowable E);
 void _Halt();
 String _StrCat(const String &A, const String &B);
@@ -512,9 +574,22 @@ class TVarDate : public TObject
   double Value;
 };
 
+const ActivityStart = 1;
+const ActivityResume = 2;
+const ActivityPause = 3;
+const ActivityStop = 4;
+const ActivityConfigChanged = 5;
 extern void (__closure *)() VarErrorHook;
 extern void (__closure *)() FloatTextHook;
 extern void (__closure *)() DateTextHook;
+extern void (__closure *)() ReattachHook;
+extern void (__closure *)() KeyEventHook;
+extern void (__closure *)() ActivityEventHook;
+extern void (__closure *)() ActivityResultHook;
+extern void (__closure *)() PermissionsResultHook;
+extern int ThemeMode;
+extern unsigned MainThreadID;
+extern bool IsMultiThread;
 JObject _VarDate(double D);
 JObject _VarNull();
 int _VarType(JObject V);
@@ -548,7 +623,7 @@ int _PtrDiff(TPtr P, TPtr Q);
 int _PtrCmp(JObject P, JObject Q);
 void * _StrToPChar(const String &S);
 String _PCharToStr(void * P);
-extern int InOutRes;
+String _PtrArrayStr(void * P);
 extern void (__closure *)() FileNameHook;
 extern void (__closure *)() IOErrorHook;
 void AssignFile(file F, const String &Name);

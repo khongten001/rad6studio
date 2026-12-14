@@ -21,30 +21,41 @@ unit StdCtrls;
 interface
 
 uses
-  Types, Classes, Graphics, Controls, AndroidApi, SysUtils;
+  Types, Classes, Graphics, Controls, Forms, AndroidApi, SysUtils;
 
 type
-  TMarkKind = (mkCheck, mkRadio, mkArrow);
+  { the marks: a check box's, a radio button's; Material's triangles - a combo box's drop-down arrow (mkArrow, down),
+    an up-down control's -; Material's icons for a bitmap button's kind (a tick, two ticks, a cross, a question mark, a
+    circular arrow, a skip arrow); a bitmap of the program's (a glyph) }
+  TMarkKind = (mkCheck, mkGrayed, mkRadio, mkArrow, mkArrowUp, mkArrowLeft, mkArrowRight, mkTick, mkTicks, mkCross,
+    mkQuestion, mkRetry, mkSkip, mkBitmap);
+  TCheckBoxState = (cbUnchecked, cbChecked, cbGrayed);
+  TScrollStyle = (ssNone, ssHorizontal, ssVertical, ssBoth);
 
-  { a check box's or radio button's mark, or a combo box's drop-down arrow, as Material 3 draws it, in its bounds }
+  { a mark as Material 3 draws it, in its bounds (a square in their middle; mkBitmap fills them) }
   TMarkDrawable = class(JDrawable)
   public
     Kind: TMarkKind;
     Checked: Boolean;
-    Accent: Integer;          // a checked mark's colour, the arrow's
+    Accent: Integer;          // a checked mark's colour, an arrow's, an icon's; mkBitmap: its alpha
     Border: Integer;          // an unchecked mark's frame
     Tick: Integer;            // the check box's tick
+    Bitmap: JBitmap;          // mkBitmap's
     procedure draw(Canvas: JCanvas); override;
     procedure setAlpha(Alpha: Integer); override;
     procedure setColorFilter(Filter: JColorFilter); override;
     function getOpacity: Integer; override;
   end;
 
-  { a control that shows text: its caption or text in its font }
+  { a control that shows text: its caption or text in its font; a caption's & marks its shortcut key and is not shown
+    ('&&' shows one), as Windows draws it }
   TTextControl = class(TControl)
   protected
     FGravity: Integer;
+    FKeepAmps: Boolean;            // ShowAccelChar off: the caption's & shown
     function TextOf: string; virtual;
+    function GetShowAccelChar: Boolean;
+    procedure SetShowAccelChar(Value: Boolean);
     procedure UpdateView; override;
   end;
 
@@ -62,45 +73,77 @@ type
       font, measured there, is not -; WordWrap, its lines broken at its width }
     property AutoSize: Boolean read FAutoSize write SetAutoSize;
     property WordWrap: Boolean read FWordWrap write SetWordWrap;
+    { the caption's & a shortcut's mark (True, as the VCL's), or shown as it is }
+    property ShowAccelChar: Boolean read GetShowAccelChar write SetShowAccelChar;
   end;
 
+  { as the VCL's: a click sets its form's ModalResult to the button's first (a modal form then closes); Enter clicks
+    the form's Default button, Esc its Cancel button }
   TButton = class(TTextControl)
+  private
+    FModalResult: TModalResult;
+    FDefault, FCancel: Boolean;
+    procedure SetModalResult(Value: TModalResult);
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure UpdateView; override;
+    function NeedsClicks: Boolean; override;
+    function DialogKey(Key: Word): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
+    procedure Click; override;
+    property ModalResult: TModalResult read FModalResult write SetModalResult;
+    property Default: Boolean read FDefault write FDefault;
+    property Cancel: Boolean read FCancel write FCancel;
   end;
 
-  TCustomEdit = class(TTextControl)
+  { an edit or a memo: OnChange when its text changes - typed or set -; its typed characters, from either keyboard, to
+    OnKeyPress, which may change them or take them (#0) }
+  TCustomEdit = class(TTextControl, JTextWatcher, JInputFilter)
   private
     FText: string;
+    FQuiet: Boolean;               // the program sets the view's text: no OnKeyPress
+    FOnChange: TNotifyEvent;
     function GetText: string;
     procedure SetText(const Value: string);
   protected
     function TextOf: string; override;
     function EditView(Ctx: JContext; SingleLine: Boolean): JView;
     procedure UpdateView; override;
+    procedure Change; virtual;
+    function TakesText: Boolean; override;
+    procedure TextKey(Key: Word; Ch: Char); override;
   public
     constructor Create(AOwner: TComponent); override;
+    procedure beforeTextChanged(S: JCharSequence; Start, Count, After: Integer);
+    procedure onTextChanged(S: JCharSequence; Start, Before, Count: Integer);
+    procedure afterTextChanged(S: JEditable);
+    function filter(Source: JCharSequence; Start, Stop: Integer; Dest: JSpanned; DStart, DEnd: Integer): JCharSequence;
     property Text: string read GetText write SetText;
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
   TEdit = class(TCustomEdit)
   protected
     function CreateView(Ctx: JContext): JView; override;
+    { Enter stays in the edit, as in Windows' edit of one line: no focus moved, no action of the keyboard }
+    function DoKeyEvent(E: JKeyEvent): Boolean; override;
   end;
 
   TMemo = class(TCustomEdit)
   private
     FLines: TStrings;
+    FWantReturns: Boolean;
     procedure LinesChanged(Sender: TObject);
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure UpdateView; override;
+    function WantsKey(Key: Word): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
     property Lines: TStrings read FLines;
+    { Enter a new line (True, as the VCL's), else the form's Default button's }
+    property WantReturns: Boolean read FWantReturns write FWantReturns;
   end;
 
   { a check box or a radio button: Material's mark at the designer's place and size, the text beside it }
@@ -156,12 +199,14 @@ type
 
   TListBox = class;
 
-  { a row's tap, to its list }
-  TListRow = class(TObject, JOnClickListener)
+  { a row's tap, to its list, with where it was touched (a check list box's mark or text) }
+  TListRow = class(TObject, JOnClickListener, JOnTouchListener)
   public
     List: TListBox;
     Index: Integer;
+    DownX: Single;
     procedure onClick(V: JView);
+    function onTouch(V: JView; E: JMotionEvent): Boolean;
   end;
 
   TListBox = class(TCustomListControl)
@@ -173,17 +218,33 @@ type
     function CreateView(Ctx: JContext): JView; override;
     function NeedsClicks: Boolean; override;
     procedure ShowItems; override;
+    { item I's row, H screen pixels tall: its text in the font, the chosen one in Material's colours of a selection }
+    function MakeRow(I, H: Integer): JTextView; virtual;
+    { row I tapped X screen pixels from its left: it is chosen }
+    procedure RowTapped(I: Integer; X: Single); virtual;
   public
     constructor Create(AOwner: TComponent); override;
     property ItemHeight: Integer read FItemHeight write SetItemHeight;
   end;
 
+  { an outlined field with a text at its left and Material's drop-down arrow at its right: a combo box's, a date and
+    time picker's }
+  TArrowField = class
+  public
+    Shown: JTextView;
+    Arrow: JView;
+    Mark: TMarkDrawable;
+    { the field's views }
+    function Make(Ctx: JContext): JView;
+    { the frame in Control's state (a ripple when pressed), Text in its font 3 px in, the arrow in the ArrowWidth at its
+      right }
+    procedure Show(Control: TControl; const Text: string);
+  end;
+
   TComboBox = class(TCustomListControl, JOnMenuItemClickListener)
   private
     FText: string;
-    FShown: JTextView;
-    FArrow: JView;
-    FArrowMark: TMarkDrawable;
+    FField: TArrowField;
     function GetText: string;
     procedure SetText(const Value: string);
   protected
@@ -207,32 +268,46 @@ type
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure UpdateView; override;
+    { the VCL's: under the caption's line, 2 px inside the frame }
+    procedure AdjustClientRect(var Rect: TRect); override;
   public
     constructor Create(AOwner: TComponent); override;
   end;
 
 const
-  { the designer's geometry, in form pixels: a check box's or radio button's mark, the gap to its text; the corners of a
-    field; a combo box's arrow at its right }
+  { the designer's geometry, in form pixels: a check box's or radio button's mark, the gap to its text; a combo box's
+    arrow at its right (the corners of a field: Controls' FieldRadius) }
   MarkSize = 13;
   MarkGap = 2;
-  FieldRadius = 4;
   ArrowWidth = 18;
 
 { Android's minimum size and padding off: the view as large as the form says }
 procedure CompactView(V: JTextView);
-{ a rounded box in Control's scale: Fill (0: none), a frame of Stroke's colour (0: none) StrokeWidth form pixels wide,
-  corners of Radius form pixels }
-function RoundBox(Control: TControl; Fill, Stroke: Integer; StrokeWidth, Radius: Single): JGradientDrawable;
-{ D shown with a ripple of Ripple's colour when pressed }
-function Pressable(D: JDrawable; Ripple: Integer): JDrawable;
+
 { a field's outlined frame in Control's state: Material's outline, 2 px of the primary colour while it has the focus, faded
   while it is disabled; filled with Fill }
 function FieldFrame(Control: TControl; Fill: Integer): JDrawable;
 
 implementation
 
+uses
+  Menus;
+
 { ---- TMarkDrawable ---- }
+
+{ a path's line through Points - x, y pairs of a box of 24 at X, Y, S wide -, joined from the first }
+procedure Poly(Path: JPath; X, Y, S: Single; const Points: array of Single);
+var
+  I: Integer;
+begin
+  Path.moveTo(X + S * Points[0] / 24, Y + S * Points[1] / 24);
+  I := 2;
+  while I < High(Points) do
+  begin
+    Path.lineTo(X + S * Points[I] / 24, Y + S * Points[I + 1] / 24);
+    Inc(I, 2);
+  end;
+end;
 
 procedure TMarkDrawable.draw(Canvas: JCanvas);
 var
@@ -273,6 +348,17 @@ begin
         P.setStrokeWidth(S * 2 / 18);
         Canvas.drawRoundRect(X + S / 18, Y + S / 18, X + S - S / 18, Y + S - S / 18, S * 2 / 18, S * 2 / 18, P);
       end;
+    mkGrayed:
+      begin
+        { Material's indeterminate check box: the filled box with a dash }
+        P.setColor(Accent);
+        Canvas.drawRoundRect(X, Y, X + S, Y + S, S * 2 / 18, S * 2 / 18, P);
+        P.setColor(Tick);
+        P.setStyle(JPaintStyle.valueOf('STROKE'));
+        P.setStrokeWidth(S * 2 / 18);
+        P.setStrokeCap(JPaintCap.valueOf('ROUND'));
+        Canvas.drawLine(X + S * 0.28, Y + S / 2, X + S * 0.72, Y + S / 2, P);
+      end;
     mkRadio:
       begin
         { a ring - Material's 20 dp at the mark's size - and its dot when checked }
@@ -286,15 +372,68 @@ begin
           Canvas.drawCircle(X + S / 2, Y + S / 2, S * 5 / 20, P);
         end;
       end;
-    mkArrow:
+    mkArrow, mkArrowUp, mkArrowLeft, mkArrowRight:
       begin
-        { Material's drop-down arrow: a triangle 10 x 5 of 24 }
+        { Material's drop-down arrow: a triangle 10 x 5 of 24, turned for the other directions }
         P.setColor(Accent);
         Path := JPath.Create;
-        Path.moveTo(X + S * 7 / 24, Y + S * 10 / 24);
-        Path.lineTo(X + S * 17 / 24, Y + S * 10 / 24);
-        Path.lineTo(X + S / 2, Y + S * 15 / 24);
+        case Kind of
+          mkArrow: Poly(Path, X, Y, S, [7, 10, 17, 10, 12, 15]);
+          mkArrowUp: Poly(Path, X, Y, S, [7, 14, 17, 14, 12, 9]);
+          mkArrowLeft: Poly(Path, X, Y, S, [14, 7, 14, 17, 9, 12]);
+        else
+          Poly(Path, X, Y, S, [10, 7, 10, 17, 15, 12]);
+        end;
         Canvas.drawPath(Path, P);
+      end;
+    mkTick, mkTicks, mkCross, mkRetry, mkSkip:
+      begin
+        { Material's icons of 24, their strokes 2 wide with round ends }
+        P.setColor(Accent);
+        P.setStyle(JPaintStyle.valueOf('STROKE'));
+        P.setStrokeWidth(S * 2 / 24);
+        P.setStrokeCap(JPaintCap.valueOf('ROUND'));
+        P.setStrokeJoin(JPaintJoin.valueOf('ROUND'));
+        Path := JPath.Create;
+        case Kind of
+          mkTick: Poly(Path, X, Y, S, [5, 12.5, 9.5, 17, 19, 7.5]);
+          mkTicks:
+            begin
+              Poly(Path, X, Y, S, [1.5, 12.5, 6, 17, 15.5, 7.5]);
+              Poly(Path, X, Y, S, [10.5, 16, 11.5, 17, 21, 7.5]);
+            end;
+          mkCross:
+            begin
+              Poly(Path, X, Y, S, [6.5, 6.5, 17.5, 17.5]);
+              Poly(Path, X, Y, S, [17.5, 6.5, 6.5, 17.5]);
+            end;
+          mkRetry:
+            begin
+              Path.arcTo(X + S * 5 / 24, Y + S * 5 / 24, X + S * 19 / 24, Y + S * 19 / 24, -60, 300, True);
+              Poly(Path, X, Y, S, [16, 3.5, 15.5, 6.9, 19, 7.5]);
+            end;
+        else
+          begin
+            Poly(Path, X, Y, S, [4, 12, 16, 12]);
+            Poly(Path, X, Y, S, [11.5, 7.5, 16, 12, 11.5, 16.5]);
+            Poly(Path, X, Y, S, [19.5, 6.5, 19.5, 17.5]);
+          end;
+        end;
+        Canvas.drawPath(Path, P);
+      end;
+    mkQuestion:
+      begin
+        P.setColor(Accent);
+        P.setTextSize(S * 20 / 24);
+        P.setFakeBoldText(True);
+        Canvas.drawText('?', X + (S - P.measureText('?')) / 2, Y + S * 19 / 24, P);
+      end;
+    mkBitmap:
+      if Bitmap <> nil then
+      begin
+        P.setAlpha((Accent shr 24) and 255);
+        P.setFilterBitmap(True);
+        Canvas.drawBitmap(Bitmap, nil, R, P);
       end;
   end;
 end;
@@ -323,25 +462,6 @@ begin
   V.setPadding(0, 0, 0, 0);
 end;
 
-function RoundBox(Control: TControl; Fill, Stroke: Integer; StrokeWidth, Radius: Single): JGradientDrawable;
-var
-  W: Integer;
-begin
-  Result := JGradientDrawable.Create;
-  Result.setColor(Fill);
-  if Stroke <> 0 then
-  begin
-    W := Round(StrokeWidth * Control.Scale);
-    if W < 1 then W := 1;
-    Result.setStroke(W, Stroke);
-  end;
-  Result.setCornerRadius(Radius * Control.Scale);
-end;
-
-function Pressable(D: JDrawable; Ripple: Integer): JDrawable;
-begin
-  Result := JRippleDrawable.Create(JColorStateList.valueOf(Ripple), D, nil);
-end;
 
 function FieldFrame(Control: TControl; Fill: Integer): JDrawable;
 var
@@ -366,7 +486,18 @@ end;
 
 function TTextControl.TextOf: string;
 begin
-  Result := Caption;
+  if FKeepAmps then Result := Caption else Result := StripHotkey(Caption);
+end;
+
+function TTextControl.GetShowAccelChar: Boolean;
+begin
+  Result := not FKeepAmps;
+end;
+
+procedure TTextControl.SetShowAccelChar(Value: Boolean);
+begin
+  FKeepAmps := not Value;
+  UpdateView;
 end;
 
 procedure TTextControl.UpdateView;
@@ -376,7 +507,9 @@ begin
   inherited UpdateView;
   if View = nil then Exit;
   TV := JTextView(View);
-  TV.setText(TextOf);
+  { a text set again moves an edit's cursor to its start: set only one that differs (a refresh at a new layout - the
+    keyboard shown - left the cursor where a tap had put it otherwise) }
+  if (TV.getText = nil) or (TV.getText.toString <> TextOf) then TV.setText(TextOf);
   ApplyFont(TV);
   TV.setGravity(FGravity);
   TV.setIncludeFontPadding(False);
@@ -420,6 +553,32 @@ constructor TButton.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FGravity := GRAVITY_CENTER;
+end;
+
+procedure TButton.SetModalResult(Value: TModalResult);
+begin
+  FModalResult := Value;
+  if NeedsClicks then WatchClicks;
+end;
+
+function TButton.NeedsClicks: Boolean;
+begin
+  Result := inherited NeedsClicks or (FModalResult <> 0);
+end;
+
+procedure TButton.Click;
+var
+  F: TCustomForm;
+begin
+  F := GetParentForm(Self);
+  if F <> nil then F.ModalResult := FModalResult;
+  inherited Click;
+end;
+
+function TButton.DialogKey(Key: Word): Boolean;
+begin
+  Result := Enabled and Visible and ((Key = 13) and FDefault or (Key = 27) and FCancel);
+  if Result then Click;
 end;
 
 function TButton.CreateView(Ctx: JContext): JView;
@@ -472,33 +631,153 @@ begin
   Result := FText;
 end;
 
+{ as the VCL's: a text set that differs is OnChange's too }
 procedure TCustomEdit.SetText(const Value: string);
 begin
+  if Value = GetText then Exit;
   FText := Value;
   UpdateView;
+  Change;
 end;
 
-{ an EditText, its text as far inside its frame as the designer's: 3 px from the left, a memo's first line 3 px down }
+procedure TCustomEdit.Change;
+begin
+  if Assigned(FOnChange) then FOnChange(Self);
+end;
+
+{ an EditText, its text as far inside its frame as the designer's: 3 px from the left, a memo's first line 3 px down;
+  its changes and typed characters to the control }
 function TCustomEdit.EditView(Ctx: JContext; SingleLine: Boolean): JView;
 var
   E: JEditText;
+  Filters: TInputFilterArray;
 begin
   E := JEditText.Create(Ctx);
   E.setSingleLine(SingleLine);
   CompactView(E);
   if SingleLine then E.setPadding(Px(3), Px(2), Px(3), Px(2)) else E.setPadding(Px(3), Px(3), Px(3), Px(2));
+  SetLength(Filters, 1);
+  Filters[0] := Self;
+  E.setFilters(Filters);
+  E.addTextChangedListener(Self);
   Result := E;
 end;
 
 procedure TCustomEdit.UpdateView;
 begin
-  inherited UpdateView;
+  FQuiet := True;
+  try
+    inherited UpdateView;
+  finally
+    FQuiet := False;
+  end;
   if View <> nil then View.setBackground(FieldFrame(Self, ColorToArgb(Color)));
+end;
+
+function TCustomEdit.TakesText: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TCustomEdit.TextKey(Key: Word; Ch: Char);
+var
+  TV: JTextView;
+  S, E, T: Integer;
+  Typed: string;
+begin
+  if View = nil then Exit;
+  TV := JTextView(View);
+  S := TV.getSelectionStart;
+  E := TV.getSelectionEnd;
+  if S > E then
+  begin
+    T := S;
+    S := E;
+    E := T;
+  end;
+  if S < 0 then
+  begin
+    S := Length(GetText);
+    E := S;
+  end;
+  Typed := '';
+  if Ch >= ' ' then Typed := Ch
+  else if S = E then
+    { nothing selected: the character before the caret (Backspace), after it (Delete) }
+    if Ch = #8 then
+    begin
+      if S = 0 then Exit;
+      Dec(S);
+    end
+    else
+    begin
+      if E >= Length(GetText) then Exit;
+      Inc(E);
+    end;
+  FQuiet := True;
+  try
+    JEditable(TV.getText).replace(S, E, Typed);
+  finally
+    FQuiet := False;
+  end;
+end;
+
+procedure TCustomEdit.beforeTextChanged(S: JCharSequence; Start, Count, After: Integer);
+begin
+end;
+
+procedure TCustomEdit.onTextChanged(S: JCharSequence; Start, Before, Count: Integer);
+begin
+end;
+
+procedure TCustomEdit.afterTextChanged(S: JEditable);
+var
+  T: string;
+begin
+  T := S.toString;
+  if T = FText then Exit;
+  FText := T;
+  Change;
+end;
+
+{ the text Source puts over Dest's DStart .. DEnd: its characters after what it keeps of Dest's (a keyboard's word
+  written again with one more letter: that letter) to OnKeyPress - control characters are their keys' -, the text
+  changed when OnKeyPress changed or took one (nil: as it is) }
+function TCustomEdit.filter(Source: JCharSequence; Start, Stop: Integer; Dest: JSpanned; DStart, DEnd: Integer):
+  JCharSequence;
+var
+  Old, New, Kept: string;
+  P, I: Integer;
+  Ch: Char;
+  Changed: Boolean;
+begin
+  Result := nil;
+  if FQuiet then Exit;
+  New := Source.subSequence(Start, Stop).toString;
+  Old := Dest.subSequence(DStart, DEnd).toString;
+  P := 0;
+  while (P < Length(Old)) and (P < Length(New)) and (Old[P + 1] = New[P + 1]) do Inc(P);
+  Kept := Copy(New, 1, P);
+  Changed := False;
+  for I := P + 1 to Length(New) do
+  begin
+    Ch := New[I];
+    if Ch >= ' ' then DoKeyPress(Ch);
+    if Ch <> New[I] then Changed := True;
+    if Ch <> #0 then Kept := Kept + Ch;
+  end;
+  if Changed then Result := Kept;
 end;
 
 function TEdit.CreateView(Ctx: JContext): JView;
 begin
   Result := EditView(Ctx, True);
+end;
+
+function TEdit.DoKeyEvent(E: JKeyEvent): Boolean;
+begin
+  Result := inherited DoKeyEvent(E);
+  if (E.getKeyCode = 66) or (E.getKeyCode = 160) then Result := True;
 end;
 
 constructor TMemo.Create(AOwner: TComponent);
@@ -507,6 +786,7 @@ begin
   FGravity := GRAVITY_TOP_LEFT;
   FLines := TStringList.Create;
   FLines.OnChange := LinesChanged;
+  FWantReturns := True;
   Width := 185;
   Height := 89;
 end;
@@ -519,6 +799,11 @@ begin
   S := StringReplace(FLines.Text, #13#10, #10, [rfReplaceAll]);
   if (S <> '') and (S[Length(S)] = #10) then Delete(S, Length(S), 1);
   Text := S;
+end;
+
+function TMemo.WantsKey(Key: Word): Boolean;
+begin
+  Result := (Key = 13) and FWantReturns;
 end;
 
 function TMemo.CreateView(Ctx: JContext): JView;
@@ -560,11 +845,21 @@ begin
   Result := B;
 end;
 
-{ the mark MarkSize square at the left, centred on the height, the text MarkGap after it, in the state's colours }
+{ the mark MarkSize square at the left, centred on the height, the text MarkGap after it, in the state's colours. The
+  text's capitals are centred on the mark, as the designer draws them: Android would centre its line - the font's
+  ascent and descent -, which puts Roboto's letters above the middle. So the text lies at the top of the view, a padding
+  above it that brings its baseline to the middle and half the capitals' height below it; the mark, which a padding
+  moves too, is moved back by its bounds }
 procedure TButtonControl.UpdateView;
+var
+  TV: JTextView;
+  P: JTextPaint;
+  Ink: JRect;
+  H, M, Pad, Dy: Integer;
 begin
   inherited UpdateView;
   if View = nil then Exit;
+  TV := JTextView(View);
   JCompoundButton(View).setChecked(FChecked);
   if FMark = nil then Exit;
   FMark.Checked := FChecked;
@@ -580,9 +875,20 @@ begin
     FMark.Border := Faded(ThemeColor(trOnSurface), 38);
     FMark.Tick := ColorToArgb(clWindow);
   end;
-  FMark.setBounds(0, 0, Px(MarkSize), Px(MarkSize));
-  JTextView(View).setCompoundDrawables(FMark, nil, nil, nil);
-  JTextView(View).setCompoundDrawablePadding(Px(MarkSize + MarkGap) - Px(MarkSize));
+  H := Px(Height);
+  M := Px(MarkSize);
+  P := TV.getPaint;
+  Ink := JRect.Create(0, 0, 0, 0);
+  P.getTextBounds('H', 0, 1, Ink);
+  Pad := Round(H / 2 - Ink.top / 2 + P.getFontMetricsInt.ascent);
+  if Pad < 0 then Pad := 0;
+  TV.setGravity(GRAVITY_TOP_LEFT);
+  TV.setPadding(0, Pad, 0, 0);
+  { the drawable is centred in the height under the padding: back to the middle of the whole }
+  Dy := (H - M) div 2 - (Pad + (H - Pad - M) div 2);
+  FMark.setBounds(0, Dy, M, M + Dy);
+  TV.setCompoundDrawables(FMark, nil, nil, nil);
+  TV.setCompoundDrawablePadding(Px(MarkSize + MarkGap) - M);
   FMark.invalidateSelf;
 end;
 
@@ -686,7 +992,34 @@ end;
 
 procedure TListRow.onClick(V: JView);
 begin
-  List.Chosen(Index);
+  List.RowTapped(Index, DownX);
+end;
+
+function TListRow.onTouch(V: JView; E: JMotionEvent): Boolean;
+begin
+  if E.getActionMasked = 0 then DownX := E.getX;
+  Result := False;
+end;
+
+procedure TListBox.RowTapped(I: Integer; X: Single);
+begin
+  Chosen(I);
+end;
+
+function TListBox.MakeRow(I, H: Integer): JTextView;
+begin
+  Result := JTextView.Create(AndroidActivity);
+  Result.setText(Items[I]);
+  ApplyFont(Result);
+  Result.setIncludeFontPadding(False);
+  Result.setSingleLine(True);
+  Result.setGravity(GRAVITY_LEFT_CENTER);
+  Result.setPadding(Px(1), 0, Px(1), 0);
+  if I = ItemIndex then
+  begin
+    Result.setBackgroundColor(ThemeColor(trSecondaryContainer));
+    Result.setTextColor(ThemeColor(trOnSecondaryContainer));
+  end;
 end;
 
 constructor TListBox.Create(AOwner: TComponent);
@@ -734,22 +1067,12 @@ begin
   View.setPadding(Px(1), Px(2), Px(1), Px(1));
   for I := 0 to Items.Count - 1 do
   begin
-    TV := JTextView.Create(AndroidActivity);
-    TV.setText(Items[I]);
-    ApplyFont(TV);
-    TV.setIncludeFontPadding(False);
-    TV.setSingleLine(True);
-    TV.setGravity(GRAVITY_LEFT_CENTER);
-    TV.setPadding(Px(1), 0, Px(1), 0);
-    if I = ItemIndex then
-    begin
-      TV.setBackgroundColor(ThemeColor(trSecondaryContainer));
-      TV.setTextColor(ThemeColor(trOnSecondaryContainer));
-    end;
+    TV := MakeRow(I, H);
     Row := TListRow.Create;
     Row.List := Self;
     Row.Index := I;
     TV.setOnClickListener(Row);
+    TV.setOnTouchListener(Row);
     TV.setLayoutParams(LayoutAt(0, I * H, -1, H));
     FRows.addView(TV);
   end;
@@ -764,23 +1087,47 @@ begin
   Height := 21;
 end;
 
-{ an outlined field with the text at its left and Material's drop-down arrow at its right }
-function TComboBox.CreateView(Ctx: JContext): JView;
+function TArrowField.Make(Ctx: JContext): JView;
 var
   F: JFrameLayout;
 begin
   F := JFrameLayout.Create(Ctx);
-  FShown := JTextView.Create(Ctx);
-  FShown.setSingleLine(True);
-  FShown.setIncludeFontPadding(False);
-  FShown.setGravity(GRAVITY_LEFT_CENTER);
-  F.addView(FShown);
-  FArrow := JView.Create(Ctx);
-  FArrowMark := TMarkDrawable.Create;
-  FArrowMark.Kind := mkArrow;
-  FArrow.setBackground(FArrowMark);
-  F.addView(FArrow);
+  Shown := JTextView.Create(Ctx);
+  Shown.setSingleLine(True);
+  Shown.setIncludeFontPadding(False);
+  Shown.setGravity(GRAVITY_LEFT_CENTER);
+  F.addView(Shown);
+  Arrow := JView.Create(Ctx);
+  Mark := TMarkDrawable.Create;
+  Mark.Kind := mkArrow;
+  Arrow.setBackground(Mark);
+  F.addView(Arrow);
   Result := F;
+end;
+
+procedure TArrowField.Show(Control: TControl; const Text: string);
+var
+  W, H, A: Integer;
+begin
+  if Shown = nil then Exit;
+  Control.View.setBackground(Pressable(FieldFrame(Control, ColorToArgb(Control.Color)), Faded(ThemeColor(trOnSurface), 12)));
+  W := Round(Control.Width * Control.Scale);
+  H := Round(Control.Height * Control.Scale);
+  A := Round(ArrowWidth * Control.Scale);
+  Shown.setText(Text);
+  Control.ApplyFont(Shown);
+  Shown.setPadding(Round(3 * Control.Scale), 0, 0, 0);
+  Shown.setLayoutParams(LayoutAt(0, 0, W - A, H));
+  if Control.Enabled then Mark.Accent := ThemeColor(trOnSurfaceVariant)
+  else Mark.Accent := Faded(ThemeColor(trOnSurface), 38);
+  Mark.invalidateSelf;
+  Arrow.setLayoutParams(LayoutAt(W - A, 0, A, H));
+end;
+
+function TComboBox.CreateView(Ctx: JContext): JView;
+begin
+  FField := TArrowField.Create;
+  Result := FField.Make(Ctx);
 end;
 
 { a tap opens the list }
@@ -791,22 +1138,9 @@ end;
 
 { the frame in the state's colours, the text as the font and the size say, the arrow at the right }
 procedure TComboBox.ShowItems;
-var
-  W, H, A: Integer;
 begin
-  if (View = nil) or (FShown = nil) then Exit;
-  View.setBackground(Pressable(FieldFrame(Self, ColorToArgb(Color)), Faded(ThemeColor(trOnSurface), 12)));
-  W := Px(Width);
-  H := Px(Height);
-  A := Px(ArrowWidth);
-  FShown.setText(Text);
-  ApplyFont(FShown);
-  FShown.setPadding(Px(3), 0, 0, 0);
-  FShown.setLayoutParams(LayoutAt(0, 0, W - A, H));
-  if Enabled then FArrowMark.Accent := ThemeColor(trOnSurfaceVariant)
-  else FArrowMark.Accent := Faded(ThemeColor(trOnSurface), 38);
-  FArrowMark.invalidateSelf;
-  FArrow.setLayoutParams(LayoutAt(W - A, 0, A, H));
+  if (View = nil) or (FField = nil) then Exit;
+  FField.Show(Self, Text);
 end;
 
 procedure TComboBox.Click;
@@ -866,6 +1200,11 @@ begin
   Result := F;
 end;
 
+procedure TGroupBox.AdjustClientRect(var Rect: TRect);
+begin
+  Rect := Types.Rect(Rect.Left + 2, Rect.Top + LineHeight + 2, Rect.Right - 2, Rect.Bottom - 2);
+end;
+
 { the frame from the middle of the caption's line down, the caption 8 px in on the group's colour, which cuts the frame }
 procedure TGroupBox.UpdateView;
 var
@@ -876,7 +1215,7 @@ begin
   Half := LineHeight div 2;
   FFrame.setBackground(RoundBox(Self, 0, ThemeColor(trOutlineVariant), 1, FieldRadius));
   FFrame.setLayoutParams(LayoutAt(0, Px(Half), Px(Width), Px(Height) - Px(Half)));
-  FTitle.setText(Caption);
+  FTitle.setText(StripHotkey(Caption));
   ApplyFont(FTitle);
   FTitle.setIncludeFontPadding(False);
   FTitle.setGravity(GRAVITY_LEFT_CENTER);

@@ -11,7 +11,8 @@
 unit Windows;
 
 { D6 Studio's Windows for Android programs: what Windows-only code names - the points and rectangles of Types under the
-  names Delphi 7's Windows gives them, and the functions of Windows' own that Android has an equivalent for: Sleep,
+  names Delphi 7's Windows gives them, the virtual keys the device's keys come as, and the functions of Windows' own that
+  Android has an equivalent for: Sleep,
   MulDiv, the Interlocked functions, the thread and process ids, OutputDebugString (Android's log, tag D7), the
   performance counter, ZeroMemory and the other memory functions, RGB and the word and colour parts. GetTickCount is
   System's. The rest of the Windows API - windows, messages, GDI, COM - has none on Android. }
@@ -24,9 +25,85 @@ uses
 type
   TPoint = Types.TPoint;
   TRect = Types.TRect;
+  TSize = Types.TSize;
   BOOL = Boolean;
   COLORREF = Cardinal;
+  { a window's handle: a control's Handle (the number Integer(Control) gives); an instance's (ShellExecute's result) }
+  HWND = LongWord;
+  HINST = LongWord;
+  THandle = LongWord;
   TLargeInteger = Int64;
+
+const
+  { Application.MessageBox's buttons and answers (Forms) }
+  MB_OK = 0;
+  MB_OKCANCEL = 1;
+  MB_ABORTRETRYIGNORE = 2;
+  MB_YESNOCANCEL = 3;
+  MB_YESNO = 4;
+  MB_RETRYCANCEL = 5;
+  MB_ICONHAND = $10;
+  MB_ICONQUESTION = $20;
+  MB_ICONEXCLAMATION = $30;
+  MB_ICONASTERISK = $40;
+  MB_ICONWARNING = MB_ICONEXCLAMATION;
+  MB_ICONERROR = MB_ICONHAND;
+  MB_ICONINFORMATION = MB_ICONASTERISK;
+  MB_ICONSTOP = MB_ICONHAND;
+  IDOK = 1;
+  IDCANCEL = 2;
+  IDABORT = 3;
+  IDRETRY = 4;
+  IDIGNORE = 5;
+  IDYES = 6;
+  IDNO = 7;
+  { ShowWindow's and ShellExecute's ShowCmd: Android shows what it opens as it shows it }
+  SW_HIDE = 0;
+  SW_SHOWNORMAL = 1;
+  SW_NORMAL = 1;
+  SW_SHOWMINIMIZED = 2;
+  SW_SHOWMAXIMIZED = 3;
+  SW_MAXIMIZE = 3;
+  SW_SHOW = 5;
+  SW_MINIMIZE = 6;
+  SW_RESTORE = 9;
+  SW_SHOWDEFAULT = 10;
+  { the clipboard's formats (Clipbrd): text only }
+  CF_TEXT = 1;
+  CF_UNICODETEXT = 13;
+  { a wait without a time limit (TEvent.WaitFor of SyncObjs) }
+  INFINITE = Cardinal($FFFFFFFF);
+  { the virtual keys of Windows the device's keys come as (OnKeyDown, OnKeyUp: Controls) }
+  VK_BACK = 8;
+  VK_TAB = 9;
+  VK_RETURN = 13;
+  VK_SHIFT = 16;
+  VK_CONTROL = 17;
+  VK_MENU = 18;
+  VK_ESCAPE = 27;
+  VK_SPACE = 32;
+  VK_PRIOR = 33;
+  VK_NEXT = 34;
+  VK_END = 35;
+  VK_HOME = 36;
+  VK_LEFT = 37;
+  VK_UP = 38;
+  VK_RIGHT = 39;
+  VK_DOWN = 40;
+  VK_INSERT = 45;
+  VK_DELETE = 46;
+  VK_F1 = 112;
+  VK_F2 = 113;
+  VK_F3 = 114;
+  VK_F4 = 115;
+  VK_F5 = 116;
+  VK_F6 = 117;
+  VK_F7 = 118;
+  VK_F8 = 119;
+  VK_F9 = 120;
+  VK_F10 = 121;
+  VK_F11 = 122;
+  VK_F12 = 123;
 
 procedure Sleep(dwMilliseconds: Cardinal);
 { nNumber * nNumerator / nDenominator through 64 bits, rounded half away from zero; -1 for a denominator of 0 }
@@ -56,13 +133,6 @@ function HiWord(L: Cardinal): Word;
 implementation
 
 type
-  {$JAVA 'java/lang/Thread'}
-  JThread = class(JObject)
-  public
-    class function currentThread: JThread;
-    class procedure sleep(Millis: Int64);
-    function getId: Int64;
-  end;
 
   {$JAVA 'android/os/Process'}
   JProcess = class(JObject)
@@ -90,28 +160,40 @@ begin
   else Result := (P + Abs(nDenominator) div 2) div nDenominator;
 end;
 
+var
+  { the Interlocked functions' lock: each reads and writes its variable while no other one does }
+  Interlock: JReentrantLock;
+
+function InterlockedExchangeAdd(var Addend: Integer; Value: Integer): Integer;
+begin
+  Interlock.lock;
+  try
+    Result := Addend;
+    Addend := Addend + Value;
+  finally
+    Interlock.unlock;
+  end;
+end;
+
 function InterlockedIncrement(var Addend: Integer): Integer;
 begin
-  Inc(Addend);
-  Result := Addend;
+  Result := InterlockedExchangeAdd(Addend, 1) + 1;
 end;
 
 function InterlockedDecrement(var Addend: Integer): Integer;
 begin
-  Dec(Addend);
-  Result := Addend;
+  Result := InterlockedExchangeAdd(Addend, -1) - 1;
 end;
 
 function InterlockedExchange(var Target: Integer; Value: Integer): Integer;
 begin
-  Result := Target;
-  Target := Value;
-end;
-
-function InterlockedExchangeAdd(var Addend: Integer; Value: Integer): Integer;
-begin
-  Result := Addend;
-  Addend := Addend + Value;
+  Interlock.lock;
+  try
+    Result := Target;
+    Target := Value;
+  finally
+    Interlock.unlock;
+  end;
 end;
 
 function GetCurrentThreadId: Cardinal;
@@ -202,4 +284,6 @@ begin
   Result := (L shr 16) and $FFFF;
 end;
 
+initialization
+  Interlock := JReentrantLock.Create;
 end.

@@ -1,0 +1,10 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.sockets
+Label=Sockets Demo
+
+[FileVersion]
+Version=6.0
+

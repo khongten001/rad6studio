@@ -121,6 +121,10 @@ function MainWindowRect: TRect;
 procedure AddRecent(const Section, FileName: string; MaxCount: Integer = 10);
 procedure GetRecent(const Section: string; List: TStrings; MaxCount: Integer = 10);
 procedure SetRecent(const Section: string; List: TStrings);
+{ a list as Delphi keeps its history lists: Section with Count and Item0 ... (Ini nil: none); written,
+  the section holds the list alone }
+procedure LoadIniList(Ini: TCustomIniFile; const Section: string; Items: TStrings);
+procedure SaveIniList(Ini: TCustomIniFile; const Section: string; Items: TStrings);
 { Delphi's history lists of the option combo boxes: section "HistoryLists\<Name>" with Count and
   Item0.. (newest first) - in the project's .dof or in D6 Studio's settings }
 procedure LoadHistory(Ini: TCustomIniFile; const Name: string; Items: TStrings);
@@ -400,24 +404,34 @@ begin
   while Items.Count > MaxCount do Items.Delete(Items.Count - 1);
 end;
 
-procedure LoadHistory(Ini: TCustomIniFile; const Name: string; Items: TStrings);
+procedure LoadIniList(Ini: TCustomIniFile; const Section: string; Items: TStrings);
 var
   I, N: Integer;
 begin
   Items.Clear;
   if Ini = nil then Exit;
-  N := Ini.ReadInteger('HistoryLists\' + Name, 'Count', 0);
-  for I := 0 to N - 1 do Items.Add(Ini.ReadString('HistoryLists\' + Name, 'Item' + IntToStr(I), ''));
+  N := Ini.ReadInteger(Section, 'Count', 0);
+  for I := 0 to N - 1 do Items.Add(Ini.ReadString(Section, 'Item' + IntToStr(I), ''));
 end;
 
-procedure SaveHistory(Ini: TCustomIniFile; const Name: string; Items: TStrings);
+procedure SaveIniList(Ini: TCustomIniFile; const Section: string; Items: TStrings);
 var
   I: Integer;
 begin
   if Ini = nil then Exit;
-  Ini.EraseSection('HistoryLists\' + Name);
-  Ini.WriteInteger('HistoryLists\' + Name, 'Count', Items.Count);
-  for I := 0 to Items.Count - 1 do Ini.WriteString('HistoryLists\' + Name, 'Item' + IntToStr(I), Items[I]);
+  Ini.EraseSection(Section);
+  Ini.WriteInteger(Section, 'Count', Items.Count);
+  for I := 0 to Items.Count - 1 do Ini.WriteString(Section, 'Item' + IntToStr(I), Items[I]);
+end;
+
+procedure LoadHistory(Ini: TCustomIniFile; const Name: string; Items: TStrings);
+begin
+  LoadIniList(Ini, 'HistoryLists\' + Name, Items);
+end;
+
+procedure SaveHistory(Ini: TCustomIniFile; const Name: string; Items: TStrings);
+begin
+  SaveIniList(Ini, 'HistoryLists\' + Name, Items);
 end;
 
 procedure AddHistory(Ini: TCustomIniFile; const Name, Value: string);
@@ -457,10 +471,15 @@ end;
 
 { one key for the user: a copy of D6 Studio installed in another folder (or before, in ANOTHER one)
   signs its packages with the same key, so they install over the app the other one built and keep its
-  data - the device refuses another key's package (INSTALL_FAILED_UPDATE_INCOMPATIBLE) }
+  data - the device refuses another key's package (INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+  Since 2.1 it is %LOCALAPPDATA%\D6Studio\Android\debug.key, where SdBuildRun's AndroidDebugKey keeps it
+  (shared with d6build and with D6 Studio); the keys of earlier versions - this repository's own in
+  %LOCALAPPDATA%\D6Studio\android-debug.key, and the settings folder's - move there. }
 function AndroidDebugKeyFile: string;
 var
   D, Old: string;
+  Olds: array[0..1] of string;
+  I: Integer;
 begin
   D := GetEnvironmentVariable('LOCALAPPDATA');
   if D = '' then
@@ -469,15 +488,19 @@ begin
     Result := SettingsDir + 'android-debug.key';
     Exit;
   end;
-  Result := IncludeTrailingPathDelimiter(D) + 'D6Studio\android-debug.key';
-  Old := SettingsDir + 'android-debug.key';
-  { the copy's key of before (if that one is the first made): kept, its packages install over the ones
-    it built; the copy there is what D6 Studio made - a debug key, no secret }
-  if not FileExists(Result) and FileExists(Old) then
-  begin
-    ForceDirectories(ExtractFilePath(Result));
-    WriteFileU(Result, ReadFileU(Old));
-  end;
+  Result := IncludeTrailingPathDelimiter(D) + 'D6Studio\Android\debug.key';
+  Olds[0] := IncludeTrailingPathDelimiter(D) + 'D6Studio\android-debug.key';
+  Olds[1] := SettingsDir + 'android-debug.key';
+  { the key of before (if that one is the first made): kept, its packages install over the ones it
+    built; the copy there is what D6 Studio made - a debug key, no secret }
+  if FileExists(Result) then Exit;
+  for I := Low(Olds) to High(Olds) do
+    if FileExists(Olds[I]) then
+    begin
+      ForceDirectories(ExtractFilePath(Result));
+      WriteFileU(Result, ReadFileU(Olds[I]));
+      Exit;
+    end;
 end;
 
 { SdDiag.ReportCaughtError's entries of error.log: an exception with the stack where it was raised, a text

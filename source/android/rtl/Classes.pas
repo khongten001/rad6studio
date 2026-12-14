@@ -13,12 +13,14 @@ unit Classes;
 { D6 Studio's Classes for Android programs: TPersistent, TComponent, TList, TStrings and TStringList with Delphi 7's
   properties (Strings, Objects, Names, Values, CommaText ...), the streams - TMemoryStream, TStringStream, TFileStream
   (the file read whole when opened, written back when freed) -, TNotifyEvent. A file name without a folder is the
-  program's own files folder's (SysUtils.ExpandFileName). }
+  program's own files folder's (SysUtils.ExpandFileName). Point, Rect and Bounds as Delphi 7's Classes has them, on Types'
+  records. TThread on a Java thread: Synchronize runs a method on the main thread - posted to its looper, or run by
+  CheckSynchronize and by WaitFor while the main thread waits -, the thread waiting for it. }
 
 interface
 
 uses
-  SysUtils, AndroidApi;
+  SysUtils, Types, AndroidApi;
 
 const
   soFromBeginning = 0;
@@ -34,7 +36,9 @@ const
 
 type
   TNotifyEvent = procedure(Sender: TObject) of object;
+  TShiftState = set of (ssShift, ssAlt, ssCtrl, ssLeft, ssRight, ssMiddle, ssDouble);
   TDuplicates = (dupIgnore, dupAccept, dupError);
+  TAlignment = (taLeftJustify, taRightJustify, taCenter);
 
   EListError = class(Exception);
   EStringListError = class(Exception);
@@ -43,6 +47,10 @@ type
   EFCreateError = class(EStreamError);
   EReadError = class(EStreamError);
   EWriteError = class(EStreamError);
+  EThread = class(Exception);
+
+  TThreadMethod = procedure of object;
+  TThreadPriority = (tpIdle, tpLowest, tpLower, tpNormal, tpHigher, tpHighest, tpTimeCritical);
 
   TPersistent = class(TObject)
   public
@@ -51,19 +59,32 @@ type
 
   TList = class;
 
+  { as Delphi 7's: csLoading while its form's text is read - a component made then has it until its Loaded -,
+    csDestroying while it is freed }
+  TComponentState = set of (csLoading, csReading, csWriting, csDestroying, csDesigning, csAncestor, csUpdating,
+    csFixups, csFreeNotification, csInline, csDesignInstance);
+
   TComponent = class(TPersistent)
   private
     FOwner: TComponent;
     FName: string;
     FTag: Integer;
     FComponents: TList;            // the components it owns (nil: none yet)
+    FComponentState: TComponentState;
     function GetComponentCount: Integer;
+  protected
+    { its form's text is read from now on (Forms' _DfmLoad): csLoading, which the components made meanwhile take }
+    procedure BeginLoading;
   public
     constructor Create(AOwner: TComponent); virtual;
+    { as Delphi 7's: the components it owns freed, it taken from its owner's }
+    destructor Destroy; override;
+    { its form's text read: csLoading taken off }
     procedure Loaded; virtual;
     function FindComponent(const AName: string): TComponent;
     function GetComponent(Index: Integer): TComponent;
     property Owner: TComponent read FOwner;
+    property ComponentState: TComponentState read FComponentState;
     property Name: string read FName write FName;
     property Tag: Integer read FTag write FTag;
     property ComponentCount: Integer read GetComponentCount;
@@ -105,6 +126,55 @@ type
   end;
 
   TStream = class;
+  TCollection = class;
+
+  { as Delphi 7's: an item of a collection (a status bar's panel, a list view's column) }
+  TCollectionItem = class(TPersistent)
+  private
+    FCollection: TCollection;
+    FID: Integer;
+    function GetIndex: Integer;
+    procedure SetCollection(Value: TCollection);
+  protected
+    { the item changed: its collection's Update (AllItems: every item, the order or the count) }
+    procedure Changed(AllItems: Boolean);
+    function GetDisplayName: string; virtual;
+  public
+    constructor Create(Collection: TCollection); virtual;
+    destructor Destroy; override;
+    property Collection: TCollection read FCollection write SetCollection;
+    property ID: Integer read FID;
+    property Index: Integer read GetIndex;
+    property DisplayName: string read GetDisplayName;
+  end;
+
+  TCollectionItemClass = class of TCollectionItem;
+
+  TCollection = class(TPersistent)
+  private
+    FItemClass: TCollectionItemClass;
+    FItems: TList;
+    FUpdateCount, FNextID: Integer;
+    function GetCount: Integer;
+    function GetItem(Index: Integer): TCollectionItem;
+  protected
+    { an item changed (nil: the items themselves): what shows them shown again }
+    procedure Update(Item: TCollectionItem); virtual;
+    procedure Changed;
+  public
+    constructor Create(ItemClass: TCollectionItemClass);
+    destructor Destroy; override;
+    function Add: TCollectionItem;
+    function Insert(Index: Integer): TCollectionItem;
+    procedure Delete(Index: Integer);
+    procedure Clear;
+    procedure BeginUpdate; virtual;
+    procedure EndUpdate; virtual;
+    function FindItemID(ID: Integer): TCollectionItem;
+    property Count: Integer read GetCount;
+    property ItemClass: TCollectionItemClass read FItemClass;
+    property Items[Index: Integer]: TCollectionItem read GetItem;
+  end;
 
   TStrings = class(TPersistent)
   private
@@ -256,6 +326,119 @@ type
     property FileName: string read FFileName;
   end;
 
+  TThreadRunner = class;
+
+  { Delphi 7's TThread: Execute on a thread of its own, started after the constructor (AfterConstruction) unless
+    CreateSuspended - then by Resume -; an exception Execute lets out kept in FatalException (a Java one as an
+    Exception with its text); OnTerminate run on the main thread (Synchronize); FreeOnTerminate frees it at its end.
+    Suspend cannot stop a running thread on Android: EThread. }
+  TThread = class
+  private
+    FJava: JThread;
+    FRunner: TThreadRunner;
+    FTerminated: JAtomicBoolean;
+    FCreateSuspended, FSuspended, FFreeOnTerminate, FFinished, FEnded: Boolean;
+    FReturnValue: Integer;
+    FOnTerminate: TNotifyEvent;
+    FFatalException: TObject;
+    FPriority: TThreadPriority;
+    procedure CallOnTerminate;
+    procedure Run;
+    function GetTerminated: Boolean;
+    function GetThreadID: LongWord;
+    procedure SetPriority(Value: TThreadPriority);
+    procedure SetSuspended(Value: Boolean);
+  protected
+    procedure DoTerminate; virtual;
+    procedure Execute; virtual; abstract;
+    procedure Synchronize(Method: TThreadMethod); overload;
+    property ReturnValue: Integer read FReturnValue write FReturnValue;
+    property Terminated: Boolean read GetTerminated;
+  public
+    constructor Create(CreateSuspended: Boolean);
+    destructor Destroy; override;
+    procedure AfterConstruction; override;
+    procedure Resume;
+    procedure Suspend;
+    procedure Terminate;
+    { the thread's end awaited - on the main thread its Synchronize calls run meanwhile -; its ReturnValue }
+    function WaitFor: LongWord;
+    class procedure Synchronize(AThread: TThread; AMethod: TThreadMethod); overload;
+    class procedure StaticSynchronize(AThread: TThread; AMethod: TThreadMethod);
+    property FatalException: TObject read FFatalException;
+    property FreeOnTerminate: Boolean read FFreeOnTerminate write FFreeOnTerminate;
+    property Handle: LongWord read GetThreadID;
+    property Priority: TThreadPriority read FPriority write SetPriority;
+    property Suspended: Boolean read FSuspended write SetSuspended;
+    property ThreadID: LongWord read GetThreadID;
+    property OnTerminate: TNotifyEvent read FOnTerminate write FOnTerminate;
+  end;
+
+  { the Java thread's code: its TThread's Run }
+  TThreadRunner = class(TObject, JRunnable)
+  public
+    Thread: TThread;
+    procedure run;
+  end;
+
+  { as Delphi 7's: a list the threads share, taken by LockList until UnlockList }
+  TThreadList = class
+  private
+    FList: TList;
+    FLock: JReentrantLock;
+    FDuplicates: TDuplicates;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(Item: Pointer);
+    procedure Clear;
+    function LockList: TList;
+    procedure Remove(Item: Pointer);
+    procedure UnlockList;
+    property Duplicates: TDuplicates read FDuplicates write FDuplicates;
+  end;
+
+  { the main thread's wait for a method run aside on a thread of its own (RunAside): Wait, on the main thread, returns
+    once the method is over - meanwhile the methods other threads Synchronize run, and with Forms the screen's messages
+    (its TScreenWait) -, Finished runs on the main thread after the method }
+  TAsideWait = class(TObject, JRunnable)
+  private
+    FMethod: TThreadMethod;
+    FDone: Boolean;
+    FError: JObject;
+  public
+    constructor Create; virtual;
+    procedure Wait; virtual;
+    procedure Finished; virtual;
+    { the thread's code: the method, what it raises kept for the main thread }
+    procedure run;
+  end;
+
+  TAsideWaitClass = class of TAsideWait;
+
+{ on the main thread: the methods other threads' Synchronize calls wait for, run - waiting Timeout milliseconds at most
+  for one -; True: one ran }
+function CheckSynchronize(Timeout: Integer = 0): Boolean;
+
+{ R run by the main thread's looper after Delay milliseconds, from any thread }
+procedure PostRunnable(R: JRunnable; Delay: Integer);
+
+{ Method run where it may block: on the main thread, on a thread of its own while the main thread waits for it
+  (AsideWaitClass) - Android forbids the main thread a wait on the network -, else right there; what it raises is raised
+  here }
+procedure RunAside(Method: TThreadMethod);
+
+{ Error (an Exception, or a Java throwable) raised on the main thread once the message running now is over: an event
+  Android calls from its own code (a sensor's reading, a server's thread) hands its exception to the application, which
+  shows it as Delphi 7's does }
+procedure RaiseLater(Error: JObject);
+
+var
+  { called when a thread asks the main thread to run a method (Synchronize); the main thread's looper runs it anyway }
+  WakeMainThread: TNotifyEvent;
+  { the main thread's wait of RunAside: Forms' keeps the screen going }
+  AsideWaitClass: TAsideWaitClass;
+
 { the bytes of a file, the file written whole (UTF-8 text through StrToUtf8 / Utf8ToStr) }
 function ReadFileBytes(const FileName: string): TBytes;
 procedure WriteFileBytes(const FileName: string; const Bytes: TBytes; Count: Integer);
@@ -264,6 +447,11 @@ function Utf8ToStr(const Bytes: TBytes; Offset, Count: Integer): string;
 { the first Count bytes of Bytes as UTF-8 text, a BOM before it skipped }
 function Utf8Text(const Bytes: TBytes; Count: Integer): string;
 
+
+function Point(AX, AY: Integer): TPoint;
+function Rect(ALeft, ATop, ARight, ABottom: Integer): TRect; overload;
+function Rect(const ATopLeft, ABottomRight: TPoint): TRect; overload;
+function Bounds(ALeft, ATop, AWidth, AHeight: Integer): TRect;
 implementation
 
 { ---- files ---- }
@@ -334,7 +522,25 @@ begin
   begin
     if AOwner.FComponents = nil then AOwner.FComponents := TList.Create;
     AOwner.FComponents.Add(Self);
+    if csLoading in AOwner.FComponentState then Include(FComponentState, csLoading);
   end;
+end;
+
+destructor TComponent.Destroy;
+var
+  C: TComponent;
+begin
+  Include(FComponentState, csDestroying);
+  while (FComponents <> nil) and (FComponents.Count > 0) do
+  begin
+    C := TComponent(FComponents.Last);
+    FComponents.Delete(FComponents.Count - 1);
+    C.FOwner := nil;
+    C.Free;
+  end;
+  if (FOwner <> nil) and (FOwner.FComponents <> nil) then FOwner.FComponents.Remove(Self);
+  FOwner := nil;
+  inherited Destroy;
 end;
 
 function TComponent.GetComponentCount: Integer;
@@ -342,8 +548,14 @@ begin
   if FComponents = nil then Result := 0 else Result := FComponents.Count;
 end;
 
+procedure TComponent.BeginLoading;
+begin
+  Include(FComponentState, csLoading);
+end;
+
 procedure TComponent.Loaded;
 begin
+  Exclude(FComponentState, csLoading);
 end;
 
 function TComponent.FindComponent(const AName: string): TComponent;
@@ -547,9 +759,142 @@ begin
     raise EStringListError.Create(Format('List index out of bounds (%d)', [Index]));
 end;
 
+{ ---- collections ---- }
+
+constructor TCollectionItem.Create(Collection: TCollection);
+begin
+  inherited Create;
+  SetCollection(Collection);
+end;
+
+destructor TCollectionItem.Destroy;
+begin
+  SetCollection(nil);
+  inherited Destroy;
+end;
+
+procedure TCollectionItem.SetCollection(Value: TCollection);
+begin
+  if FCollection = Value then Exit;
+  if FCollection <> nil then
+  begin
+    FCollection.FItems.Remove(Self);
+    FCollection.Changed;
+  end;
+  FCollection := Value;
+  if Value <> nil then
+  begin
+    FID := Value.FNextID;
+    Inc(Value.FNextID);
+    Value.FItems.Add(Self);
+    Value.Changed;
+  end;
+end;
+
+function TCollectionItem.GetIndex: Integer;
+begin
+  if FCollection = nil then Result := -1 else Result := FCollection.FItems.IndexOf(Self);
+end;
+
+procedure TCollectionItem.Changed(AllItems: Boolean);
+begin
+  if (FCollection = nil) or (FCollection.FUpdateCount > 0) then Exit;
+  if AllItems then FCollection.Update(nil) else FCollection.Update(Self);
+end;
+
+function TCollectionItem.GetDisplayName: string;
+begin
+  Result := ClassName;
+end;
+
+constructor TCollection.Create(ItemClass: TCollectionItemClass);
+begin
+  inherited Create;
+  FItemClass := ItemClass;
+  FItems := TList.Create;
+end;
+
+destructor TCollection.Destroy;
+begin
+  FUpdateCount := 1;
+  Clear;
+  inherited Destroy;
+end;
+
+function TCollection.GetCount: Integer;
+begin
+  Result := FItems.Count;
+end;
+
+function TCollection.GetItem(Index: Integer): TCollectionItem;
+begin
+  Result := TCollectionItem(FItems[Index]);
+end;
+
+function TCollection.Add: TCollectionItem;
+begin
+  Result := TCollectionItem(JClass(FItemClass).newInstance);
+  Result.Create(Self);
+end;
+
+function TCollection.Insert(Index: Integer): TCollectionItem;
+begin
+  Result := Add;
+  FItems.Move(FItems.Count - 1, Index);
+  Changed;
+end;
+
+procedure TCollection.Delete(Index: Integer);
+begin
+  TCollectionItem(FItems[Index]).Free;
+end;
+
+procedure TCollection.Clear;
+begin
+  if FItems.Count = 0 then Exit;
+  BeginUpdate;
+  try
+    while FItems.Count > 0 do TCollectionItem(FItems.Last).Free;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TCollection.BeginUpdate;
+begin
+  Inc(FUpdateCount);
+end;
+
+procedure TCollection.EndUpdate;
+begin
+  Dec(FUpdateCount);
+  Changed;
+end;
+
+function TCollection.FindItemID(ID: Integer): TCollectionItem;
+var
+  I: Integer;
+begin
+  for I := 0 to FItems.Count - 1 do
+  begin
+    Result := TCollectionItem(FItems[I]);
+    if Result.FID = ID then Exit;
+  end;
+  Result := nil;
+end;
+
+procedure TCollection.Changed;
+begin
+  if FUpdateCount = 0 then Update(nil);
+end;
+
+procedure TCollection.Update(Item: TCollectionItem);
+begin
+end;
+
 function TStrings.CompareStrings(const S1, S2: string): Integer;
 begin
-  Result := CompareText(S1, S2);
+  Result := AnsiCompareText(S1, S2);
 end;
 
 function TStrings.Get(Index: Integer): string;
@@ -948,7 +1293,7 @@ end;
 
 function TStringList.CompareStrings(const S1, S2: string): Integer;
 begin
-  if FCaseSensitive then Result := CompareStr(S1, S2) else Result := CompareText(S1, S2);
+  if FCaseSensitive then Result := AnsiCompareStr(S1, S2) else Result := AnsiCompareText(S1, S2);
 end;
 
 function TStringList.Find(const S: string; var Index: Integer): Boolean;
@@ -1224,4 +1569,474 @@ begin
   inherited Destroy;
 end;
 
+
+function Point(AX, AY: Integer): TPoint;
+begin
+  Result := Types.Point(AX, AY);
+end;
+
+function Rect(ALeft, ATop, ARight, ABottom: Integer): TRect;
+begin
+  Result := Types.Rect(ALeft, ATop, ARight, ABottom);
+end;
+
+function Rect(const ATopLeft, ABottomRight: TPoint): TRect;
+begin
+  Result := Types.Rect(ATopLeft.X, ATopLeft.Y, ABottomRight.X, ABottomRight.Y);
+end;
+
+function Bounds(ALeft, ATop, AWidth, AHeight: Integer): TRect;
+begin
+  Result := Types.Bounds(ALeft, ATop, AWidth, AHeight);
+end;
+
+{ ---- threads ---- }
+
+type
+  { a Synchronize call: its method, done, what it raised (an Exception, or a Java throwable) }
+  TSyncRequest = class
+  public
+    Method: TThreadMethod;
+    Done: Boolean;
+    Error: JObject;
+  end;
+
+  { the main thread's looper runs the waiting Synchronize calls }
+  TSyncPoster = class(TObject, JRunnable)
+  public
+    procedure run;
+  end;
+
+const
+  { Java's priorities of TThreadPriority }
+  JavaPriorities: array[TThreadPriority] of Integer = (1, 2, 4, 5, 6, 8, 10);
+
+var
+  { the state of Synchronize and WaitFor: the waiting calls, their ends (SyncDone), a call or a thread's end to the main
+    thread (SyncQueued) }
+  SyncLock: JReentrantLock;
+  SyncDone, SyncQueued: JCondition;
+  SyncQueue: TList;
+  SyncHandler: JHandler;
+  SyncPoster: TSyncPoster;
+
+function OnMainThread: Boolean;
+begin
+  Result := JThread.currentThread.getId = MainThreadID;
+end;
+
+{ what a method run on another thread raised (an Exception, or a Java throwable; nil: nothing), raised here }
+procedure RaiseKept(Error: JObject);
+var
+  J: JThrowable;
+  P: TObject;
+begin
+  if Error is JThrowable then
+  begin
+    J := JThrowable(Error);
+    raise J;
+  end;
+  if Error <> nil then
+  begin
+    P := TObject(Error);
+    raise P;
+  end;
+end;
+
+procedure TSyncPoster.run;
+begin
+  CheckSynchronize;
+end;
+
+type
+  { RaiseLater's error }
+  TLateRaise = class(TObject, JRunnable)
+  public
+    Error: JObject;
+    procedure run;
+  end;
+
+procedure TLateRaise.run;
+begin
+  RaiseKept(Error);
+end;
+
+procedure RaiseLater(Error: JObject);
+var
+  R: TLateRaise;
+begin
+  if Error = nil then Exit;
+  R := TLateRaise.Create;
+  R.Error := Error;
+  SyncHandler.post(R);
+end;
+
+{ the method run, what it raises kept for its thread }
+procedure RunRequest(R: TSyncRequest);
+begin
+  try
+    R.Method;
+  except
+    on E: Exception do R.Error := E;
+    on E: JThrowable do R.Error := E;
+  end;
+  SyncLock.lock;
+  try
+    R.Done := True;
+    SyncDone.signalAll;
+  finally
+    SyncLock.unlock;
+  end;
+end;
+
+function CheckSynchronize(Timeout: Integer = 0): Boolean;
+var
+  R: TSyncRequest;
+begin
+  if not OnMainThread then
+    raise EThread.CreateFmt('CheckSynchronize called from thread $%x, which is NOT the main thread',
+      [JThread.currentThread.getId]);
+  Result := False;
+  repeat
+    SyncLock.lock;
+    try
+      if (SyncQueue.Count = 0) and (Timeout > 0) and not Result then
+        SyncQueued.awaitNanos(Int64(Timeout) * 1000000);
+      if SyncQueue.Count = 0 then
+        R := nil
+      else
+      begin
+        R := TSyncRequest(SyncQueue[0]);
+        SyncQueue.Delete(0);
+      end;
+    finally
+      SyncLock.unlock;
+    end;
+    if R = nil then Exit;
+    Result := True;
+    RunRequest(R);
+  until False;
+end;
+
+procedure TThreadRunner.run;
+begin
+  Thread.Run;
+end;
+
+constructor TThread.Create(CreateSuspended: Boolean);
+begin
+  inherited Create;
+  IsMultiThread := True;
+  FTerminated := JAtomicBoolean.Create;
+  FRunner := TThreadRunner.Create;
+  FRunner.Thread := Self;
+  FJava := JThread.Create(FRunner);
+  FCreateSuspended := CreateSuspended;
+  FSuspended := CreateSuspended;
+  FPriority := tpNormal;
+end;
+
+{ a thread not finished: told to end, started if it never was (Execute is not run then), awaited }
+destructor TThread.Destroy;
+begin
+  if not FFinished then
+  begin
+    Terminate;
+    if FSuspended then Resume;
+    WaitFor;
+  end;
+  inherited Destroy;
+end;
+
+procedure TThread.AfterConstruction;
+begin
+  if not FCreateSuspended then FJava.start;
+end;
+
+{ the thread's body: Execute unless terminated before, its exception kept, OnTerminate, then the end }
+procedure TThread.Run;
+var
+  FreeThread: Boolean;
+begin
+  try
+    if not Terminated then
+    try
+      Execute;
+    except
+      on E: Exception do FFatalException := E;
+      on E: JThrowable do FFatalException := Exception.Create(E.toString);
+    end;
+  finally
+    FreeThread := FFreeOnTerminate;
+    FFinished := True;
+    DoTerminate;
+    if FreeThread then Free;
+    SyncLock.lock;
+    try
+      FEnded := True;
+      SyncQueued.signalAll;
+    finally
+      SyncLock.unlock;
+    end;
+  end;
+end;
+
+procedure TThread.CallOnTerminate;
+begin
+  if Assigned(FOnTerminate) then FOnTerminate(Self);
+end;
+
+procedure TThread.DoTerminate;
+begin
+  if Assigned(FOnTerminate) then Synchronize(CallOnTerminate);
+end;
+
+function TThread.GetTerminated: Boolean;
+begin
+  Result := FTerminated.get;
+end;
+
+procedure TThread.Terminate;
+begin
+  FTerminated.getAndSet(True);
+end;
+
+function TThread.GetThreadID: LongWord;
+begin
+  Result := FJava.getId;
+end;
+
+procedure TThread.SetPriority(Value: TThreadPriority);
+begin
+  FPriority := Value;
+  FJava.setPriority(JavaPriorities[Value]);
+end;
+
+procedure TThread.Resume;
+begin
+  if not FSuspended then Exit;
+  FSuspended := False;
+  FJava.start;
+end;
+
+procedure TThread.Suspend;
+begin
+  if not FSuspended then raise EThread.Create('A running thread cannot be suspended on Android');
+end;
+
+procedure TThread.SetSuspended(Value: Boolean);
+begin
+  if Value then Suspend else Resume;
+end;
+
+function TThread.WaitFor: LongWord;
+begin
+  if OnMainThread then
+    repeat
+      CheckSynchronize;
+      SyncLock.lock;
+      try
+        if not FEnded and (SyncQueue.Count = 0) then SyncQueued.await;
+      finally
+        SyncLock.unlock;
+      end;
+    until FEnded;
+  FJava.join(0);
+  Result := FReturnValue;
+end;
+
+procedure TThread.Synchronize(Method: TThreadMethod);
+begin
+  Synchronize(Self, Method);
+end;
+
+class procedure TThread.Synchronize(AThread: TThread; AMethod: TThreadMethod);
+var
+  R: TSyncRequest;
+begin
+  if OnMainThread then
+  begin
+    AMethod;
+    Exit;
+  end;
+  R := TSyncRequest.Create;
+  R.Method := AMethod;
+  SyncLock.lock;
+  try
+    SyncQueue.Add(R);
+    SyncQueued.signalAll;
+    SyncHandler.post(SyncPoster);
+  finally
+    SyncLock.unlock;
+  end;
+  if Assigned(WakeMainThread) then WakeMainThread(AThread);
+  SyncLock.lock;
+  try
+    while not R.Done do SyncDone.await;
+  finally
+    SyncLock.unlock;
+  end;
+  RaiseKept(R.Error);
+end;
+
+class procedure TThread.StaticSynchronize(AThread: TThread; AMethod: TThreadMethod);
+begin
+  Synchronize(AThread, AMethod);
+end;
+
+procedure PostRunnable(R: JRunnable; Delay: Integer);
+begin
+  SyncHandler.postDelayed(R, Delay);
+end;
+
+{ ---- TThreadList ---- }
+
+constructor TThreadList.Create;
+begin
+  inherited Create;
+  FList := TList.Create;
+  FLock := JReentrantLock.Create;
+  FDuplicates := dupIgnore;
+end;
+
+destructor TThreadList.Destroy;
+begin
+  LockList;
+  try
+    FList.Free;
+  finally
+    UnlockList;
+  end;
+  inherited Destroy;
+end;
+
+procedure TThreadList.Add(Item: Pointer);
+begin
+  LockList;
+  try
+    if (FDuplicates = dupAccept) or (FList.IndexOf(Item) = -1) then FList.Add(Item)
+    else if FDuplicates = dupError then raise EListError.Create('List does not allow duplicates');
+  finally
+    UnlockList;
+  end;
+end;
+
+procedure TThreadList.Clear;
+begin
+  LockList;
+  try
+    FList.Clear;
+  finally
+    UnlockList;
+  end;
+end;
+
+function TThreadList.LockList: TList;
+begin
+  FLock.lock;
+  Result := FList;
+end;
+
+procedure TThreadList.Remove(Item: Pointer);
+begin
+  LockList;
+  try
+    FList.Remove(Item);
+  finally
+    UnlockList;
+  end;
+end;
+
+procedure TThreadList.UnlockList;
+begin
+  FLock.unlock;
+end;
+
+{ ---- RunAside ---- }
+
+type
+  { the main thread told that the method run aside is over }
+  TAsideEnd = class(TObject, JRunnable)
+  public
+    Wait: TAsideWait;
+    procedure run;
+  end;
+
+procedure TAsideEnd.run;
+begin
+  Wait.Finished;
+end;
+
+constructor TAsideWait.Create;
+begin
+  inherited Create;
+end;
+
+{ the methods other threads Synchronize run until the method is over }
+procedure TAsideWait.Wait;
+begin
+  repeat
+    CheckSynchronize;
+    SyncLock.lock;
+    try
+      if not FDone and (SyncQueue.Count = 0) then SyncQueued.await;
+    finally
+      SyncLock.unlock;
+    end;
+  until FDone;
+end;
+
+procedure TAsideWait.Finished;
+begin
+end;
+
+procedure TAsideWait.run;
+var
+  E: TAsideEnd;
+begin
+  try
+    FMethod;
+  except
+    on X: Exception do FError := X;
+    on X: JThrowable do FError := X;
+  end;
+  SyncLock.lock;
+  try
+    FDone := True;
+    SyncQueued.signalAll;
+  finally
+    SyncLock.unlock;
+  end;
+  E := TAsideEnd.Create;
+  E.Wait := Self;
+  SyncHandler.post(E);
+end;
+
+procedure RunAside(Method: TThreadMethod);
+var
+  W: TAsideWait;
+begin
+  if not OnMainThread then
+  begin
+    Method;
+    Exit;
+  end;
+  if AsideWaitClass = nil then W := TAsideWait.Create else
+  begin
+    W := TAsideWait(JClass(AsideWaitClass).newInstance);
+    W.Create;
+  end;
+  W.FMethod := Method;
+  JThread.Create(W).start;
+  W.Wait;
+  RaiseKept(W.FError);
+end;
+
+initialization
+  SyncLock := JReentrantLock.Create;
+  SyncDone := SyncLock.newCondition;
+  SyncQueued := SyncLock.newCondition;
+  SyncQueue := TList.Create;
+  SyncHandler := JHandler.Create;
+  SyncPoster := TSyncPoster.Create;
 end.

@@ -67,22 +67,23 @@ procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
 implementation
 
 uses
-  Windows, ShellScaling;
+  Windows, ShellScaling, Utf8Mode, SdResImage;
 
 const
-  { properties of the designer or of Windows, never the program's on Android (State is a check box's tristate, which the
-    Android runtime derives from Checked) }
-  Skipped: array[0..14] of string = ('Left', 'Top', 'OldCreateOrder', 'PixelsPerInch', 'TextHeight', 'Font.Charset',
-    'Font.Name', 'Font.Style', 'Position', 'Scaled', 'TabOrder', 'DesignSize', 'ParentColor', 'AutoScroll', 'State');
+  { properties of the designer or of Windows, never the program's on Android: the first three the form's only (a
+    control's Left, Top and Position - a progress bar's, a track bar's - are its own) }
+  Skipped: array[0..11] of string = ('Left', 'Top', 'Position', 'OldCreateOrder', 'PixelsPerInch', 'TextHeight',
+    'Font.Charset', 'Font.Name', 'Scaled', 'TabOrder', 'DesignSize', 'ParentColor');
 
+{ AutoScroll is the form's alone: its scroll range reaching every control, as on Windows }
 function IsSkipped(const Path: string; Root: Boolean): Boolean;
 var
   I: Integer;
 begin
   Result := True;
   for I := 0 to High(Skipped) do
-    if SameText(Path, Skipped[I]) and (Root or (I > 1)) then Exit;
-  Result := False;
+    if SameText(Path, Skipped[I]) and (Root or (I > 2)) then Exit;
+  Result := not Root and SameText(Path, 'AutoScroll');
 end;
 
 { the items of a list value ('a' 'b' ...): one per line, a '+' at a line's end joins the next }
@@ -124,6 +125,10 @@ type
     Assets: TStrings;
     Names: TStringList;            // the form's components, sorted
     Late: string;                  // the references to them, set at the end
+    { the form's scroll position its text was saved at (VertScrollBar / HorzScrollBar.Position): its own controls'
+      places are the scrolled ones, as the VCL keeps them, and get it added back }
+    ScrollX, ScrollY: Integer;
+    Shift: Boolean;                // the object's places are the form's own controls' (scrolled)
   end;
 
 procedure CollectNames(Obj: TDfmObject; Names: TStrings);
@@ -157,17 +162,23 @@ begin
   end;
 end;
 
-{ a picture's file in its Picture.Data: the graphic's class name (a short string), then for most classes the file's
-  size (4 bytes) and the file; '' when Android cannot show it (a metafile) }
-function PictureFile(const Data: string; out Ext: string): string;
+{ a graphic's file in its data - Picture.Data: the graphic's class name (a short string; Named), then for most classes
+  the file's size (4 bytes) and the file; a bitmap's Data (Glyph.Data): the size and the file -; '' when Android cannot
+  show it (a metafile) }
+function PictureFile(const Data: string; Named: Boolean; out Ext: string): string;
 var
   N: Integer;
 begin
   Result := '';
   Ext := '';
   if Data = '' then Exit;
-  N := Ord(Data[1]);
-  Result := Copy(Data, N + 2, MaxInt);
+  if Named then
+  begin
+    N := Ord(Data[1]);
+    Result := Copy(Data, N + 2, MaxInt);
+  end
+  else
+    Result := Data;
   if (Length(Result) >= 4) and (Ord(Result[1]) or Ord(Result[2]) shl 8 or Ord(Result[3]) shl 16 or
     Ord(Result[4]) shl 24 = Length(Result) - 4) then
     Result := Copy(Result, 5, MaxInt);
@@ -179,21 +190,269 @@ begin
   else Result := '';
 end;
 
-{ Picture.Data of Target: the picture as an asset, the statement that loads it }
-function PictureLoad(const Raw, Target, FormName: string; Assets: TStrings): string;
+{ Data an asset of the APK named Name }
+procedure AddAsset(const Name, Data: string; Assets: TStrings);
 var
-  Data, Ext, Name: string;
   A: TDroidAsset;
 begin
-  Result := '';
-  if Assets = nil then Exit;
-  Data := PictureFile(HexBytes(Raw), Ext);
-  if Data = '' then Exit;
-  Name := 'd7/' + FormName + '.' + Target + Ext;
   A := TDroidAsset.Create;
   A.Data := Data;
   Assets.AddObject(Name, A);
-  Result := Target + '.Picture.LoadFromAsset(''' + Name + '''); ';
+end;
+
+{ Target's graphic property Prop (Picture, its Data with the class's name; Glyph, a bitmap's): the graphic as an asset,
+  the statement that loads it }
+function PictureLoad(const Raw, Target, Prop, FormName: string; Assets: TStrings): string;
+var
+  Data, Ext, Name: string;
+begin
+  Result := '';
+  if Assets = nil then Exit;
+  Data := PictureFile(HexBytes(Raw), SameText(Prop, 'Picture'), Ext);
+  if Data = '' then Exit;
+  Name := 'd7/' + FormName + '.' + Target;
+  if not SameText(Prop, 'Picture') then Name := Name + '.' + Prop;
+  Name := Name + Ext;
+  AddAsset(Name, Data, Assets);
+  Result := Target + '.' + Prop + '.LoadFromAsset(''' + Name + '''); ';
+end;
+
+{ the length of the bitmap file at P of D: its headers, colours and pixels (the file header's size is not to be trusted
+  in an image list's data) }
+function BmpLength(const D: string; P: Integer): Integer;
+var
+  Info, W, H, Bits, Pal, Used: Integer;
+begin
+  Info := Integer(GetD(D, P + 14));
+  W := Integer(GetD(D, P + 18));
+  H := Abs(Integer(GetD(D, P + 22)));
+  Bits := GetW(D, P + 28);
+  Used := Integer(GetD(D, P + 46));
+  Pal := 0;
+  if Bits <= 8 then
+  begin
+    if Used = 0 then Used := 1 shl Bits;
+    Pal := Used * 4;
+  end
+  else if (GetD(D, P + 30) = BI_BITFIELDS) and (Info = 40) then Pal := 12;
+  Result := 14 + Info + Pal + ((W * Bits + 31) div 32) * 4 * H;
+end;
+
+{ an image list's Bitmap, ImageList_Write's: its header ('IL', the count, the images' size, the flags), the images'
+  bitmap - images side by side in rows - and, masked, the mask's: the images as one PNG in a row, transparent where the
+  mask is set }
+function ImageListPng(const D: string): string;
+var
+  Count, CX, CY, Flags, P, L, PerRow, I, X, Y, SX, SY: Integer;
+  Img, Mask, Strip: TSdImage;
+  C: Cardinal;
+begin
+  Result := '';
+  if (Copy(D, 1, 2) <> 'IL') or (Copy(D, 29, 2) <> 'BM') then Exit;
+  Count := GetW(D, 5);
+  CX := GetW(D, 11);
+  CY := GetW(D, 13);
+  Flags := GetW(D, 19);
+  if (Count = 0) or (CX = 0) or (CY = 0) then Exit;
+  Mask := nil;
+  Strip := nil;
+  P := 29;
+  L := BmpLength(D, P);
+  Img := DibToImage(Copy(D, P + 14, L - 14), False);
+  try
+    P := P + L;
+    if (Flags and 1 <> 0) and (Copy(D, P, 2) = 'BM') then Mask := DibToImage(Copy(D, P + 14, BmpLength(D, P) - 14), False);
+    PerRow := Img.Width div CX;
+    if PerRow < 1 then PerRow := 1;
+    Strip := TSdImage.Create(Count * CX, CY, 32);
+    for I := 0 to Count - 1 do
+      for Y := 0 to CY - 1 do
+        for X := 0 to CX - 1 do
+        begin
+          SX := (I mod PerRow) * CX + X;
+          SY := (I div PerRow) * CY + Y;
+          C := Img.Pixel(SX, SY);
+          if (Mask <> nil) and (Mask.Pixel(SX, SY) and $FFFFFF <> 0) then C := 0
+          else if Img.BitCount < 32 then C := C or $FF000000;
+          Strip.SetPixel(I * CX + X, Y, C);
+        end;
+    Strip.Png := True;
+    Result := ImageToPng(Strip);
+  finally
+    Strip.Free;
+    Mask.Free;
+    Img.Free;
+  end;
+end;
+
+{ an image list's images as an asset, the statement that loads them }
+function ImageListLoad(const Raw, Target, FormName: string; Assets: TStrings): string;
+var
+  Png, Name: string;
+begin
+  Result := '';
+  if Assets = nil then Exit;
+  try
+    Png := ImageListPng(HexBytes(Raw));
+  except
+    on EResImage do Png := '';
+  end;
+  if Png = '' then Exit;
+  Name := 'd7/' + FormName + '.' + Target + '.png';
+  AddAsset(Name, Png, Assets);
+  Result := Target + '.LoadFromAsset(''' + Name + '''); ';
+end;
+
+{ a property's value as Pascal: a string's quoted (DfmQuote), a number, set or name as written }
+function PropValue(P: TDfmProp): string;
+begin
+  if P.Kind = dvkString then Result := DfmQuote(DfmDecode(P.Raw)) else Result := Trim(P.Raw);
+end;
+
+{ collection P of Obj (Panels, Columns): an item added for each of its text, its properties set on it }
+function CollectionItems(Obj: TDfmObject; P: TDfmProp; const Path: string): string;
+var
+  Lines: TStringList;
+  I, K, N: Integer;
+  Q: TDfmProp;
+  Prefix: string;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := P.Raw;
+    N := 0;
+    for I := 0 to Lines.Count - 1 do
+      if SameText(Trim(Lines[I]), 'item') or SameText(Trim(Lines[I]), '<item') then Inc(N);
+  finally
+    Lines.Free;
+  end;
+  Prefix := P.Path + '.';
+  for I := 0 to N - 1 do
+  begin
+    Result := Result + 'with ' + Path + '.Add do begin ';
+    for K := 0 to Obj.Props.Count - 1 do
+    begin
+      Q := Obj.Props[K];
+      if (Q.Item <> I) or not SameText(Copy(Q.Path, 1, Length(Prefix)), Prefix) then Continue;
+      if not (Q.Kind in [dvkString, dvkNumber, dvkSet, dvkName]) then Continue;
+      Result := Result + Copy(Q.Path, Length(Prefix) + 1, MaxInt) + ' := ' + PropValue(Q) + '; ';
+    end;
+    Result := Result + 'end; ';
+  end;
+end;
+
+{ a text of Delphi 7's list items in the system code page, as Pascal }
+function AnsiQuoted(const S: string): string;
+var
+  W: WideString;
+  N: Integer;
+begin
+  if S = '' then
+  begin
+    Result := '''''';
+    Exit;
+  end;
+  N := MultiByteToWideChar(SystemLegacyCodePage, 0, PChar(S), Length(S), nil, 0);
+  SetLength(W, N);
+  if N > 0 then MultiByteToWideChar(SystemLegacyCodePage, 0, PChar(S), Length(S), PWideChar(W), N);
+  Result := DfmQuote(W);
+end;
+
+{ a list view's Items.Data, Delphi 7's TListItems.WriteData: its size and count, then for each item its image, state and
+  overlay indexes, its subitems' count, its data pointer and its caption (a short string), then its subitems (short
+  strings) - each an item added with its caption and subitems }
+function ListItemsLoad(const Raw, Target: string): string;
+var
+  D: string;
+  Count, I, J, P, Subs, Image, Len: Integer;
+
+  function Int32(At: Integer): Integer;
+  begin
+    if At + 3 > Length(D) then Result := 0
+    else Result := Ord(D[At]) or Ord(D[At + 1]) shl 8 or Ord(D[At + 2]) shl 16 or Ord(D[At + 3]) shl 24;
+  end;
+
+  function ShortStr(var At: Integer): string;
+  begin
+    if At > Length(D) then
+    begin
+      Result := '';
+      Exit;
+    end;
+    Len := Ord(D[At]);
+    Result := Copy(D, At + 1, Len);
+    Inc(At, Len + 1);
+  end;
+
+begin
+  Result := '';
+  D := HexBytes(Raw);
+  Count := Int32(5);
+  P := 9;
+  for I := 0 to Count - 1 do
+  begin
+    if P + 20 > Length(D) then Exit;
+    Image := Int32(P);
+    Subs := Int32(P + 12);
+    Inc(P, 20);
+    Result := Result + 'with ' + Target + '.Items.Add do begin Caption := ' + AnsiQuoted(ShortStr(P)) + '; ';
+    if Image <> -1 then Result := Result + 'ImageIndex := ' + IntToStr(Image) + '; ';
+    for J := 0 to Subs - 1 do Result := Result + 'SubItems.Add(' + AnsiQuoted(ShortStr(P)) + '); ';
+    Result := Result + 'end; ';
+  end;
+end;
+
+{ a tree view's Items.Data, Delphi 7's TTreeNodes.WriteData: the roots' count, then each node - its size, its image,
+  selected, state and overlay indexes, its data pointer, its children's count, its text (a short string) - followed by
+  its children: each node added under its parent, named by its index in the tree's order (the order they are added in) }
+function TreeNodesLoad(const Raw, Target: string): string;
+var
+  D, S, Acc: string;
+  P, Made: Integer;
+
+  function Int32(At: Integer): Integer;
+  begin
+    if At + 3 > Length(D) then Result := 0
+    else Result := Ord(D[At]) or Ord(D[At + 1]) shl 8 or Ord(D[At + 2]) shl 16 or Ord(D[At + 3]) shl 24;
+  end;
+
+  procedure Node(Parent: Integer);
+  var
+    Size, Image, Selected, Children, Len, Me, I: Integer;
+    Text, Props: string;
+  begin
+    if P + 32 > Length(D) then Exit;
+    Size := Int32(P);
+    Image := Int32(P + 4);
+    Selected := Int32(P + 8);
+    Children := Int32(P + 24);
+    Len := Ord(D[P + 28]);
+    Text := Copy(D, P + 29, Len);
+    Inc(P, 4 + Size);
+    if Parent < 0 then S := Target + '.Items.AddChild(nil, '
+    else S := Target + '.Items.AddChild(' + Target + '.Items[' + IntToStr(Parent) + '], ';
+    S := S + AnsiQuoted(Text) + ')';
+    Props := '';
+    if Image <> -1 then Props := Props + 'ImageIndex := ' + IntToStr(Image) + '; ';
+    if Selected <> -1 then Props := Props + 'SelectedIndex := ' + IntToStr(Selected) + '; ';
+    if Props <> '' then Acc := Acc + 'with ' + S + ' do begin ' + Props + 'end; '
+    else Acc := Acc + S + '; ';
+    Me := Made;
+    Inc(Made);
+    for I := 0 to Children - 1 do Node(Me);
+  end;
+
+var
+  Roots, I: Integer;
+begin
+  Acc := '';
+  D := HexBytes(Raw);
+  Roots := Int32(1);
+  P := 5;
+  Made := 0;
+  for I := 0 to Roots - 1 do Node(-1);
+  Result := Acc;
 end;
 
 function Assignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText): string;
@@ -214,8 +473,12 @@ begin
       if IsSkipped(Path, Root) then Continue;
       if Target <> '' then Path := Target + '.' + Path;
       case P.Kind of
-        dvkString: Value := DfmQuote(DfmDecode(P.Raw));
-        dvkNumber, dvkSet: Value := Trim(P.Raw);
+        dvkString, dvkNumber, dvkSet:
+          begin
+            Value := PropValue(P);
+            if L.Shift and SameText(P.Path, 'Left') then Value := IntToStr(StrToIntDef(Value, 0) + L.ScrollX)
+            else if L.Shift and SameText(P.Path, 'Top') then Value := IntToStr(StrToIntDef(Value, 0) + L.ScrollY);
+          end;
         dvkName:
           begin
             Value := Trim(P.Raw);
@@ -238,8 +501,19 @@ begin
           end;
         dvkBinary:
           begin
-            if SameText(P.Path, 'Picture.Data') and not Root then
-              Result := Result + PictureLoad(P.Raw, Target, L.FormName, L.Assets);
+            if (SameText(P.Path, 'Picture.Data') or SameText(P.Path, 'Glyph.Data')) and not Root then
+              Result := Result + PictureLoad(P.Raw, Target, Copy(P.Path, 1, Pos('.', P.Path) - 1), L.FormName, L.Assets)
+            else if SameText(P.Path, 'Items.Data') and SameText(Obj.ClassName, 'TListView') and not Root then
+              Result := Result + ListItemsLoad(P.Raw, Target)
+            else if SameText(P.Path, 'Items.Data') and SameText(Obj.ClassName, 'TTreeView') and not Root then
+              Result := Result + TreeNodesLoad(P.Raw, Target)
+            else if SameText(P.Path, 'Bitmap') and SameText(Obj.ClassName, 'TImageList') and not Root then
+              Result := Result + ImageListLoad(P.Raw, Target, L.FormName, L.Assets);
+            Continue;
+          end;
+        dvkCollection:
+          begin
+            Result := Result + CollectionItems(Obj, P, Path);
             Continue;
           end;
       else
@@ -308,8 +582,11 @@ begin
     { a menu's first items belong to its Items }
     Parent := ParentName;
     if SameText(C.ClassName, 'TMenuItem') and not SameText(Obj.ClassName, 'TMenuItem') then Parent := Parent + '.Items';
+    L.Shift := ParentName = 'Self';
     Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
-      C.Name + '.Parent := ' + Parent + '; ' + Assignments(C, C.Name, False, L) + Components(C, C.Name, L);
+      C.Name + '.Parent := ' + Parent + '; ' + Assignments(C, C.Name, False, L);
+    L.Shift := False;
+    Result := Result + Components(C, C.Name, L);
   end;
 end;
 
@@ -388,6 +665,13 @@ begin
     L.Names.CaseSensitive := False;
     CollectNames(D.Root, L.Names);
     L.Late := '';
+    L.ScrollX := 0;
+    L.ScrollY := 0;
+    L.Shift := False;
+    if D.Root.FindProp('HorzScrollBar.Position') <> nil then
+      L.ScrollX := StrToIntDef(Trim(D.Root.FindProp('HorzScrollBar.Position').Raw), 0);
+    if D.Root.FindProp('VertScrollBar.Position') <> nil then
+      L.ScrollY := StrToIntDef(Trim(D.Root.FindProp('VertScrollBar.Position').Raw), 0);
     Result := 'procedure ' + FormClass + '._DfmLoad; begin ' + Assignments(D.Root, '', True, L) + RootClientSize(D.Root);
     Result := Result + Components(D.Root, 'Self', L) + L.Late + 'end;';
     { one line }
@@ -418,6 +702,52 @@ begin
   Result := Result + '"';
 end;
 
+{ a set in the form's text ("[fsBold, fsItalic]") as the integer the Android runtime keeps it in: a set's elements
+  are its bits, in the order of Delphi's enum types - the ones the runtime declares. The sets a form's text uses are
+  the font's style, a control's anchors and a form's border icons; any other name is left as it was, and the C++ front
+  end reports it. }
+function CppSetValue(const Path, Raw: string): string;
+var
+  Prop, Body, Elem, Elem2, Table, Bits: string;
+  I, P, Bit, Mask: Integer;
+  Ok: Boolean;
+begin
+  Result := Raw;
+  if (Length(Raw) < 2) or (Raw[1] <> '[') then Exit;
+  Prop := LowerCase(Copy(Path, LastDelimiter('.', Path) + 1, MaxInt));
+  if Prop = 'style' then Table := 'fsbold=1,fsitalic=2,fsunderline=4,fsstrikeout=8'
+  else if Prop = 'anchors' then Table := 'aktop=1,akleft=2,akright=4,akbottom=8'
+  else if Prop = 'bordericons' then Table := 'bisystemmenu=1,biminimize=2,bimaximize=4,bihelp=8'
+  else Exit;
+  Body := Trim(Copy(Raw, 2, Length(Raw) - 2));
+  Mask := 0;
+  Ok := True;
+  while Body <> '' do
+  begin
+    P := Pos(',', Body);
+    if P = 0 then begin Elem := Trim(Body); Body := ''; end
+    else begin Elem := Trim(Copy(Body, 1, P - 1)); Delete(Body, 1, P); end;
+    if Elem = '' then Continue;
+    Elem := LowerCase(Elem);
+    Bits := Table;
+    Bit := 0;
+    while Bits <> '' do
+    begin
+      P := Pos(',', Bits);
+      if P = 0 then begin Elem2 := Bits; Bits := ''; end
+      else begin Elem2 := Copy(Bits, 1, P - 1); Delete(Bits, 1, P); end;
+      if SameText(Copy(Elem2, 1, Pos('=', Elem2) - 1), Elem) then
+      begin
+        Bit := StrToIntDef(Copy(Elem2, Pos('=', Elem2) + 1, MaxInt), 0);
+        Break;
+      end;
+    end;
+    if Bit = 0 then begin Ok := False; Break; end;
+    Mask := Mask or Bit;
+  end;
+  if Ok then Result := IntToStr(Mask);
+end;
+
 function CppAssignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText): string;
 var
   I, J: Integer;
@@ -437,7 +767,8 @@ begin
       if Target <> '' then Path := Target + '.' + Path;
       case P.Kind of
         dvkString: Value := CppStr(DfmDecode(P.Raw));
-        dvkNumber, dvkSet: Value := Trim(P.Raw);
+        dvkNumber: Value := Trim(P.Raw);
+        dvkSet: Value := CppSetValue(Path, Trim(P.Raw));
         dvkName:
           begin
             Value := Trim(P.Raw);

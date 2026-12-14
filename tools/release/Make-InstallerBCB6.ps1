@@ -103,12 +103,17 @@ Get-ChildItem -LiteralPath (Join-Path $repo 'source\android\rtl') -File -Filter 
 Get-ChildItem -LiteralPath (Join-Path $repo 'Include\Android') -File -Filter '*.hpp' |
   ForEach-Object { CopyTo $_.FullName $androidinc }
 
-# the Android demo, sources only
-$androidDemo = Join-Path $demos 'AndroidDemo'
+# the Android demos: AndroidDemos.bpg and the nine programs in a folder each, sources only
+$androidDemo = Join-Path $demos 'AndroidDemos'
 New-Item -ItemType Directory $androidDemo -Force | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $repo 'demos\android') -File | Where-Object {
-  $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key'
-} | ForEach-Object { CopyTo $_.FullName $androidDemo }
+Get-ChildItem -LiteralPath (Join-Path $repo 'demos\android') -Recurse -File | Where-Object {
+  $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key', '.dex'
+} | ForEach-Object {
+  $rel = $_.FullName.Substring((Join-Path $repo 'demos\android').Length + 1)
+  $parent = Split-Path $rel -Parent
+  $to = if ($parent -eq '') { $androidDemo } else { Join-Path $androidDemo $parent }
+  CopyTo $_.FullName $to
+}
 
 # the C++ Android demo, sources only (its .cpp, README and build.ps1)
 $androidCppDemo = Join-Path $demos 'AndroidDemoCpp'
@@ -138,8 +143,11 @@ Get-ChildItem -LiteralPath $bin -File | Sort-Object Name | ForEach-Object {
 Get-ChildItem -LiteralPath $androidsrc -File | Sort-Object Name | ForEach-Object {
   $lines.Add('Source: "payload-bcb6\Source\Android\' + $_.Name + '"; DestDir: "{app}\Source\Android"; Flags: ignoreversion')
 }
-Get-ChildItem -LiteralPath $androidDemo -File | Sort-Object Name | ForEach-Object {
-  $lines.Add('Source: "payload-bcb6\Demos\AndroidDemo\' + $_.Name + '"; DestDir: "{app}\Demos\AndroidDemo"; Flags: ignoreversion')
+Get-ChildItem -LiteralPath $androidDemo -Recurse -File | Sort-Object FullName | ForEach-Object {
+  $rel = $_.FullName.Substring($androidDemo.Length + 1)
+  $dir = Split-Path $rel -Parent
+  $dest = if ($dir -eq '') { '{app}\Demos\AndroidDemos' } else { '{app}\Demos\AndroidDemos\' + $dir }
+  $lines.Add('Source: "payload-bcb6\Demos\AndroidDemos\' + $rel + '"; DestDir: "' + $dest + '"; Flags: ignoreversion')
 }
 # the C++ Android demo, into C++Builder 6's Demos\AndroidDemoCpp
 Get-ChildItem -LiteralPath $androidCppDemo -File | Sort-Object Name | ForEach-Object {

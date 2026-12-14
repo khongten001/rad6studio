@@ -1,6 +1,6 @@
 {**********************************************************}
 {                                                          }
-{     RAD Studio                                            }
+{     D6 Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
@@ -8,20 +8,20 @@
 {                                                          }
 {**********************************************************}
 
-program AndroidDemo;
+program ThreadsDemo;
 
-{ An Android program made with RAD Studio: a showcase of its Android runtime's controls (README.md). Its target platform,
-  Android, is in AndroidDemo.dof. }
+{ An Android program made with D6 Studio: TThread with Synchronize, a critical section and an event (README.md). Its
+  target platform, Android, is in ThreadsDemo.dof. }
 
 uses
   Forms,
-  DemoMain in 'DemoMain.pas' {DemoForm};
+  ThreadsMain in 'ThreadsMain.pas' {ThreadsForm};
 
 {$R *.res}
 
 begin
   Application.Initialize;
-  Application.Title := 'Android Demo';
-  Application.CreateForm(TDemoForm, DemoForm);
+  Application.Title := 'Threads Demo';
+  Application.CreateForm(TThreadsForm, ThreadsForm);
   Application.Run;
 end.

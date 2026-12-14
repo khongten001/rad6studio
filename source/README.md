@@ -97,9 +97,12 @@ Setup changes Delphi 6's own folder:
   Setup's **Components** page lists the two experts and the Windows 11 components, each on by
   default: leave out what you do not want. One left out of an update is taken out of the
   installation that had it.
-- **Three demos** go into Delphi 6's `Demos` folder, as sources to open and build: `ModernDemo`, a
-  tour of the modernized RTL/VCL, `OtaDemo`, the Open Tools API demo, and `AndroidDemo`, an Android
-  program that shows every control of the Android runtime. Uninstalling removes them with what was built in them.
+- **The demos** go into Delphi 6's `Demos` folder, as sources to open and build: `ModernDemo`, a
+  tour of the modernized RTL/VCL, `OtaDemo`, the Open Tools API demo, and `AndroidDemos`, a project group of nine
+  Android programs, one feature of the Android runtime each - the controls, the common controls, canvas, touch and
+  keys, threads, forms and dialogs, a form that scrolls between its bars, more controls (buttons, trees, grids,
+  pickers), sockets (a chat, a web page's headers), and the device (sensors, location, camera, notifications). Uninstalling removes them with what was
+  built in them.
 - **The UTF-8 compiler** goes into `Bin` too: `dcc32u8.exe`, Delphi 6's own `dcc32.exe` under
   another name (a hard link to it, else a copy), with `dcc32u8.exe.manifest`, which starts it with
   UTF-8 as its code page. D6 Studio compiles your programs that run in UTF-8 with it (see Target
@@ -145,12 +148,15 @@ Uninstalling D6 Studio puts Delphi 6's `Bin`, `Lib` and `Source` back as they we
   and design windows, is deleted, for the user who uninstalls. What D6 Studio shares with Delphi 6
 (below) stays Delphi 6's.
 
-Packages you built while D6 Studio was installed - your own, or a third party's built from its
-sources - and programs you built with run-time packages were compiled against the modernized
-RTL/VCL, and they import from its run-time packages what Borland's do not have. After uninstalling,
-Delphi 6 cannot load them and names the entry point it misses (`@Utf8mode@initialization$qqrv`, for
-example): build them again in Delphi 6 (*Project | Build*; a third-party package by its own installer
-or build script). Programs built without run-time packages keep working.
+Packages you built while D6 Studio was installed - your own, or a third party's such as ReportBuilder built from its
+sources - and programs you built with run-time packages were compiled against the modernized RTL/VCL. Those that call
+only Delphi 6's own routines keep loading in Delphi 6 after uninstalling. Those built with D6 Studio 2.0.0.0 or
+earlier, and those that call the modernized RTL/VCL's new routines (the Windows 11 components, for example), import
+from its run-time packages what Borland's do not have: after uninstalling, Delphi 6 cannot load them and names the
+entry point it misses (`@Utf8mode@initialization$qqrv`, for example). Build them again in Delphi 6 (*Project | Build*;
+a third-party package by its own installer or build script). Programs built without run-time packages keep working.
+The uninstaller names the packages of 2.0.0.0 or earlier it finds - among Delphi 6's installed and disabled design
+packages and in `Projects\Bpl` - and asks before it goes on.
 
 Close D6 Studio, Delphi 6 and any WinHelp window first, and every program built with run-time
 packages: Setup and the uninstaller change nothing while a program runs from `Bin`, uses Delphi 6's
@@ -332,7 +338,9 @@ compiler into Android's bytecode and a signed package, `<project>.apk` - no RAD 
 Android SDK; *File ▸ New ▸ Other ▸ Android Application* makes such a project. Run installs the package on
 the device Android's `adb` reaches and starts it (`adb` from Android's platform tools, on the PATH or in the
 Android SDK). *Project ▸ Options ▸ Android* has the package's name, label, versions, SDK levels (Android 7.0
-and later by default), permissions and a release keystore; without one, D6 Studio's debug key signs it. The whole
+and later by default), the theme (the device's light or dark one by default), permissions and a release keystore;
+without one, D6 Studio's debug key signs it. A check box there
+writes the App Bundle (`.aab`) Google Play takes beside the package. The whole
 guide - your first program, forms, the language, debugging, releasing: [ANDROID.md](ANDROID.md), beside this file.
 
 - **The language.** Delphi 6 Pascal without `asm` or the Windows API; `string` is Android's, in UTF-16. Nested
@@ -342,17 +350,20 @@ guide - your first program, forms, the language, debugging, releasing: [ANDROID.
   and `CompareMem` through Delphi 6's bytes, untyped `var` / `const` parameters, `Variant` with the `Variants` unit,
   old-style `object` types, text and typed files and variant records work as in Delphi - records in Delphi 6's
   layout, so a data file written on Windows reads on the device and a variant part's fields overlay one another as there.
+  `TThread` with `Synchronize`, `threadvar` and `SyncObjs`' critical sections and events work as in Delphi 6 too.
 - **The units.** The program uses D6 Studio's Android runtime - `System`, `SysUtils`, `Types`, `Classes`, `Contnrs`,
   `Math`, `StrUtils`, `DateUtils`, `IniFiles`, `Graphics`, `Controls`, `StdCtrls`, `ExtCtrls`, `Menus`, `Forms`,
-  `Dialogs`, `AndroidApi`, `Variants` and `Windows`' routines that need no Windows (`MulDiv`, `RGB`, `Sleep` ...) -, which Setup
+  `Dialogs`, `AndroidApi`, `Variants`, `SyncObjs` and `Windows`' routines that need no Windows (`MulDiv`, `RGB`, `Sleep` ...) -, which Setup
   installs as sources into
   Delphi 6's `Source\Android`; code insight reads them for an Android project. Android's own classes are
   declared in Pascal with `{$JAVA 'package/Class'}` before their type.
 - **Forms.** Designed with Delphi 6's components - the palette offers only those the runtime has while an Android
   project's form is shown: labels, buttons, edits, memos, check boxes, radio buttons and groups, list and combo
-  boxes, group boxes, panels, bevels and images become Android's own views at their places and designed sizes - the
+  boxes, group boxes, panels, bevels, images, page controls, progress and track bars, status bars and report list
+  views become Android's own views at their places and designed sizes - the
   designed form scaled to the screen's width, a taller one scrolling -, laid out again by Align and Anchors when the device turns; a main menu is the title bar's menu, a popup menu
-  opens on a long press, timers tick; their events work as in Delphi.
+  opens on a long press, timers tick; their events work as in Delphi. Further forms show over the main one - a dialog
+  form floating -, `ShowModal`, `MessageDlg` and `InputQuery` wait for their answer, and Back closes the top form.
 - **Debugging.** Run starts the program under the integrated debugger: source breakpoints, steps (over the
   runtime's units), Pause, the call stack, local variables, watches and value tips of variables, fields and globals,
   Evaluate/Modify and changed values, breakpoint conditions, pass counts and actions, stops at every `raise` with

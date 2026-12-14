@@ -12,23 +12,88 @@ unit ExtCtrls;
 
 { D6 Studio's ExtCtrls for Android programs: TPanel (a view that holds others, in its colour, its caption in its middle,
   Material's outlined card), TBevel (its frame or line in Material's outline colour), TTimer (OnTimer every Interval
-  milliseconds on the program's thread), TImage (an ImageView of its TPicture: a form's picture is an asset of the APK)
-  and TRadioGroup (a group box of radio buttons, one per item, in its columns). }
+  milliseconds on the program's thread), TImage (an ImageView of its TPicture: a form's picture is an asset of the APK;
+  its Canvas a bitmap's), TPaintBox (its OnPaint on its Canvas), TRadioGroup (a group box of radio buttons, one per
+  item, in its columns), TShape (drawn in its Pen and Brush as the VCL draws it) and TSplitter (a drag of it sizes the
+  control it follows, as the VCL's). }
 
 interface
 
 uses
-  Classes, Graphics, Controls, StdCtrls, AndroidApi;
+  Types, Classes, Graphics, Controls, StdCtrls, AndroidApi;
 
 type
   TBevelShape = (bsBox, bsFrame, bsTopLine, bsBottomLine, bsLeftLine, bsRightLine, bsSpacer);
+  TShapeType = (stRectangle, stSquare, stRoundRect, stRoundSquare, stEllipse, stCircle);
+  TResizeStyle = (rsNone, rsLine, rsUpdate, rsPattern);
+  TCanResizeEvent = procedure(Sender: TObject; var NewSize: Integer; var Accept: Boolean) of object;
+
+  TShape = class(TDrawnControl)
+  private
+    FPen: TPen;
+    FBrush: TBrush;
+    FShape: TShapeType;
+    procedure StyleChanged(Sender: TObject);
+    procedure SetPen(Value: TPen);
+    procedure SetBrush(Value: TBrush);
+    procedure SetShape(Value: TShapeType);
+  protected
+    procedure Paint; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Pen: TPen read FPen write SetPen;
+    property Brush: TBrush read FBrush write SetBrush;
+    property Shape: TShapeType read FShape write SetShape;
+  end;
+
+  { invisible, as the VCL's at run time; a drag of it sizes the control aligned before it on its side - the one it
+    touches -, the others laid out again at once (rsUpdate's way, whatever ResizeStyle says) }
+  TSplitter = class(TDrawnControl)
+  private
+    FControl: TControl;
+    FDown, FSize: Integer;
+    FMinSize: Integer;
+    FResizeStyle: TResizeStyle;
+    FBeveled, FAutoSnap: Boolean;
+    FOnCanResize: TCanResizeEvent;
+    FOnMoved: TNotifyEvent;
+    function FindControl: TControl;
+  protected
+    function WantsTouches: Boolean; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property MinSize: Integer read FMinSize write FMinSize;
+    property ResizeStyle: TResizeStyle read FResizeStyle write FResizeStyle;
+    property Beveled: Boolean read FBeveled write FBeveled;
+    property AutoSnap: Boolean read FAutoSnap write FAutoSnap;
+    property OnCanResize: TCanResizeEvent read FOnCanResize write FOnCanResize;
+    property OnMoved: TNotifyEvent read FOnMoved write FOnMoved;
+  end;
+
+  TBevelCut = (bvNone, bvLowered, bvRaised, bvSpace);
+  TBevelWidth = 1..MaxInt;
+  TBorderWidth = 0..MaxInt;
 
   TPanel = class(TWinControl)
   private
     FTitle: JTextView;
+    FBevelInner, FBevelOuter: TBevelCut;
+    FBevelWidth: TBevelWidth;
+    FBorderWidth: TBorderWidth;
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure UpdateView; override;
+    { the VCL's: inside the border and the bevels }
+    procedure AdjustClientRect(var Rect: TRect); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property BevelInner: TBevelCut read FBevelInner write FBevelInner;
+    property BevelOuter: TBevelCut read FBevelOuter write FBevelOuter;
+    property BevelWidth: TBevelWidth read FBevelWidth write FBevelWidth;
+    property BorderWidth: TBorderWidth read FBorderWidth write FBorderWidth;
   end;
 
   TBevel = class(TControl)
@@ -64,23 +129,39 @@ type
   TImage = class(TControl)
   private
     FPicture: TPicture;
+    FShown: JBitmap;                // the bitmap the view shows
     FStretch, FCenter, FProportional, FAutoSize, FTransparent: Boolean;
     procedure PictureChanged(Sender: TObject);
     procedure SetStretch(Value: Boolean);
     procedure SetCenter(Value: Boolean);
     procedure SetProportional(Value: Boolean);
     procedure SetAutoSize(Value: Boolean);
+    function GetImageCanvas: TCanvas;
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure UpdateView; override;
   public
     constructor Create(AOwner: TComponent); override;
     property Picture: TPicture read FPicture;
+    { the picture's bitmap's canvas - a bitmap of the image's size made when it has no picture }
+    property Canvas: TCanvas read GetImageCanvas;
     property Stretch: Boolean read FStretch write SetStretch;
     property Center: Boolean read FCenter write SetCenter;
     property Proportional: Boolean read FProportional write SetProportional;
     property AutoSize: Boolean read FAutoSize write SetAutoSize;
     property Transparent: Boolean read FTransparent write FTransparent;
+  end;
+
+  TPaintBox = class(TControl)
+  private
+    FOnPaint: TNotifyEvent;
+  protected
+    function CreateView(Ctx: JContext): JView; override;
+    procedure Paint; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Canvas: TCanvas read GetCanvas;
+    property OnPaint: TNotifyEvent read FOnPaint write FOnPaint;
   end;
 
   TRadioGroup = class(TGroupBox)
@@ -105,6 +186,9 @@ type
   end;
 
 implementation
+
+uses
+  Menus;
 
 constructor TTimer.Create(AOwner: TComponent);
 begin
@@ -164,35 +248,71 @@ end;
 procedure TImage.UpdateView;
 var
   B: JBitmap;
+  M: JMatrix;
   Mode: string;
 begin
   inherited UpdateView;
   if View = nil then Exit;
-  B := FPicture.Bitmap;
-  if B = nil then
+  B := nil;
+  if FPicture.Graphic is TBitmap then B := TBitmap(FPicture.Graphic).Handle;
+  if B <> FShown then
   begin
-    JImageView(View).setImageBitmap(nil);
-    Exit;
+    FShown := B;
+    JImageView(View).setImageBitmap(B);
   end;
+  if B = nil then Exit;
   if FStretch or FProportional then
   begin
     if not FProportional then Mode := 'FIT_XY'
     else if FCenter then Mode := 'FIT_CENTER'
     else Mode := 'FIT_START';
+    JImageView(View).setScaleType(JScaleType.valueOf(Mode));
   end
   else
   begin
-    B := JBitmap.createScaledBitmap(B, Px(FPicture.Width), Px(FPicture.Height), True);
-    if FCenter then Mode := 'CENTER' else Mode := 'MATRIX';
+    { the bitmap itself in the form's scale - what its canvas draws shows at once -, at the top left or centred }
+    M := JMatrix.Create;
+    M.setScale(Scale, Scale);
+    if FCenter then M.postTranslate((Px(Width) - Px(FPicture.Width)) / 2, (Px(Height) - Px(FPicture.Height)) / 2);
+    JImageView(View).setScaleType(JScaleType.valueOf('MATRIX'));
+    JImageView(View).setImageMatrix(M);
   end;
-  JImageView(View).setScaleType(JScaleType.valueOf(Mode));
-  JImageView(View).setImageBitmap(B);
+  View.invalidate;
 end;
 
 procedure TImage.PictureChanged(Sender: TObject);
 begin
-  if FAutoSize and (FPicture.Bitmap <> nil) then SetBounds(Left, Top, FPicture.Width, FPicture.Height);
+  if FAutoSize and (FPicture.Graphic <> nil) and not FPicture.Graphic.Empty and
+    ((Width <> FPicture.Width) or (Height <> FPicture.Height)) then
+    SetBounds(Left, Top, FPicture.Width, FPicture.Height);
   UpdateView;
+end;
+
+function TImage.GetImageCanvas: TCanvas;
+begin
+  if (FPicture.Graphic = nil) or FPicture.Graphic.Empty then
+  begin
+    FPicture.Bitmap.Width := Width;
+    FPicture.Bitmap.Height := Height;
+  end;
+  Result := FPicture.Bitmap.Canvas;
+end;
+
+constructor TPaintBox.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Width := 105;
+  Height := 105;
+end;
+
+function TPaintBox.CreateView(Ctx: JContext): JView;
+begin
+  Result := PaintView(Ctx);
+end;
+
+procedure TPaintBox.Paint;
+begin
+  if Assigned(FOnPaint) then FOnPaint(Self);
 end;
 
 procedure TImage.SetStretch(Value: Boolean);
@@ -299,6 +419,179 @@ begin
   ArrangeButtons;
 end;
 
+{ ---- TShape ---- }
+
+constructor TShape.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Width := 65;
+  Height := 65;
+  FPen := TPen.Create;
+  FPen.OnChange := StyleChanged;
+  FBrush := TBrush.Create;
+  FBrush.OnChange := StyleChanged;
+end;
+
+procedure TShape.StyleChanged(Sender: TObject);
+begin
+  Changed;
+end;
+
+procedure TShape.SetPen(Value: TPen);
+begin
+  FPen.Assign(Value);
+  Changed;
+end;
+
+procedure TShape.SetBrush(Value: TBrush);
+begin
+  FBrush.Assign(Value);
+  Changed;
+end;
+
+procedure TShape.SetShape(Value: TShapeType);
+begin
+  FShape := Value;
+  Changed;
+end;
+
+{ the VCL's: the outline inside the bounds by half the pen, a square or circle in the middle of the shorter side, a
+  rounded rectangle's corners a quarter of it }
+procedure TShape.Paint;
+var
+  X, Y, W, H, S: Integer;
+begin
+  Canvas.Pen := FPen;
+  Canvas.Brush := FBrush;
+  X := FPen.Width div 2;
+  Y := X;
+  W := Width - FPen.Width + 1;
+  H := Height - FPen.Width + 1;
+  if FPen.Width = 0 then
+  begin
+    Dec(W);
+    Dec(H);
+  end;
+  if W < H then S := W else S := H;
+  if FShape in [stSquare, stRoundSquare, stCircle] then
+  begin
+    Inc(X, (W - S) div 2);
+    Inc(Y, (H - S) div 2);
+    W := S;
+    H := S;
+  end;
+  case FShape of
+    stRectangle, stSquare: Canvas.Rectangle(X, Y, X + W, Y + H);
+    stRoundRect, stRoundSquare: Canvas.RoundRect(X, Y, X + W, Y + H, S div 4, S div 4);
+  else
+    Canvas.Ellipse(X, Y, X + W, Y + H);
+  end;
+end;
+
+{ ---- TSplitter ---- }
+
+constructor TSplitter.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Align := alLeft;
+  Width := 3;
+  FMinSize := 30;
+  FResizeStyle := rsPattern;
+  FAutoSnap := True;
+end;
+
+{ the VCL's: the visible control of its alignment whose edge it touches }
+function TSplitter.FindControl: TControl;
+var
+  I: Integer;
+  C: TControl;
+begin
+  Result := nil;
+  if Parent = nil then Exit;
+  for I := 0 to Parent.ControlCount - 1 do
+  begin
+    C := Parent.Controls[I];
+    if (C = Self) or not C.Visible or (C.Align <> Align) then Continue;
+    case Align of
+      alLeft: if C.Left + C.Width = Left then Result := C;
+      alRight: if C.Left = Left + Width then Result := C;
+      alTop: if C.Top + C.Height = Top then Result := C;
+      alBottom: if C.Top = Top + Height then Result := C;
+    end;
+    if Result <> nil then Exit;
+  end;
+end;
+
+function TSplitter.WantsTouches: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TSplitter.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  FControl := FindControl;
+  if Align in [alLeft, alRight] then FDown := X else FDown := Y;
+  if FControl = nil then Exit;
+  if Align in [alLeft, alRight] then FSize := FControl.Width else FSize := FControl.Height;
+end;
+
+{ the control's new size by the finger's move from where it went down - the splitter moves with it, so the place under
+  the finger stays its own -, at least MinSize and leaving MinSize of the parent }
+procedure TSplitter.MouseMove(Shift: TShiftState; X, Y: Integer);
+var
+  Delta, NewSize, Most: Integer;
+  Accept: Boolean;
+begin
+  inherited MouseMove(Shift, X, Y);
+  if FControl = nil then Exit;
+  if Align in [alLeft, alRight] then Delta := X - FDown else Delta := Y - FDown;
+  if Align in [alRight, alBottom] then Delta := -Delta;
+  NewSize := FSize + Delta;
+  case Align of
+    alLeft: Most := Parent.ClientW - FControl.Left - Width - FMinSize;
+    alRight: Most := FControl.Left + FControl.Width - Width - FMinSize;
+    alTop: Most := Parent.ClientH - FControl.Top - Height - FMinSize;
+  else
+    Most := FControl.Top + FControl.Height - Height - FMinSize;
+  end;
+  if NewSize > Most then NewSize := Most;
+  if NewSize < FMinSize then NewSize := FMinSize;
+  if NewSize = FSize then Exit;
+  Accept := True;
+  if Assigned(FOnCanResize) then FOnCanResize(Self, NewSize, Accept);
+  if not Accept then Exit;
+  FSize := NewSize;
+  if Align in [alLeft, alRight] then FControl.Width := NewSize else FControl.Height := NewSize;
+  Parent.Realign;
+end;
+
+procedure TSplitter.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseUp(Button, Shift, X, Y);
+  if (FControl <> nil) and Assigned(FOnMoved) then FOnMoved(Self);
+  FControl := nil;
+end;
+
+constructor TPanel.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Width := 185;
+  Height := 41;
+  FBevelOuter := bvRaised;
+  FBevelWidth := 1;
+end;
+
+procedure TPanel.AdjustClientRect(var Rect: TRect);
+var
+  N: Integer;
+begin
+  N := FBorderWidth;
+  if FBevelOuter <> bvNone then Inc(N, FBevelWidth);
+  if FBevelInner <> bvNone then Inc(N, FBevelWidth);
+  Rect := Types.Rect(Rect.Left + N, Rect.Top + N, Rect.Right - N, Rect.Bottom - N);
+end;
+
 function TPanel.CreateView(Ctx: JContext): JView;
 var
   F: JFrameLayout;
@@ -315,7 +608,7 @@ begin
   inherited UpdateView;
   if FTitle = nil then Exit;
   View.setBackground(RoundBox(Self, ColorToArgb(Color), ThemeColor(trOutlineVariant), 1, FieldRadius));
-  FTitle.setText(Caption);
+  FTitle.setText(StripHotkey(Caption));
   ApplyFont(FTitle);
   FTitle.setIncludeFontPadding(False);
   FTitle.setGravity(GRAVITY_CENTER);

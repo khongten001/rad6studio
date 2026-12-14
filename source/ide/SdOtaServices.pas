@@ -141,7 +141,7 @@ uses
   SdEditorThemes, SdEditorOptions, SdIcons,
   SdFileNames, SdOtaDesktop, SdFormDesigner, SdOtaToDo, SdOtaCodeInsight, SdOtaSpeedSettings,
   SdOtaToolsFilter, SdOtaRecord, SdOtaFileSystems, SdPageFileSystem, SdUI, SdOtaLegacy, SdOtaEditWindow,
-  SdTypeLib, Utf8Mode, SdOtaStudio, SdOtaEditors;
+  SdTypeLib, Utf8Mode, SdOtaStudio, SdOtaEditors, SdDiag;
 
 type
   TSdIDEServices = class;
@@ -1595,6 +1595,76 @@ begin
   end;
 end;
 
+{ Delphi 6's version for the program's own file. A DLL expert that chooses what it loads by the IDE's
+  version reads delphi32.exe's where it asks for D6Studio.exe's - CnWizards' loader takes CnWizards_D<n>.dll
+  from the major version of Application.ExeName. Its calls of version.dll's routines are pointed at these
+  as it is loaded; any other file reads its own version. }
+
+{ delphi32.exe of Delphi's Bin when Name is this program's file, else '' }
+function DelphiForProgram(const Name: WideString): WideString;
+var
+  Own: array[0..MAX_PATH] of WideChar;
+  Full: array[0..MAX_PATH] of WideChar;
+  P: PWideChar;
+begin
+  Result := '';
+  if Name = '' then Exit;
+  if GetModuleFileNameW(0, Own, MAX_PATH) = 0 then Exit;
+  if GetFullPathNameW(PWideChar(Name), MAX_PATH, Full, P) = 0 then Exit;
+  if lstrcmpiW(Own, Full) <> 0 then Exit;
+  if FileExists(DelphiBin + 'delphi32.exe') then
+    Result := CodePageToWide(DelphiBin + 'delphi32.exe', CP_ACP);
+end;
+
+function ExpertVersionSizeA(lptstrFilename: PAnsiChar; var lpdwHandle: DWORD): DWORD; stdcall;
+var
+  D: WideString;
+begin
+  D := DelphiForProgram(CodePageToWide(lptstrFilename, CP_ACP));
+  if D <> '' then Result := GetFileVersionInfoSizeW(PWideChar(D), lpdwHandle)
+  else Result := GetFileVersionInfoSizeA(lptstrFilename, lpdwHandle);
+end;
+
+function ExpertVersionInfoA(lptstrFilename: PAnsiChar; dwHandle, dwLen: DWORD; lpData: Pointer): BOOL; stdcall;
+var
+  D: WideString;
+begin
+  D := DelphiForProgram(CodePageToWide(lptstrFilename, CP_ACP));
+  if D <> '' then Result := GetFileVersionInfoW(PWideChar(D), dwHandle, dwLen, lpData)
+  else Result := GetFileVersionInfoA(lptstrFilename, dwHandle, dwLen, lpData);
+end;
+
+function ExpertVersionSizeW(lptstrFilename: PWideChar; var lpdwHandle: DWORD): DWORD; stdcall;
+var
+  D: WideString;
+begin
+  D := DelphiForProgram(lptstrFilename);
+  if D <> '' then lptstrFilename := PWideChar(D);
+  Result := GetFileVersionInfoSizeW(lptstrFilename, lpdwHandle);
+end;
+
+function ExpertVersionInfoW(lptstrFilename: PWideChar; dwHandle, dwLen: DWORD; lpData: Pointer): BOOL; stdcall;
+var
+  D: WideString;
+begin
+  D := DelphiForProgram(lptstrFilename);
+  if D <> '' then lptstrFilename := PWideChar(D);
+  Result := GetFileVersionInfoW(lptstrFilename, dwHandle, dwLen, lpData);
+end;
+
+{ the expert Module's calls of version.dll's routines pointed at the four above }
+procedure AnswerVersionAsDelphi(Module: HMODULE);
+var
+  V: HMODULE;
+begin
+  V := GetModuleHandle('version.dll');
+  if V = 0 then Exit;               // the expert does not import it
+  RedirectImport(Module, GetProcAddress(V, 'GetFileVersionInfoSizeA'), @ExpertVersionSizeA);
+  RedirectImport(Module, GetProcAddress(V, 'GetFileVersionInfoA'), @ExpertVersionInfoA);
+  RedirectImport(Module, GetProcAddress(V, 'GetFileVersionInfoSizeW'), @ExpertVersionSizeW);
+  RedirectImport(Module, GetProcAddress(V, 'GetFileVersionInfoW'), @ExpertVersionInfoW);
+end;
+
 { Delphi 6's LoadExpertLib for each DLL: Delphi 1-3's entry point INITEXPERT0017 first, then the
   Open Tools API's INITWIZARD0001 - a DLL may have both. One that fails - an entry point returns
   False or raises, or it has neither - loses what it registered, its terminate procedures run, it
@@ -1631,6 +1701,7 @@ begin
       end;
       InstallUtf8ShimsForModules;
       InstallIdeHooks;
+      AnswerVersionAsDelphi(M);
       OldInit := GetProcAddress(M, ExpertEntryPoint);
       @Init := GetProcAddress(M, WizardEntryPoint);
       if (OldInit = nil) and not Assigned(Init) then

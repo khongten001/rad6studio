@@ -56,6 +56,7 @@ type
     function length: Integer;
     function charAt(Index: Integer): Char;
     function toString: string;
+    function subSequence(Start, Stop: Integer): JCharSequence;
   end;
 
   {$JAVA 'java/lang/String'}
@@ -138,6 +139,56 @@ type
     class function i(Tag, Msg: string): Integer;
     class function e(Tag, Msg: string): Integer; overload;
     class function e(Tag, Msg: string; Tr: JThrowable): Integer; overload;
+  end;
+
+  {$JAVA 'java/lang/Runnable'}
+  JRunnable = interface
+    procedure run;
+  end;
+
+  { a thread of the program: TThread's (Classes), Sleep's and GetCurrentThreadId's (Windows) }
+  {$JAVA 'java/lang/Thread'}
+  JThread = class(JObject)
+  public
+    constructor Create(Target: JRunnable);
+    class function currentThread: JThread;
+    class procedure sleep(Millis: Int64);
+    function getId: Int64;
+    procedure start;
+    procedure join(Millis: Int64);
+    function isAlive: Boolean;
+    procedure setPriority(Priority: Integer);
+    function getPriority: Integer;
+  end;
+
+  { a condition of a lock: what TEvent (SyncObjs) and Synchronize (Classes) wait for }
+  {$JAVA 'java/util/concurrent/locks/Condition'}
+  JCondition = interface
+    procedure await;
+    { at most Nanos; what is left of them (0 or less: the time ran out) }
+    function awaitNanos(Nanos: Int64): Int64;
+    procedure signal;
+    procedure signalAll;
+  end;
+
+  { a lock its thread may take again: TCriticalSection's (SyncObjs), the runtime's own shared state's }
+  {$JAVA 'java/util/concurrent/locks/ReentrantLock'}
+  JReentrantLock = class(JObject)
+  public
+    constructor Create;
+    procedure lock;
+    procedure unlock;
+    function tryLock: Boolean;
+    function newCondition: JCondition;
+  end;
+
+  { a flag the threads see at once: TThread.Terminated (Classes) }
+  {$JAVA 'java/util/concurrent/atomic/AtomicBoolean'}
+  JAtomicBoolean = class(JObject)
+  public
+    constructor Create;
+    function get: Boolean;
+    function getAndSet(Value: Boolean): Boolean;
   end;
 
   {$JAVA 'java/lang/Integer'}
@@ -303,6 +354,9 @@ type
     constructor Create;
     destructor Destroy; virtual;
     procedure Free;
+    { as Delphi 7's: after the constructor that made the object (the compiler calls it), before Free's Destroy }
+    procedure AfterConstruction; virtual;
+    procedure BeforeDestruction; virtual;
     function ClassName: string;
     function ClassType: JClass;
     function InheritsFrom(AClass: JClass): Boolean;
@@ -469,13 +523,24 @@ var
 { the Activity's onCreateOptionsMenu and onOptionsItemSelected }
 function _OptionsMenu(Menu: JObject): Boolean;
 function _OptionsItem(Item: JObject): Boolean;
+{ the Activity's dispatchKeyEvent: True - the key taken (KeyEventHook's), else the Activity's own }
+function _KeyEvent(E: JObject): Boolean;
 procedure _SetActivity(A: JObject);
 function _Activity: JObject;
+{ the Activity's onStart, onResume, onPause, onStop and onConfigurationChanged: Event ActivityStart ... }
+procedure _ActivityEvent(Event: Integer);
+{ the Activity's onActivityResult and onRequestPermissionsResult: an activity's answer, the user's to a permission
+  request (ActivityResultHook, PermissionsResultHook) }
+procedure _ActivityResult(RequestCode, ResultCode: Integer; Data: JObject);
+procedure _PermissionsResult(RequestCode: Integer; Permissions, Grants: JObject);
+procedure _SetThemeMode(Mode: Integer);
 procedure _Write(const S: string);
 procedure _Writeln(const S: string);
 function _Output: string;
 procedure _SetHasContent;
 function _HasContent: Boolean;
+function _Started: Boolean;
+procedure _Reattach;
 procedure _Unhandled(E: JThrowable);
 procedure _Halt;
 function _StrCat(const A, B: string): string;
@@ -531,12 +596,35 @@ type
   public
     Value: Double;
   end;
+const
+  { the Activity's lifecycle (_ActivityEvent): its onStart, onResume, onPause, onStop, onConfigurationChanged }
+  ActivityStart = 1;
+  ActivityResume = 2;
+  ActivityPause = 3;
+  ActivityStop = 4;
+  ActivityConfigChanged = 5;
 var
   { set by SysUtils: a variant that cannot be converted (EVariantTypeCastError); a Double's text (FloatToStr); a
     date's (DateTimeToStr) }
   VarErrorHook: procedure(const Msg: string);
   FloatTextHook: function(Value: Double): string;
   DateTextHook: function(const DateTime: TDateTime): string;
+  { a new activity of the running program - Android made another, or made it again -: its forms shown in it (Forms) }
+  ReattachHook: procedure;
+  { a key of the device's keyboard, Android's KeyEvent, to the form's controls (Forms); True: taken }
+  KeyEventHook: function(E: JObject): Boolean;
+  { the activity's lifecycle, to the forms and their application (Forms): Event one of ActivityStart ... }
+  ActivityEventHook: procedure(Event: Integer);
+  { an activity's answer to the program (Data its Intent, nil: none), the user's to a permission request (Grants its
+    int[], 0 granted) - AndroidDevice's waits }
+  ActivityResultHook: procedure(RequestCode, ResultCode: Integer; Data: JObject);
+  PermissionsResultHook: procedure(RequestCode: Integer; Grants: JObject);
+  { the program's theme, Project | Options | Android's (the activity sets it): 0 the device's light or dark one, 1 light,
+    2 dark }
+  ThemeMode: Integer;
+  { as Delphi 7's: the main thread's id (the thread of the forms and their events); True once a TThread was made }
+  MainThreadID: LongWord;
+  IsMultiThread: Boolean;
 function _VarDate(D: Double): JObject;
 function _VarNull: JObject;
 function _VarType(V: JObject): Integer;
@@ -574,13 +662,17 @@ function _PtrDiff(P, Q: TPtr): Integer;
 function _PtrCmp(P, Q: JObject): Integer;
 function _StrToPChar(const S: string): PChar;
 function _PCharToStr(P: PChar): string;
+{ every character of the copy _StrToPChar made, the #0 after them left out: S[I] passed to an untyped parameter (Read(S[1],
+  N)) made the string again after the call }
+function _PtrArrayStr(P: PChar): string;
 
 { Delphi 7's files. Every routine sets InOutRes on an error (2 not found, 5 refused, 100 read past the end, 101 not
   written, 102 not assigned, 103 not open, 104 not open for input, 105 not open for output) and raises nothing: the
   compiler checks it after each call under $I+ (_IOCheck), IOResult takes it under $I-. A relative name is the
   app's files folder's (FileNameHook, SysUtils' ExpandFileName). }
-var
+threadvar
   InOutRes: Integer;
+var
   { set by SysUtils: a relative file name expanded; an I/O error raised (EInOutError) }
   FileNameHook: function(const Name: string): string;
   IOErrorHook: procedure(Code: Integer);
@@ -631,10 +723,14 @@ function _CallMethod(M: TMethod; Args: TJObjectArray): JObject;
 implementation
 
 var
-  OutText: JStringBuilder;
-  Line: JStringBuilder;
+  OutText: JStringBuilder;         // the lines written, under SysLock
   Act: JObject;
   HasContent: Boolean;
+  { the lock of the state the program's threads share: the lines written, the objects' handles }
+  SysLock: JReentrantLock;
+
+threadvar
+  Line: JStringBuilder;            // the line a thread is writing
 
 { TObject }
 
@@ -648,7 +744,16 @@ end;
 
 procedure TObject.Free;
 begin
+  BeforeDestruction;
   Destroy;
+end;
+
+procedure TObject.AfterConstruction;
+begin
+end;
+
+procedure TObject.BeforeDestruction;
+begin
 end;
 
 function TObject.ClassName: string;
@@ -845,9 +950,15 @@ begin
   if OptionsMenuHook <> nil then Result := OptionsMenuHook.Chosen(Item);
 end;
 
+function _KeyEvent(E: JObject): Boolean;
+begin
+  Result := Assigned(KeyEventHook) and KeyEventHook(E);
+end;
+
 procedure _SetActivity(A: JObject);
 begin
   Act := A;
+  MainThreadID := JThread.currentThread.getId;
 end;
 
 function _Activity: JObject;
@@ -855,28 +966,58 @@ begin
   Result := Act;
 end;
 
+procedure _ActivityEvent(Event: Integer);
+begin
+  if Assigned(ActivityEventHook) then ActivityEventHook(Event);
+end;
+
+procedure _ActivityResult(RequestCode, ResultCode: Integer; Data: JObject);
+begin
+  if Assigned(ActivityResultHook) then ActivityResultHook(RequestCode, ResultCode, Data);
+end;
+
+procedure _PermissionsResult(RequestCode: Integer; Permissions, Grants: JObject);
+begin
+  if Assigned(PermissionsResultHook) then PermissionsResultHook(RequestCode, Grants);
+end;
+
+procedure _SetThemeMode(Mode: Integer);
+begin
+  ThemeMode := Mode;
+end;
+
+{ a thread's text goes into its own line; a line ended joins the lines written whole, so the threads' lines never mix }
 procedure _Write(const S: string);
 begin
-  if OutText = nil then OutText := JStringBuilder.Create;
   if Line = nil then Line := JStringBuilder.Create;
-  if S <> nil then
-  begin
-    OutText.append(S);
-    Line.append(S);
-  end;
+  if S <> nil then Line.append(S);
 end;
 
 procedure _Writeln(const S: string);
 begin
   _Write(S);
-  OutText.append(#10);
+  SysLock.lock;
+  try
+    if OutText = nil then OutText := JStringBuilder.Create;
+    OutText.append(Line.toString);
+    OutText.append(#10);
+  finally
+    SysLock.unlock;
+  end;
   JLog.i('D7', Line.toString);
   Line.setLength(0);
 end;
 
+{ the lines written, then this thread's line not ended }
 function _Output: string;
 begin
-  if OutText = nil then Result := '' else Result := OutText.toString;
+  SysLock.lock;
+  try
+    if OutText = nil then Result := '' else Result := OutText.toString;
+  finally
+    SysLock.unlock;
+  end;
+  if Line <> nil then Result := Result + Line.toString;
 end;
 
 procedure _SetHasContent;
@@ -889,10 +1030,28 @@ begin
   Result := HasContent;
 end;
 
+var
+  Started: Boolean;
+
+{ the program has run in this process before (and it has from now on): its main runs once, as a Windows program's, though
+  Android makes a new activity - the launcher's intent after another's, an activity it ended to free memory }
+function _Started: Boolean;
+begin
+  Result := Started;
+  Started := True;
+end;
+
+{ a new activity of the program that runs: what it shows moved into it }
+procedure _Reattach;
+begin
+  if Assigned(ReattachHook) then ReattachHook;
+end;
+
+{ logged first: the line written needs the unit's thread variables, which an error before its initialization lacks }
 procedure _Unhandled(E: JThrowable);
 begin
-  _Writeln(_StrCat('Exception: ', E.toString));
   JLog.e('D7', E.toString, E);
+  _Writeln(_StrCat('Exception: ', E.toString));
 end;
 
 procedure _Halt;
@@ -1811,6 +1970,18 @@ begin
   Result := B.toString;
 end;
 
+function _PtrArrayStr(P: PChar): string;
+var
+  A: TCharArray;
+  I: Integer;
+  B: JStringBuilder;
+begin
+  A := TCharArray(TPtr(P).A);
+  B := JStringBuilder.Create;
+  for I := 0 to Length(A) - 2 do B.append(A[I]);
+  Result := B.toString;
+end;
+
 const
   { the handles' first number: above the integers a list of pointers usually keeps }
   HandleBase = $40000000;
@@ -1831,22 +2002,27 @@ begin
     Result := JInteger(O).intValue;
     Exit;
   end;
-  if HandleOf = nil then
-  begin
-    HandleOf := JWeakHashMap.Create;
-    ObjectOf := JHashMap.Create;
-    LastHandle := HandleBase;
+  SysLock.lock;
+  try
+    if HandleOf = nil then
+    begin
+      HandleOf := JWeakHashMap.Create;
+      ObjectOf := JHashMap.Create;
+      LastHandle := HandleBase;
+    end;
+    H := HandleOf.get(O);
+    if H <> nil then
+    begin
+      Result := JInteger(H).intValue;
+      Exit;
+    end;
+    LastHandle := LastHandle + 1;
+    Result := LastHandle;
+    HandleOf.put(O, JInteger.valueOf(Result));
+    ObjectOf.put(JInteger.valueOf(Result), JWeakReference.Create(O));
+  finally
+    SysLock.unlock;
   end;
-  H := HandleOf.get(O);
-  if H <> nil then
-  begin
-    Result := JInteger(H).intValue;
-    Exit;
-  end;
-  LastHandle := LastHandle + 1;
-  Result := LastHandle;
-  HandleOf.put(O, JInteger.valueOf(Result));
-  ObjectOf.put(JInteger.valueOf(Result), JWeakReference.Create(O));
 end;
 
 function _FromHandle(N: Integer): JObject;
@@ -1855,16 +2031,13 @@ var
 begin
   Result := nil;
   if N = 0 then Exit;
-  if ObjectOf <> nil then
-  begin
-    R := ObjectOf.get(JInteger.valueOf(N));
-    if R <> nil then
-    begin
-      Result := JWeakReference(R).get;
-      Exit;
-    end;
+  SysLock.lock;
+  try
+    if ObjectOf <> nil then R := ObjectOf.get(JInteger.valueOf(N)) else R := nil;
+  finally
+    SysLock.unlock;
   end;
-  Result := JInteger.valueOf(N);
+  if R <> nil then Result := JWeakReference(R).get else Result := JInteger.valueOf(N);
 end;
 
 { ---- files ---- }
@@ -1875,7 +2048,7 @@ const
   fmOutput = 2;
   fmInOut = 3;
 
-var
+threadvar
   BlockCount: Integer;
 
 procedure SetIOError(Code: Integer);
@@ -2429,4 +2602,6 @@ begin
   end;
 end;
 
+initialization
+  SysLock := JReentrantLock.Create;
 end.

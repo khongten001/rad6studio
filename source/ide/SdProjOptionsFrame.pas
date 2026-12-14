@@ -262,6 +262,9 @@ type
     lblAndroidKeystore: TLabel;
     lblAndroidKeystoreNote: TLabel;
     edAndroidKeystore: TEdit;
+    chkAndroidBundle: TCheckBox;
+    lblAndroidTheme: TLabel;
+    cbAndroidTheme: TComboBox;
     bpBrowseKeystore: TButton;
     aBrowseKeystore: TAction;
     procedure FormsMoveExecute(Sender: TObject);
@@ -1261,6 +1264,8 @@ begin
     chkAndroidDebuggable.Checked := Android.Debuggable;
     mmAndroidPermissions.Lines.Text := Android.Permissions;
     edAndroidKeystore.Text := Android.Keystore;
+    chkAndroidBundle.Checked := Android.Bundle;
+    cbAndroidTheme.ItemIndex := Android.Theme;
   finally
     Keys.Free;
     OldClasses.Free;
@@ -1339,6 +1344,8 @@ begin
     Android.Debuggable := chkAndroidDebuggable.Checked;
     Android.Permissions := mmAndroidPermissions.Lines.Text;
     Android.Keystore := Trim(edAndroidKeystore.Text);
+    Android.Bundle := chkAndroidBundle.Checked;
+    if cbAndroidTheme.ItemIndex >= 0 then Android.Theme := cbAndroidTheme.ItemIndex;
     WriteAndroidOptions(P, Android);
   end;
   P.SetOptInt(ThemeSection, ThemeKey, Ord(chkThemes.Checked));

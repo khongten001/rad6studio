@@ -77,17 +77,17 @@ end;
 
 function AnsiStartsText(const SubText, Text: string): Boolean;
 begin
-  Result := SameText(Copy(Text, 1, Length(SubText)), SubText);
+  Result := AnsiSameText(Copy(Text, 1, Length(SubText)), SubText);
 end;
 
 function AnsiEndsText(const SubText, Text: string): Boolean;
 begin
-  Result := SameText(RightStr(Text, Length(SubText)), SubText);
+  Result := AnsiSameText(RightStr(Text, Length(SubText)), SubText);
 end;
 
 function AnsiContainsText(const Text, SubText: string): Boolean;
 begin
-  Result := Pos(UpperCase(SubText), UpperCase(Text)) > 0;
+  Result := AnsiPos(AnsiUpperCase(SubText), AnsiUpperCase(Text)) > 0;
 end;
 
 function AnsiReplaceStr(const Text, FromText, ToText: string): string;
@@ -110,7 +110,7 @@ end;
 function AnsiIndexText(const Text: string; const Values: array of string): Integer;
 begin
   for Result := 0 to High(Values) do
-    if SameText(Values[Result], Text) then Exit;
+    if AnsiSameText(Values[Result], Text) then Exit;
   Result := -1;
 end;
 

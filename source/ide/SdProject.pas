@@ -749,8 +749,9 @@ function NewPackageSource(const PackageName: string; const Description: string =
   creates it with the default application icon when it does not exist, and sees that it
   carries the application manifest D6 Studio writes for the options - the visual styles of
   Windows (Themes), the DPI awareness (Dpi), UTF-8 as the code page (Utf8), the execution level
-  (Level) -, or none of D6 Studio's when none is asked for (a manifest of the project's own is
-  never touched). Note says what was done to the manifest. }
+  (Level) -, or none of D6 Studio's when none is asked for. A manifest of the project's own stays
+  as it is unless it declares nothing the options cannot say (written by hand before them): that
+  one is replaced. Note says what was done to the manifest. }
 function EnsureProjectRes(const ProjectFile, Source: string; Themes: Boolean; Dpi: TSdDpiAwareness;
   Utf8: Boolean; Level: TSdExecutionLevel; var Note: string): Boolean;
 { the .res of a new project that links it ($R *.res): the default application icon and the visual
@@ -1860,6 +1861,61 @@ begin
     ExecutionLevelKeys, Ord(elAsInvoker)));
 end;
 
+{ a manifest of the project's own that declares nothing but what the options set - the elements of
+  ManifestText alone: the visual styles' dependency and no other, the execution level without uiAccess,
+  supportedOS, the DPI awareness, longPathAware, activeCodePage UTF-8 or Legacy -, and nothing the
+  options Themes, Dpi, Utf8 and Level would drop: the visual styles, UTF-8, a DPI awareness other than
+  unaware and an execution level other than as invoker it declares are the options' too (they may add to
+  it). In <project>.res the one the options give replaces it (EnsureProjectRes), losing no more than its
+  identity's name and version: a manifest written by hand before the options existed then follows
+  Project | Options | Application }
+function AdoptableManifest(const Text: string; Themes: Boolean; Dpi: TSdDpiAwareness; Utf8: Boolean;
+  Level: TSdExecutionLevel): Boolean;
+const
+  Elements: array[0..15] of string = ('assembly', 'assemblyidentity', 'dependency', 'dependentassembly',
+    'trustinfo', 'security', 'requestedprivileges', 'requestedexecutionlevel', 'compatibility', 'application',
+    'supportedos', 'windowssettings', 'dpiaware', 'dpiawareness', 'longpathaware', 'activecodepage');
+var
+  T, Name, CodePage: string;
+  I, J, Deps: Integer;
+  HasDpi: TSdDpiAwareness;
+  HasUtf8: Boolean;
+  HasLevel: TSdExecutionLevel;
+begin
+  Result := False;
+  T := LowerCase(Text);
+  Deps := 0;
+  I := Pos('<', T);
+  while I > 0 do
+  begin
+    if Copy(T, I, 4) = '<!--' then
+    begin
+      J := PosEx('-->', T, I + 4);
+      if J = 0 then Exit;
+      I := PosEx('<', T, J + 3);
+      Continue;
+    end;
+    { an element's opening tag; the declaration and closing tags say nothing }
+    if (I < Length(T)) and not (T[I + 1] in ['/', '?']) then
+    begin
+      J := I + 1;
+      while (J <= Length(T)) and not (T[J] in [' ', #9, #13, #10, '/', '>']) do Inc(J);
+      Name := Copy(T, I + 1, J - I - 1);
+      Delete(Name, 1, Pos(':', Name));                          // a namespace prefix
+      if TextIndex(Name, Elements, -1) < 0 then Exit;
+      if Name = 'dependentassembly' then Inc(Deps);
+    end;
+    I := PosEx('<', T, I + 1);
+  end;
+  CodePage := ManifestValue(T, 'activecodepage', '');
+  if (Deps > 1) or ((Deps = 1) and ((Pos('microsoft.windows.common-controls', T) = 0) or not Themes)) or
+    (ManifestValue(T, 'requestedexecutionlevel', 'uiaccess') = 'true') or
+    not ((CodePage = '') or (CodePage = 'utf-8') or (CodePage = 'legacy')) then Exit;
+  ManifestDeclares(Text, HasDpi, HasUtf8, HasLevel);
+  Result := (not HasUtf8 or Utf8) and ((HasDpi = daUnaware) or (HasDpi = Dpi)) and
+    ((HasLevel = elAsInvoker) or (HasLevel = Level));
+end;
+
 function ManifestMisses(Dpi: TSdDpiAwareness; Utf8: Boolean; Level: TSdExecutionLevel;
   HasDpi: TSdDpiAwareness; HasUtf8: Boolean; HasLevel: TSdExecutionLevel): string;
 begin
@@ -2143,7 +2199,7 @@ var
   RS: TStream;
   Items: TResItems;
   K: Integer;
-  Ours: Boolean;
+  Ours, Adopted: Boolean;
 begin
   Result := False;
   Note := '';
@@ -2164,6 +2220,8 @@ begin
     if not ReadRes(ReadFileU(ResFile), Items) then Exit;      // not a 32-bit .res: left alone
     K := ManifestIndex(Items);
     Ours := (K >= 0) and IsIdeManifest(Items[K].Data);
+    Adopted := (K >= 0) and not Ours and AdoptableManifest(Items[K].Data, Themes, Dpi, Utf8, Level);
+    if Adopted then Ours := True;
     if (K >= 0) and not Ours then Exit;                         // the project's own manifest stays
     Text := ManifestText(ChangeFileExt(ExtractFileName(ProjectFile), ''), Themes, Dpi, Utf8, Level);
     { D6 Studio's manifest as the options want it: kept; another one (other options, or an
@@ -2175,7 +2233,9 @@ begin
     begin
       WriteFileU(ResFile, JoinRes(Items) + ResEntry(RT_MANIFEST_ID, 1, '', $1030, Text));
       Result := True;
-      if Ours then Note := 'updated' else Note := 'added';
+      if Adopted then Note := 'of the project''s own replaced'
+      else if Ours then Note := 'updated'
+      else Note := 'added';
       Note := Format('%s: manifest %s - %s', [ExtractFileName(ResFile), Note, ManifestSummary(Themes, Dpi, Utf8, Level)]);
     end
     else if Ours then
@@ -3629,9 +3689,13 @@ var
   Items: TResItems;
   I, K: Integer;
   F: string;
+  Themes, Utf8: Boolean;
+  Dpi: TSdDpiAwareness;
+  Level: TSdExecutionLevel;
 begin
   Result := False;
   Data := '';
+  ManifestOptions(Themes, Dpi, Utf8, Level);
   Files := TStringList.Create;
   try
     DprGetResFiles(Source, Files);
@@ -3642,7 +3706,10 @@ begin
         if FileExists(F) and ReadRes(ReadFileU(F), Items) then
         begin
           K := ManifestIndex(Items);
-          if (K >= 0) and not IsIdeManifest(Items[K].Data) then
+          { a manifest of <project>.res that the options can say is EnsureProjectRes's to replace }
+          if (K >= 0) and not IsIdeManifest(Items[K].Data) and not (LinksProjectRes(Source) and
+            SameText(F, FullPath(ChangeFileExt(ExtractFileName(FileName), '.res'))) and
+            AdoptableManifest(Items[K].Data, Themes, Dpi, Utf8, Level)) then
           begin
             Data := Items[K].Data;
             Result := True;

@@ -115,7 +115,7 @@ var
   Name: string;
 begin
   for Result := 0 to FLines.Count - 1 do
-    if SectionLine(FLines[Result], Name) and SameText(Name, Section) then Exit;
+    if SectionLine(FLines[Result], Name) and AnsiSameText(Name, Section) then Exit;
   Result := -1;
 end;
 
@@ -142,7 +142,7 @@ begin
   Start := SectionStart(Section);
   if Start < 0 then Exit;
   for Result := Start + 1 to SectionEnd(Start) - 1 do
-    if KeyOf(FLines[Result], Key) and SameText(Key, Ident) then Exit;
+    if KeyOf(FLines[Result], Key) and AnsiSameText(Key, Ident) then Exit;
   Result := -1;
 end;
 

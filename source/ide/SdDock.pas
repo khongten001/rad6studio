@@ -688,7 +688,7 @@ type
 implementation
 
 uses
-  ActnList;
+  ActnList, SdHash;
 
 const
   Gap = 3;                // splitters
@@ -796,17 +796,12 @@ end;
 
 function StrToRect(const S: string): TRect;
 var
-  L: TStringList;
+  F: array[0..3] of Integer;
 begin
-  Result := NoRect;
-  L := TStringList.Create;
-  try
-    L.CommaText := S;
-    if L.Count = 4 then
-      Result := Bounds(StrToIntDef(L[0], 0), StrToIntDef(L[1], 0), StrToIntDef(L[2], 0), StrToIntDef(L[3], 0));
-  finally
-    L.Free;
-  end;
+  if IntFields(S, F) then
+    Result := Bounds(F[0], F[1], F[2], F[3])
+  else
+    Result := NoRect;
 end;
 
 { ---------------------------------------------------------------- TSdDockPanel }
@@ -3251,7 +3246,10 @@ var
     I: Integer;
     DWP: HDWP;
     Flags: Cardinal;
+    Uncopied: TWinControl;   // the centre, moved without its old pixels
+    OldR: TRect;             // ... where it was
   begin
+    Uncopied := nil;
     if not Host.HandleAllocated or not Host.Showing then Exit;
     { a view that appears for the first time gets its window now (hidden), to join the batch }
     for I := 0 to N - 1 do
@@ -3263,7 +3261,19 @@ var
         if (DWP <> 0) and (C.Parent = Host) and (C is TWinControl) and TWinControl(C).HandleAllocated then
         begin
           Flags := SWP_NOZORDER or SWP_NOACTIVATE or SWP_NOOWNERZORDER;
-          if not Show or EqualRect(C.BoundsRect, R) then Flags := Flags or SWP_NOMOVE or SWP_NOSIZE;
+          if not Show or EqualRect(C.BoundsRect, R) then Flags := Flags or SWP_NOMOVE or SWP_NOSIZE
+          { the centre's left edge moves right (a splitter's step): its old pixels are not copied with it. A copy
+            put all of it a step aside until each window under it was laid out again - the code editor's minimap
+            and scroll bars stood a step off its right edge, which stays, for most of each step. It is painted
+            again after the batch, with no erase: the old pixels stay on the screen until then, and the views at
+            its left cover what it gives up. Not when it grows to the left: the strip it gains would show the
+            left views' old pixels until that paint }
+          else if (C = FCenterHost) and C.Visible and (R.Left > C.Left) then
+          begin
+            Flags := Flags or SWP_NOREDRAW;
+            Uncopied := TWinControl(C);
+            OldR := C.BoundsRect;
+          end;
           if Show and not C.Visible then Flags := Flags or SWP_SHOWWINDOW;
           if not Show and C.Visible then Flags := Flags or SWP_HIDEWINDOW;
           if Flags and (SWP_NOMOVE or SWP_SHOWWINDOW or SWP_HIDEWINDOW) <> SWP_NOMOVE then
@@ -3271,6 +3281,12 @@ var
               R.Bottom - R.Top, Flags);
         end;
     if DWP <> 0 then EndDeferWindowPos(DWP);
+    if Uncopied <> nil then
+    begin
+      { what the centre uncovered (SWP_NOREDRAW invalidates nothing), then all of it, frames too }
+      RedrawWindow(Host.Handle, @OldR, 0, RDW_INVALIDATE or RDW_ERASE);
+      RedrawWindow(Uncopied.Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_ALLCHILDREN);
+    end;
   end;
 
 begin

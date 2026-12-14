@@ -3,19 +3,46 @@
 
 class TWinControl;
 class TControl;
+typedef int TModalResult;
+class EInvalidOperation : public Exception {};
 enum TAlign { alNone, alTop, alBottom, alLeft, alRight, alClient, alCustom };
 
+const mrNone = 0;
+const mrOk = 1;
+const mrCancel = 2;
+const mrAbort = 3;
+const mrRetry = 4;
+const mrIgnore = 5;
+const mrYes = 6;
+const mrNo = 7;
+const mrAll = 8;
+const mrNoToAll = 9;
+const mrYesToAll = 10;
 enum TThemeRole { trPrimary, trOnPrimary, trOutline, trOutlineVariant, trOnSurface, trOnSurfaceVariant, trSecondaryContainer, trOnSecondaryContainer };
 
 enum TAnchorKind { akLeft, akTop, akRight, akBottom };
 
 typedef Set<TAnchorKind> TAnchors;
-class TClickHandler : public TObject, public JOnClickListener, public JOnLongClickListener
+enum TMouseButton { mbLeft, mbRight, mbMiddle };
+
+typedef void (__closure *)() TMouseEvent;
+typedef void (__closure *)() TMouseMoveEvent;
+typedef void (__closure *)() TKeyEvent;
+typedef void (__closure *)() TKeyPressEvent;
+class TClickHandler : public TObject, public JOnClickListener, public JOnLongClickListener, public JOnTouchListener
 {
   public:
   TControl Control;
   void onClick(JView V);
   bool onLongClick(JView V);
+  bool onTouch(JView V, JMotionEvent E);
+};
+
+class TPaintView : public JFrameLayout
+{
+  public:
+  TControl Control;
+  virtual void onDraw(JCanvas Canvas);
 };
 
 class TControl : public TComponent
@@ -33,9 +60,14 @@ class TControl : public TComponent
   int FAnchorRight, FAnchorBottom;
   bool FParentFont;
   TNotifyEvent FOnClick;
+  TMouseEvent FOnMouseDown, FOnMouseUp;
+  TMouseMoveEvent FOnMouseMove;
+  TKeyEvent FOnKeyDown, FOnKeyUp;
+  TKeyPressEvent FOnKeyPress;
   TPopupMenu FPopupMenu;
   JView FView;
   TClickHandler FClicks;
+  TCanvas FCanvas;
   void SetParent(TWinControl Value);
   void SetLeft(int Value);
   void SetTop(int Value);
@@ -49,7 +81,13 @@ class TControl : public TComponent
   void SetParentFont(bool Value);
   void SetAlign(TAlign Value);
   void SetPopupMenu(TPopupMenu Value);
+  void SetOnMouseDown(TMouseEvent Value);
+  void SetOnMouseMove(TMouseMoveEvent Value);
+  void SetOnMouseUp(TMouseEvent Value);
   TClickHandler Clicks();
+  void WatchTouches();
+  TControl Previewer();
+  void DoKey(unsigned &Key, TShiftState Shift, bool Up);
   protected:
   virtual void SetCaption(const String &Value);
   virtual JView CreateView(JContext Ctx);
@@ -62,12 +100,32 @@ class TControl : public TComponent
   virtual void KeepAnchors();
   virtual bool NeedsClicks();
   void WatchClicks();
+  JView PaintView(JContext Ctx);
+  virtual void Paint();
+  TCanvas GetCanvas();
+  virtual bool WantsTouches();
+  virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual void MouseMove(TShiftState Shift, int X, int Y);
+  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual void KeyDown(unsigned &Key, TShiftState Shift);
+  virtual void KeyUp(unsigned &Key, TShiftState Shift);
+  virtual void KeyPress(char &Key);
+  void DoKeyPress(char &Key);
+  virtual bool TakesText();
+  virtual void TextKey(unsigned Key, char Ch);
+  virtual bool WantsKey(unsigned Key);
+  virtual bool DialogKey(unsigned Key);
+  virtual bool DoKeyEvent(JKeyEvent E);
   public:
   virtual TControl(TComponent AOwner);
   void SetBounds(int ALeft, int ATop, int AWidth, int AHeight);
   virtual void Click();
   void Show();
   void Hide();
+  void Invalidate();
+  void Repaint();
+  void PaintOn(JCanvas C);
+  bool KeyEvent(JKeyEvent E);
   virtual double Scale();
   void ApplyFont(JTextView V);
   int LineHeight();
@@ -88,6 +146,12 @@ class TControl : public TComponent
   __property bool ParentFont;
   __property TPopupMenu PopupMenu;
   __property TNotifyEvent OnClick;
+  __property TMouseEvent OnMouseDown;
+  __property TMouseMoveEvent OnMouseMove;
+  __property TMouseEvent OnMouseUp;
+  __property TKeyEvent OnKeyDown;
+  __property TKeyPressEvent OnKeyPress;
+  __property TKeyEvent OnKeyUp;
 };
 
 class TWinControl : public TControl
@@ -95,22 +159,49 @@ class TWinControl : public TControl
   public:
   private:
   TList FControls;
+  protected:
+  bool FKeyPreview;
   int GetControlCount();
   TControl GetControl(int Index);
-  protected:
+  unsigned GetHandle();
   virtual JView CreateView(JContext Ctx);
   virtual void Refresh();
   virtual void KeepAnchors();
+  virtual JViewGroup ChildGroup();
+  virtual void AdjustClientRect(TRect &Rect);
+  public:
   virtual int ClientW();
   virtual int ClientH();
-  public:
-  void InsertControl(TControl AControl);
+  virtual void InsertControl(TControl AControl);
   void RemoveControl(TControl AControl);
+  TControl FindView(JView V);
+  virtual bool DialogKey(unsigned Key);
   virtual void Realign();
+  int ControlsRange(bool Vert);
   __property int ControlCount;
   __property TControl Controls;
+  __property unsigned Handle;
+};
+
+class TImageList : public TCustomImageList
+{
+  public:
+};
+
+class TDrawnControl : public TControl
+{
+  public:
+  protected:
+  virtual JView CreateView(JContext Ctx);
+  void Changed();
+  public:
+  __property TCanvas Canvas;
 };
 
 JFrameLayoutParams LayoutAt(int X, int Y, int W, int H);
 int ThemeColor(TThemeRole Role);
+void ThemeChanged();
 int Faded(int Argb, int Percent);
+const FieldRadius = 4;
+JGradientDrawable RoundBox(TControl Control, int Fill, int Stroke, float StrokeWidth, float Radius);
+JDrawable Pressable(JDrawable D, int Ripple);

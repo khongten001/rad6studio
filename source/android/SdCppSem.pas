@@ -102,6 +102,8 @@ type
     procedure ImportExternalModel(Model: TStrings);
     { an imported class's method by owner descriptor and name with ArgCount parameters, or nil }
     function FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
+  { the Pascal class name of an imported class descriptor ('' when it is not one) }
+  function ExternalClassPascalName(const Desc: string): string;
     { a symbol for an imported class (so 'new T' has a class), or nil if TypeName is not imported }
     function ExternalClassSym(const TypeName: string): TSdSym;
     { an imported class's property accessor (walking ancestors): the declaring class's descriptor, the accessor's JVM
@@ -484,10 +486,23 @@ begin
   end;
 end;
 
+function TSdCppSem.ExternalClassPascalName(const Desc: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to FExtDesc.Count - 1 do
+    if SameText(FExtDesc.Values[FExtDesc.Names[I]], Desc) then
+    begin
+      Result := FExtDesc.Names[I];
+      Exit;
+    end;
+end;
+
 function TSdCppSem.FindExternalMethod(const OwnerDesc, Name: string; ArgCount: Integer): TSdSym;
 var
   I: Integer;
-  Line, Owner, Jvm, Proto, Ret, Cur, DeclOwner: string;
+  Line, Owner, Jvm, Proto, Ret, Cur, DeclOwner, MatchedJvm: string;
   P: Integer;
   Params: TStringList;
   Matched: string;
@@ -495,6 +510,7 @@ var
 begin
   Result := nil;
   Matched := '';
+  MatchedJvm := '';
   DeclOwner := '';
   Params := TStringList.Create;
   try
@@ -515,10 +531,17 @@ begin
         P := Pos('|', Line);
         Jvm := Copy(Line, 1, P - 1);
         Proto := Copy(Line, P + 1, MaxInt);
-        if not SameText(Jvm, Name) then Continue;
+        if not SameText(Jvm, Name) then
+        begin
+          { a method a descendant declares again without 'override' is mangled with that class's name -
+            'Show$TCustomForm' - and the C++ call by its name binds to it, as the Pascal compiler's does
+            (a call to the ancestor's Show()V would run the ancestor's code instead) }
+          if not SameText(Jvm, Name + '$' + ExternalClassPascalName(Cur)) then Continue;
+        end;
         ProtoParams(Proto, Params);
         if Params.Count <> ArgCount then Continue;
         Matched := Proto;
+        MatchedJvm := Jvm;
         DeclOwner := Cur;
         Found := True;
         Break;
@@ -535,7 +558,7 @@ begin
   if P > 0 then Ret := Copy(Matched, P + 1, MaxInt);
   Result := TSdSym.Create(skMethod, Name, Ret);
   Result.Owner := DeclOwner;
-  Result.JvmName := Name;
+  Result.JvmName := MatchedJvm;
   Result.Proto := Matched;
   Result.IsStatic := False;
   FExtFuncSyms.Add(Result);

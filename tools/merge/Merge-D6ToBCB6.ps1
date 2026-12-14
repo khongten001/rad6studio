@@ -71,6 +71,15 @@ foreach ($d in $deltas) {
     continue
   }
   Copy-Item $oursIndex[$key] $outFile -Force
+  if ($name -ieq 'ActiveX.pas') {
+    # its $HPPEMIT block is the same text in both trees (BCB6's and the
+    # modernisation's): Delphi 6's original has one `#include <oleauto.h>` less,
+    # so the three-way merge splits the block into two conflicts that have no
+    # difference to resolve - keep C++Builder 6's own lines
+    & git merge-file --ours $outFile $baseIndex[$key] $theirIndex[$key]
+    $report.Add([pscustomobject]@{ Unit = $name; Kind = 'merge-ours'; Conflicts = 0 })
+    continue
+  }
   & git merge-file --diff3 $outFile $baseIndex[$key] $theirIndex[$key]
   $conflicts = $LASTEXITCODE
   $report.Add([pscustomobject]@{ Unit = $name; Kind = 'merge'; Conflicts = $conflicts })
@@ -95,6 +104,16 @@ if (Test-Path $NewLibDir) {
     Copy-Item $r.FullName (Join-Path $OutDir $r.Name) -Force
   }
 }
+
+# --- SysInit: whose DCU the patch rebuilds, but not its source ------------
+# The patch replaces Lib\SysInit.dcu (recompiled against the new System, which
+# `uses SysInit` to reach its TLS routines) and ships no source for it: the
+# unit's text is Delphi 6's and C++Builder 6's alike. System.pas cannot compile
+# without it on the unit path, so the tree carries the installation's own copy.
+$sysInit = Get-ChildItem -LiteralPath $BcbSource -Filter 'sysinit.pas' -File |
+  Where-Object { $_.Name -ieq 'sysinit.pas' } | Select-Object -First 1
+if ($sysInit) { Copy-Item $sysInit.FullName (Join-Path $OutDir 'SysInit.pas') -Force }
+else { throw "SysInit.pas not found in $BcbSource" }
 
 # --- BCB6 fixup: Borland's export ordinals in borlndmm.dll -----------------
 # cgdide60.bpl imports BORLNDMM.DLL by ordinal - ordinal 2 is GetAllocMemCount -
@@ -273,7 +292,12 @@ foreach ($unit in $sdkTypes.Keys) {
     }
     $out.Add($line)
   }
-  if ($removed -eq 0) { throw "$unit : no EXTERNALSYM removed" }
+  if ($removed -eq 0) {
+    # nothing to drop: the D6 modernization declares these types without the
+    # directive already (its own text of the unit won the merge), so dcc32
+    # emits them and the header is what C++Builder 6 needs
+    Write-Output "  $unit : nothing to drop"
+  }
   [IO.File]::WriteAllLines($path, $out)
 }
 

@@ -3338,29 +3338,29 @@ end;
 procedure TObjectInspector.Layout;
 var
   H, Y, W, StripH: Integer;
+  Grid: TRect;
 begin
   if (FTabs = nil) or (FGrid = nil) then Exit;
   W := ClientWidth;
   H := UIEditHeight;
   { Show instance list }
   InstanceBox.Visible := OIOptions.ShowInstanceList;
-  if InstanceBox.Visible then
-  begin
-    InstanceBox.SetBounds(0, 0, W, H);        // right under the dock's gap below the caption
-    Y := H + 2;
-  end
-  else
-    Y := 2;
+  if InstanceBox.Visible then Y := H + 2 else Y := 2;
   { Show status bar: a line of text below the list, inside its frame, as high as the dock's status
     strip }
   if OIOptions.ShowStatusBar then FStatusTop := ClientHeight - UIDockTabHeight else FStatusTop := 0;
   StripH := UIDockTabHeight;
-  FTabs.SetBounds(1, Y, Max(0, W - 2), StripH);
   FFrameTop := Y + StripH;
   if FStatusTop > 0 then
-    FGrid.SetBounds(1, FFrameTop + 1, Max(0, W - 2), Max(0, FStatusTop - FFrameTop - 2))
+    Grid := Bounds(1, FFrameTop + 1, Max(0, W - 2), Max(0, FStatusTop - FFrameTop - 2))
   else
-    FGrid.SetBounds(1, FFrameTop + 1, Max(0, W - 2), Max(0, ClientHeight - FFrameTop - 2));
+    Grid := Bounds(1, FFrameTop + 1, Max(0, W - 2), Max(0, ClientHeight - FFrameTop - 2));
+  { the parts in one batch: they move and repaint together (a step of a splitter's drag) }
+  if InstanceBox.Visible then
+    { right under the dock's gap below the caption }
+    UIMoveControls([InstanceBox, FTabs, FGrid], [Bounds(0, 0, W, H), Bounds(1, Y, Max(0, W - 2), StripH), Grid])
+  else
+    UIMoveControls([FTabs, FGrid], [Bounds(1, Y, Max(0, W - 2), StripH), Grid]);
   Invalidate;
 end;
 

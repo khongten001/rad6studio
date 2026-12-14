@@ -21,11 +21,203 @@ class JMenuItem;
 class JOnLongClickListener;
 // $JAVA android/widget/CompoundButton
 class JCompoundButton;
+// $JAVA android/graphics/Bitmap
+class JBitmap;
 // $JAVA java/io/InputStream
 class JInputStream : public JObject
 {
   public:
   void close();
+  int read(TBytes B, int Off, int Len);
+  int available();
+};
+
+// $JAVA java/io/OutputStream
+class JOutputStream : public JObject
+{
+  public:
+  void write(TBytes B, int Off, int Len);
+  void flush();
+  void close();
+};
+
+// $JAVA java/io/IOException
+class JIOException : public JThrowable
+{
+  public:
+};
+
+// $JAVA java/net/SocketException
+class JSocketException : public JIOException
+{
+  public:
+};
+
+// $JAVA java/net/ConnectException
+class JConnectException : public JSocketException
+{
+  public:
+};
+
+// $JAVA java/net/BindException
+class JBindException : public JSocketException
+{
+  public:
+};
+
+// $JAVA java/net/NoRouteToHostException
+class JNoRouteToHostException : public JSocketException
+{
+  public:
+};
+
+// $JAVA java/net/SocketTimeoutException
+class JSocketTimeoutException : public JIOException
+{
+  public:
+};
+
+// $JAVA java/net/UnknownHostException
+class JUnknownHostException : public JIOException
+{
+  public:
+};
+
+// $JAVA java/net/InetAddress
+class JInetAddress;
+typedef DynamicArray<JInetAddress> TJInetAddressArray;
+// $JAVA java/net/InetAddress
+class JInetAddress : public JObject
+{
+  public:
+  static JInetAddress getByName(String Host);
+  static TJInetAddressArray getAllByName(String Host);
+  String getHostAddress();
+  String getHostName();
+  bool isLoopbackAddress();
+};
+
+// $JAVA java/net/Inet4Address
+class JInet4Address : public JInetAddress
+{
+  public:
+};
+
+// $JAVA java/net/SocketAddress
+class JSocketAddress : public JObject
+{
+  public:
+};
+
+// $JAVA java/net/InetSocketAddress
+class JInetSocketAddress : public JSocketAddress
+{
+  public:
+  JInetSocketAddress(String Host, int Port);
+  JInetSocketAddress(JInetAddress Addr, int Port);
+  JInetSocketAddress(int Port);
+  bool isUnresolved();
+};
+
+// $JAVA java/net/Socket
+class JSocket : public JObject
+{
+  public:
+  JSocket();
+  void bind(JSocketAddress Local);
+  void connect(JSocketAddress Remote, int Timeout);
+  JInputStream getInputStream();
+  JOutputStream getOutputStream();
+  void close();
+  bool isConnected();
+  bool isClosed();
+  JInetAddress getInetAddress();
+  int getPort();
+  JInetAddress getLocalAddress();
+  int getLocalPort();
+  void setTcpNoDelay(bool On);
+  void setSoTimeout(int Millis);
+  void shutdownOutput();
+};
+
+// $JAVA java/net/ServerSocket
+class JServerSocket : public JObject
+{
+  public:
+  JServerSocket();
+  void setReuseAddress(bool On);
+  void bind(JSocketAddress Local, int Backlog);
+  JSocket accept();
+  void close();
+  int getLocalPort();
+  void setSoTimeout(int Millis);
+};
+
+// $JAVA java/net/DatagramPacket
+class JDatagramPacket : public JObject
+{
+  public:
+  JDatagramPacket(TBytes Buf, int Len);
+  JDatagramPacket(TBytes Buf, int Off, int Len, JInetAddress Addr, int Port);
+  int getLength();
+  JInetAddress getAddress();
+  int getPort();
+  void setLength(int Len);
+};
+
+// $JAVA java/net/DatagramSocket
+class JDatagramSocket : public JObject
+{
+  public:
+  JDatagramSocket(JSocketAddress Local);
+  void setReuseAddress(bool On);
+  void bind(JSocketAddress Local);
+  void setBroadcast(bool On);
+  void send(JDatagramPacket P);
+  void receive(JDatagramPacket P);
+  void setSoTimeout(int Millis);
+  void close();
+  int getLocalPort();
+};
+
+// $JAVA java/util/Enumeration
+class JEnumeration
+{
+  public:
+  bool hasMoreElements();
+  JObject nextElement();
+};
+
+// $JAVA java/net/NetworkInterface
+class JNetworkInterface : public JObject
+{
+  public:
+  static JEnumeration getNetworkInterfaces();
+  JEnumeration getInetAddresses();
+  bool isLoopback();
+  bool isUp();
+};
+
+// $JAVA android/os/StrictMode$ThreadPolicy
+class JThreadPolicy : public JObject
+{
+  public:
+};
+
+// $JAVA android/os/StrictMode$ThreadPolicy$Builder
+class JThreadPolicyBuilder : public JObject
+{
+  public:
+  JThreadPolicyBuilder();
+  JThreadPolicyBuilder permitAll();
+  JThreadPolicy build();
+};
+
+// $JAVA android/os/StrictMode
+class JStrictMode : public JObject
+{
+  public:
+  static void setThreadPolicy(JThreadPolicy Policy);
 };
 
 // $JAVA java/util/List
@@ -43,6 +235,66 @@ class JArrayList : public JObject, public JList
   void clear();
 };
 
+// $JAVA android/os/Parcelable
+class JParcelable
+{
+  public:
+};
+
+// $JAVA android/net/Uri
+class JUri : public JObject, public JParcelable
+{
+  public:
+  static JUri parse(String S);
+};
+
+typedef DynamicArray<String> TJStringArray;
+// $JAVA android/content/Intent
+class JIntent : public JObject, public JParcelable
+{
+  public:
+  JIntent(String Action);
+  JIntent(String Action, JUri Data);
+  JIntent putExtra(String Name, String Value);
+  JIntent putExtra(String Name, JParcelable Value);
+  JIntent setType(String MimeType);
+  JIntent addCategory(String Category);
+  JIntent addFlags(int Flags);
+  JUri getData();
+  static JIntent createChooser(JIntent Target, JCharSequence Title);
+};
+
+// $JAVA android/content/ContentValues
+class JContentValues : public JObject
+{
+  public:
+  JContentValues();
+  void put(String Key, String Value);
+};
+
+// $JAVA android/content/ContentResolver
+class JContentResolver : public JObject
+{
+  public:
+  JInputStream openInputStream(JUri Uri);
+  JUri insert(JUri Uri, JContentValues Values);
+  int delete(JUri Uri, JString Where, TJStringArray Args);
+};
+
+// $JAVA android/content/pm/ApplicationInfo
+class JApplicationInfo : public JObject
+{
+  public:
+  int icon;
+};
+
+// $JAVA android/content/pm/PackageManager
+class JPackageManager : public JObject
+{
+  public:
+  JIntent getLaunchIntentForPackage(String Name);
+};
+
 // $JAVA android/content/Context
 class JContext : public JObject
 {
@@ -51,6 +303,12 @@ class JContext : public JObject
   int getColor(int Id);
   JFile getFilesDir();
   JAssetManager getAssets();
+  JObject getSystemService(String Name);
+  JContentResolver getContentResolver();
+  String getPackageName();
+  JPackageManager getPackageManager();
+  JApplicationInfo getApplicationInfo();
+  int checkSelfPermission(String Permission);
 };
 
 // $JAVA android/util/DisplayMetrics
@@ -62,11 +320,19 @@ class JDisplayMetrics : public JObject
   float density;
 };
 
+// $JAVA android/content/res/Configuration
+class JConfiguration : public JObject
+{
+  public:
+  int uiMode;
+};
+
 // $JAVA android/content/res/Resources
 class JResources : public JObject
 {
   public:
   JDisplayMetrics getDisplayMetrics();
+  JConfiguration getConfiguration();
   int getIdentifier(String Name, String DefType, String DefPackage);
 };
 
@@ -76,9 +342,15 @@ class JActivity : public JContext
   public:
   void setContentView(JView V);
   void setTitle(JCharSequence Title);
+  void setTheme(int ResId);
+  void recreate();
   void finish();
   void invalidateOptionsMenu();
   JView findViewById(int Id);
+  JView getCurrentFocus();
+  void startActivity(JIntent Intent);
+  void startActivityForResult(JIntent Intent, int RequestCode);
+  void requestPermissions(TJStringArray Permissions, int RequestCode);
 };
 
 // $JAVA android/view/View$OnClickListener
@@ -159,25 +431,48 @@ class JPaintJoin : public JObject
   static JPaintJoin valueOf(String Name);
 };
 
-// $JAVA android/graphics/Paint
-class JPaint : public JObject
+// $JAVA android/graphics/Typeface
+class JTypeface : public JObject
 {
   public:
-  JPaint(int Flags);
-  void setColor(int Color);
-  void setStyle(JPaintStyle Style);
-  void setStrokeWidth(float Width);
-  void setStrokeCap(JPaintCap Cap);
-  void setStrokeJoin(JPaintJoin Join);
+  static JTypeface create(String FamilyName, int Style);
 };
 
-// $JAVA android/graphics/Path
-class JPath : public JObject
+// $JAVA android/graphics/PathEffect
+class JPathEffect : public JObject
 {
   public:
-  JPath();
-  void moveTo(float X, float Y);
-  void lineTo(float X, float Y);
+};
+
+// $JAVA android/graphics/DashPathEffect
+class JDashPathEffect : public JPathEffect
+{
+  public:
+  JDashPathEffect(TSingleDynArray Intervals, float Phase);
+};
+
+// $JAVA android/graphics/Path$FillType
+class JPathFillType : public JObject
+{
+  public:
+  static JPathFillType valueOf(String Name);
+};
+
+// $JAVA android/graphics/Bitmap$Config
+class JBitmapConfig : public JObject
+{
+  public:
+  static JBitmapConfig valueOf(String Name);
+};
+
+// $JAVA android/graphics/Matrix
+class JMatrix : public JObject
+{
+  public:
+  JMatrix();
+  void setScale(float SX, float SY);
+  bool postTranslate(float DX, float DY);
+  bool postRotate(float Degrees);
 };
 
 // $JAVA android/graphics/Rect
@@ -188,6 +483,59 @@ class JRect : public JObject
   int top;
   int right;
   int bottom;
+  JRect(int ALeft, int ATop, int ARight, int ABottom);
+};
+
+// $JAVA android/graphics/Paint$FontMetricsInt
+class JFontMetricsInt : public JObject
+{
+  public:
+  int ascent;
+  int descent;
+};
+
+// $JAVA android/graphics/Paint
+class JPaint : public JObject
+{
+  public:
+  JPaint(int Flags);
+  void setColor(int Color);
+  void setStyle(JPaintStyle Style);
+  void setStrokeWidth(float Width);
+  void setStrokeCap(JPaintCap Cap);
+  void setStrokeJoin(JPaintJoin Join);
+  void setAntiAlias(bool AntiAlias);
+  void setTextSize(float Size);
+  float measureText(String Text);
+  float ascent();
+  float descent();
+  JTypeface setTypeface(JTypeface T);
+  JPathEffect setPathEffect(JPathEffect E);
+  void setUnderlineText(bool Value);
+  void setStrikeThruText(bool Value);
+  void setFakeBoldText(bool Value);
+  void setAlpha(int Alpha);
+  void setFilterBitmap(bool Filter);
+  JFontMetricsInt getFontMetricsInt();
+  void getTextBounds(String Text, int Start, int Stop, JRect Bounds);
+};
+
+// $JAVA android/text/TextPaint
+class JTextPaint : public JPaint
+{
+  public:
+};
+
+// $JAVA android/graphics/Path
+class JPath : public JObject
+{
+  public:
+  JPath();
+  void moveTo(float X, float Y);
+  void lineTo(float X, float Y);
+  void close();
+  void arcTo(float Left, float Top, float Right, float Bottom, float StartAngle, float SweepAngle, bool ForceMoveTo);
+  void setFillType(JPathFillType T);
 };
 
 // $JAVA android/graphics/ColorFilter
@@ -200,9 +548,20 @@ class JColorFilter : public JObject
 class JCanvas : public JObject
 {
   public:
+  JCanvas(JBitmap B);
   void drawRoundRect(float Left, float Top, float Right, float Bottom, float Rx, float Ry, JPaint Paint);
   void drawCircle(float Cx, float Cy, float Radius, JPaint Paint);
   void drawPath(JPath Path, JPaint Paint);
+  void drawLine(float StartX, float StartY, float StopX, float StopY, JPaint Paint);
+  void drawRect(float Left, float Top, float Right, float Bottom, JPaint Paint);
+  void drawOval(float Left, float Top, float Right, float Bottom, JPaint Paint);
+  void drawText(String Text, float X, float Y, JPaint Paint);
+  void drawBitmap(JBitmap B, JRect Src, JRect Dst, JPaint Paint);
+  int save();
+  void restore();
+  void scale(float SX, float SY);
+  bool clipRect(float Left, float Top, float Right, float Bottom);
+  void translate(float Dx, float Dy);
 };
 
 // $JAVA android/graphics/drawable/Drawable
@@ -259,6 +618,24 @@ class JBitmap : public JObject
   int getWidth();
   int getHeight();
   static JBitmap createScaledBitmap(JBitmap Src, int W, int H, bool Filter);
+  static JBitmap createBitmap(int W, int H, JBitmapConfig Config);
+  static JBitmap createBitmap(JBitmap Src, int X, int Y, int W, int H, JMatrix M, bool Filter);
+  int getPixel(int X, int Y);
+  void setPixel(int X, int Y, int Color);
+  bool isMutable();
+  JBitmap copy(JBitmapConfig Config, bool Mutable);
+  void eraseColor(int Color);
+};
+
+// $JAVA android/graphics/BitmapFactory$Options
+class JBitmapFactoryOptions : public JObject
+{
+  public:
+  bool inJustDecodeBounds;
+  int inSampleSize;
+  int outWidth;
+  int outHeight;
+  JBitmapFactoryOptions();
 };
 
 // $JAVA android/graphics/BitmapFactory
@@ -266,6 +643,7 @@ class JBitmapFactory : public JObject
 {
   public:
   static JBitmap decodeStream(JInputStream S);
+  static JBitmap decodeStream(JInputStream S, JRect OutPadding, JBitmapFactoryOptions Opts);
   static JBitmap decodeFile(String Path);
 };
 
@@ -317,18 +695,76 @@ class JOnLongClickListener
   bool onLongClick(JView V);
 };
 
-// $JAVA java/lang/Runnable
-class JRunnable
+// $JAVA android/view/ViewParent
+class JViewParent
 {
   public:
-  void run();
+  void requestDisallowInterceptTouchEvent(bool Disallow);
 };
 
+// $JAVA android/view/MotionEvent
+class JMotionEvent : public JObject
+{
+  public:
+  int getActionMasked();
+  float getX();
+  float getY();
+};
+
+// $JAVA android/view/View$OnTouchListener
+class JOnTouchListener
+{
+  public:
+  bool onTouch(JView V, JMotionEvent E);
+};
+
+// $JAVA android/view/KeyEvent
+class JKeyEvent : public JObject
+{
+  public:
+  JKeyEvent(JKeyEvent Origin);
+  int getAction();
+  int getKeyCode();
+  int getMetaState();
+  int getUnicodeChar();
+};
+
+// $JAVA android/text/Spanned
+class JSpanned : public JCharSequence
+{
+  public:
+};
+
+// $JAVA android/text/Editable
+class JEditable : public JCharSequence
+{
+  public:
+  JEditable replace(int Start, int Stop, JCharSequence Text);
+};
+
+// $JAVA android/text/TextWatcher
+class JTextWatcher
+{
+  public:
+  void beforeTextChanged(JCharSequence S, int Start, int Count, int After);
+  void onTextChanged(JCharSequence S, int Start, int Before, int Count);
+  void afterTextChanged(JEditable S);
+};
+
+// $JAVA android/text/InputFilter
+class JInputFilter
+{
+  public:
+  JCharSequence filter(JCharSequence Source, int Start, int Stop, JSpanned Dest, int DStart, int DEnd);
+};
+
+typedef DynamicArray<JInputFilter> TInputFilterArray;
 // $JAVA android/os/Handler
 class JHandler : public JObject
 {
   public:
   JHandler();
+  bool post(JRunnable R);
   bool postDelayed(JRunnable R, __int64 DelayMillis);
   void removeCallbacks(JRunnable R);
 };
@@ -380,6 +816,14 @@ class JView : public JObject
   void setPadding(int Left, int Top, int Right, int Bottom);
   void setFitsSystemWindows(bool Fits);
   JContext getContext();
+  JViewParent getParent();
+  void invalidate();
+  void onDraw(JCanvas Canvas);
+  void setWillNotDraw(bool WillNotDraw);
+  void setOnTouchListener(JOnTouchListener L);
+  bool isClickable();
+  bool isLongClickable();
+  bool dispatchKeyEventPreIme(JKeyEvent E);
   JViewTreeObserver getViewTreeObserver();
   int getWidth();
   int getHeight();
@@ -389,6 +833,13 @@ class JView : public JObject
   int getPaddingBottom();
   void setBackground(JDrawable D);
   void getLocationOnScreen(TIntegerDynArray Loc);
+  void onScrollChanged(int L, int T, int OldL, int OldT);
+  int getScrollY();
+  void setTranslationY(float Y);
+  void bringToFront();
+  bool dispatchKeyEvent(JKeyEvent E);
+  JView focusSearch(int Direction);
+  bool requestFocus();
 };
 
 // $JAVA android/view/ViewGroup
@@ -438,10 +889,16 @@ class JTextView : public JView
   void setMinWidth(int MinWidth);
   void setMinimumWidth(int MinWidth);
   void setIncludeFontPadding(bool Include);
+  JTextPaint getPaint();
   void setCompoundDrawables(JDrawable Left, JDrawable Top, JDrawable Right, JDrawable Bottom);
   void setCompoundDrawablePadding(int Pad);
   int getLineHeight();
   void setLineSpacing(float Add, float Mult);
+  void setTypeface(JTypeface T);
+  void addTextChangedListener(JTextWatcher W);
+  void setFilters(TInputFilterArray Filters);
+  int getSelectionStart();
+  int getSelectionEnd();
 };
 
 // $JAVA android/widget/Button
@@ -456,6 +913,7 @@ class JEditText : public JTextView
 {
   public:
   JEditText(JContext Ctx);
+  void selectAll();
 };
 
 // $JAVA android/widget/CompoundButton$OnCheckedChangeListener
@@ -533,20 +991,112 @@ class JImageView : public JView
   JImageView(JContext Ctx);
   void setImageBitmap(JBitmap B);
   void setScaleType(JScaleType T);
+  void setImageMatrix(JMatrix M);
+};
+
+// $JAVA android/content/DialogInterface
+class JDialogInterface
+{
+  public:
+  void dismiss();
 };
 
 // $JAVA android/content/DialogInterface$OnClickListener
 class JDialogOnClickListener
 {
   public:
+  void onClick(JDialogInterface D, int Which);
+};
+
+// $JAVA android/content/DialogInterface$OnKeyListener
+class JDialogOnKeyListener
+{
+  public:
+  bool onKey(JDialogInterface D, int KeyCode, JKeyEvent E);
+};
+
+// $JAVA android/view/Window
+class JWindow : public JObject
+{
+  public:
+  void setLayout(int Width, int Height);
+  void setBackgroundDrawable(JDrawable D);
+  void setSoftInputMode(int Mode);
+};
+
+// $JAVA android/app/Dialog
+class JDialog : public JObject
+{
+  public:
+  JDialog(JContext Ctx);
+  bool requestWindowFeature(int FeatureId);
+  void setContentView(JView V);
+  void setCancelable(bool Flag);
+  void setCanceledOnTouchOutside(bool Cancel);
+  void setOnKeyListener(JDialogOnKeyListener L);
+  JWindow getWindow();
+  JView getCurrentFocus();
+  void show();
+  void dismiss();
 };
 
 // $JAVA android/app/AlertDialog
-class JAlertDialog : public JObject
+class JAlertDialog : public JDialog
 {
   public:
 };
 
+// $JAVA android/widget/DatePicker
+class JDatePicker : public JObject
+{
+  public:
+  void setMinDate(__int64 Millis);
+  void setMaxDate(__int64 Millis);
+};
+
+// $JAVA android/widget/TimePicker
+class JTimePicker : public JObject
+{
+  public:
+};
+
+// $JAVA android/app/DatePickerDialog$OnDateSetListener
+class JOnDateSetListener
+{
+  public:
+  void onDateSet(JDatePicker View, int Year, int Month, int DayOfMonth);
+};
+
+// $JAVA android/app/TimePickerDialog$OnTimeSetListener
+class JOnTimeSetListener
+{
+  public:
+  void onTimeSet(JTimePicker View, int HourOfDay, int Minute);
+};
+
+// $JAVA android/app/DatePickerDialog
+class JDatePickerDialog : public JAlertDialog
+{
+  public:
+  JDatePickerDialog(JContext Ctx, JOnDateSetListener L, int Year, int Month, int DayOfMonth);
+  JDatePicker getDatePicker();
+};
+
+// $JAVA android/app/TimePickerDialog
+class JTimePickerDialog : public JAlertDialog
+{
+  public:
+  JTimePickerDialog(JContext Ctx, JOnTimeSetListener L, int HourOfDay, int Minute, bool Is24HourView);
+};
+
+// $JAVA android/text/format/DateFormat
+class JDateFormat : public JObject
+{
+  public:
+  static bool is24HourFormat(JContext Ctx);
+};
+
+typedef DynamicArray<JCharSequence> TJCharSequenceArray;
 // $JAVA android/app/AlertDialog$Builder
 class JAlertDialogBuilder : public JObject
 {
@@ -555,7 +1105,28 @@ class JAlertDialogBuilder : public JObject
   JAlertDialogBuilder setMessage(JCharSequence Msg);
   JAlertDialogBuilder setTitle(JCharSequence Title);
   JAlertDialogBuilder setPositiveButton(JCharSequence Text, JDialogOnClickListener L);
+  JAlertDialogBuilder setNegativeButton(JCharSequence Text, JDialogOnClickListener L);
+  JAlertDialogBuilder setNeutralButton(JCharSequence Text, JDialogOnClickListener L);
+  JAlertDialogBuilder setItems(TJCharSequenceArray Items, JDialogOnClickListener L);
+  JAlertDialogBuilder setView(JView V);
+  JAlertDialogBuilder setCancelable(bool Flag);
+  JAlertDialogBuilder setOnKeyListener(JDialogOnKeyListener L);
   JAlertDialog show();
+};
+
+// $JAVA android/os/Looper
+class JLooper : public JObject
+{
+  public:
+  static void loop();
+};
+
+// $JAVA android/widget/LinearLayout
+class JLinearLayout : public JViewGroup
+{
+  public:
+  JLinearLayout(JContext Ctx);
+  void setOrientation(int Orientation);
 };
 
 // $JAVA android/widget/Toast
@@ -572,6 +1143,7 @@ const WRAP_CONTENT = -2;
 const COMPLEX_UNIT_PX = 0;
 const GRAVITY_CENTER = 17;
 const GRAVITY_LEFT_CENTER = 19;
+const GRAVITY_RIGHT_CENTER = 21;
 const GRAVITY_TOP_LEFT = 51;
 const CHOICE_MODE_SINGLE = 1;
 const PAINT_ANTI_ALIAS = 1;
@@ -580,5 +1152,20 @@ const OPACITY_TRANSLUCENT = -3;
 const STATE_FOCUSED = 16842908;
 const STATE_ENABLED = 16842910;
 const STATE_PRESSED = 16842919;
+const DIALOG_BUTTON_POSITIVE = -1;
+const DIALOG_BUTTON_NEGATIVE = -2;
+const DIALOG_BUTTON_NEUTRAL = -3;
+const FEATURE_NO_TITLE = 1;
+const SOFT_INPUT_STATE_VISIBLE = 5;
+const KEYCODE_BACK = 4;
+const LINEAR_VERTICAL = 1;
+const FOCUS_BACKWARD = 1;
+const FOCUS_FORWARD = 2;
+const FOCUS_LEFT = 17;
+const FOCUS_UP = 33;
+const FOCUS_RIGHT = 66;
+const FOCUS_DOWN = 130;
+const UI_MODE_NIGHT_MASK = 0x30;
+const UI_MODE_NIGHT_YES = 0x20;
 JActivity AndroidActivity();
 int AndroidLayout(const String &Name);

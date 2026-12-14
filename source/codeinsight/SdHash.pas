@@ -139,6 +139,9 @@ function DotNumber(V: Double; Decimals: Integer): string;
 function CsvField(const S: string): string;
 { N and the noun, its plural but for one: "1 change", "3 changes" }
 function CountText(N: Integer; const Noun: string): string;
+{ S's integers, separated by commas, into Values: False (Values unchanged) unless S has exactly as many - a
+  floating window's place, a designed form's zoom and scroll positions }
+function IntFields(const S: string; var Values: array of Integer): Boolean;
 { Instance's published property Name of an object or a string type (nil / '': no such property, or of another type) }
 function PropObject(Instance: TObject; const Name: string): TObject;
 function PropString(Instance: TObject; const Name: string): string;
@@ -201,6 +204,31 @@ begin
     Result := '"' + StringReplace(S, '"', '""', [rfReplaceAll]) + '"'
   else
     Result := S;
+end;
+
+function IntFields(const S: string; var Values: array of Integer): Boolean;
+var
+  I, P, Start: Integer;
+  V: array of Integer;
+begin
+  Result := False;
+  SetLength(V, Length(Values));
+  Start := 1;
+  for I := 0 to High(V) do
+  begin
+    P := Start;
+    while (P <= Length(S)) and (S[P] <> ',') do
+      Inc(P);
+    { the last field ends with S, the others at a comma }
+    if (P > Length(S)) <> (I = High(V)) then
+      Exit;
+    if not TryStrToInt(Trim(Copy(S, Start, P - Start)), V[I]) then
+      Exit;
+    Start := P + 1;
+  end;
+  for I := 0 to High(V) do
+    Values[I] := V[I];
+  Result := High(V) >= 0;
 end;
 
 { The pivot is an item (P), followed as the exchanges move it: the comparisons and exchanges are

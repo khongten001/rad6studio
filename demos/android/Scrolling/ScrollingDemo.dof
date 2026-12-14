@@ -2,8 +2,8 @@
 Platform=Android
 
 [Android]
-Package=org.rad6studio.androiddemo
-Label=Android Demo
+Package=org.rad6studio.demos.scrolling
+Label=Scrolling Demo
 
 [FileVersion]
 Version=6.0

@@ -1,0 +1,10 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.comctrls
+Label=ComCtrls Demo
+
+[FileVersion]
+Version=6.0
+

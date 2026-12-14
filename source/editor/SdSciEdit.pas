@@ -1066,7 +1066,10 @@ type
     FSticky: TSciSticky;        // Editor Options | Sticky scroll (SdSciSticky): the file area's window; nil: none
     FStickyBusy: Boolean;       // ... the view scrolled for it (UpdateSticky): its notification not taken again
     FOnStickyJump: TNotifyEvent;
+    FClientWidth: Integer;      // the client's width at the last WM_SIZE (FillUncovered)
+    FFollowed: TWinControl;     // the parent whose new sizes it takes at once (UIFollowParentSize)
     function GetEdit: TSciEdit;
+    procedure FillUncovered;
     function StickyRuns(Line, MaxChars: Integer): TTipRuns;
     procedure StickyClick(Line: Integer);
     function WheelZoom(var Message: TWMMouseWheel): Boolean;
@@ -9710,6 +9713,12 @@ begin
   end;
   if Show and not Visible then BringToFront;
   Visible := Show;
+  { the file area's window takes a new size of its parent at once, before the page lays out its bars }
+  if Show and (Self = SciFileWindow) and (Parent <> FFollowed) then
+  begin
+    UIFollowParentSize(Self);
+    FFollowed := Parent;
+  end;
   { the sticky lines over its top, where it is now (hidden with it) }
   UpdateSticky(SC_UPDATE_CONTENT);
 end;
@@ -9870,8 +9879,41 @@ begin
     FEdit.FOnSampleClick(FEdit, -1, -1, SampleScrollBar);
 end;
 
+{ a wider window: the strip it gains, still to be painted, takes the text's ground at once. It showed the pixels of
+  the frame of before (the minimap, the scroll bars), and the paint comes only after the window has handled its new size
+  - Scintilla's notifications lay the page out again first. Scintilla cannot paint it before: its buffer still has the
+  width of before, and the rest came out black }
+procedure TSciWindow.FillUncovered;
+var
+  C: TRect;
+  Rgn, Strip: HRGN;
+  DC: HDC;
+  Brush: HBRUSH;
+begin
+  Windows.GetClientRect(Handle, C);
+  if (C.Right <= FClientWidth) or (FClientWidth <= 0) then Exit;
+  Rgn := CreateRectRgn(0, 0, 0, 0);
+  Strip := CreateRectRgn(FClientWidth, 0, C.Right, C.Bottom);
+  try
+    if (GetUpdateRgn(Handle, Rgn, False) > NULLREGION) and
+      (CombineRgn(Rgn, Rgn, Strip, RGN_AND) > NULLREGION) then
+    begin
+      DC := GetDC(Handle);
+      Brush := CreateSolidBrush(Sci(SCI_STYLEGETBACK, STYLE_DEFAULT));
+      FillRgn(DC, Rgn, Brush);
+      DeleteObject(Brush);
+      ReleaseDC(Handle, DC);
+    end;
+  finally
+    DeleteObject(Strip);
+    DeleteObject(Rgn);
+  end;
+end;
+
 procedure TSciWindow.WndProc(var Message: TMessage);
 begin
+  if (Message.Msg = WM_WINDOWPOSCHANGED) and HandleAllocated and
+    (TWMWindowPosChanged(Message).WindowPos^.flags and SWP_NOSIZE = 0) then FillUncovered;
   { a sample: a press of a mouse button only says where it was, the pointer is the arrow (a
     scroll bar's press: BarPress) }
   if (FEdit <> nil) and FEdit.FSample then
@@ -9918,6 +9960,7 @@ begin
   if (Message.Msg = WM_DPICHANGED_AFTERPARENT) and (FMap <> nil) then SyncMap;
   { another width: a control laid into the text takes it }
   if (Message.Msg = WM_SIZE) and (FEdit <> nil) then FEdit.PlaceInset;
+  if Message.Msg = WM_SIZE then FClientWidth := LoWord(Message.LParam);
 end;
 
 { The wheel with the zoom key (SdZoom): an editor that takes the editors' zoom (OnZoom) zooms all

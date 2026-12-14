@@ -1,6 +1,6 @@
 {**********************************************************}
 {                                                          }
-{     RAD Studio                                            }
+{     D6 Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
@@ -8,11 +8,11 @@
 {                                                          }
 {**********************************************************}
 
-unit DemoMain;
+unit ControlsMain;
 
-{ The Android demo's one form: every control of RAD Studio's Android runtime, designed in the form designer, each doing
-  something you can see - the buttons, the text, the choices, the lists, a radio group, a panel to tap, the clock of a
-  timer, a main menu and a popup menu (a long press on the title). What happened last is in the panel at the bottom. }
+{ The standard controls on one phone-sized form, each doing something you can see: buttons, an edit and a memo, check
+  boxes and radio buttons, a list box and combo boxes, a radio group, a panel to tap, a timer's clock, a main menu and
+  a popup menu (a long press on the title). What happened last is in the line at the foot of the form. }
 
 interface
 
@@ -20,7 +20,7 @@ uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms, Dialogs, StdCtrls, ExtCtrls, Menus;
 
 type
-  TDemoForm = class(TForm)
+  TControlsForm = class(TForm)
     LabelTitle: TLabel;
     LabelClock: TLabel;
     Bevel1: TBevel;
@@ -46,7 +46,8 @@ type
     ComboOff: TComboBox;
     RadioGroupClock: TRadioGroup;
     PanelTap: TPanel;
-    PanelStatus: TPanel;
+    Bevel2: TBevel;
+    LabelStatus: TLabel;
     Timer1: TTimer;
     MainMenu1: TMainMenu;
     MenuDemo: TMenuItem;
@@ -58,6 +59,7 @@ type
     procedure ButtonHelloClick(Sender: TObject);
     procedure ButtonCountClick(Sender: TObject);
     procedure ButtonLockedClick(Sender: TObject);
+    procedure EditNameChange(Sender: TObject);
     procedure CheckUnlockClick(Sender: TObject);
     procedure CheckNotesClick(Sender: TObject);
     procedure NotesSizeClick(Sender: TObject);
@@ -75,42 +77,47 @@ type
   end;
 
 var
-  DemoForm: TDemoForm;
+  ControlsForm: TControlsForm;
 
 implementation
 
 {$R *.dfm}
 
-procedure TDemoForm.FormCreate(Sender: TObject);
+procedure TControlsForm.FormCreate(Sender: TObject);
 begin
   Timer1Timer(Self);
   Status('Ready');
 end;
 
-procedure TDemoForm.Status(const Text: string);
+procedure TControlsForm.Status(const Text: string);
 begin
-  PanelStatus.Caption := Text;
+  LabelStatus.Caption := Text;
 end;
 
-procedure TDemoForm.ButtonHelloClick(Sender: TObject);
+procedure TControlsForm.ButtonHelloClick(Sender: TObject);
 begin
   ShowMessage('Hello, ' + EditName.Text + '!');
   Status('Said hello to ' + EditName.Text);
 end;
 
-procedure TDemoForm.ButtonCountClick(Sender: TObject);
+procedure TControlsForm.ButtonCountClick(Sender: TObject);
 begin
   Inc(FCount);
   ButtonCount.Caption := Format('Count: %d', [FCount]);
   Status(Format('Counted to %d', [FCount]));
 end;
 
-procedure TDemoForm.ButtonLockedClick(Sender: TObject);
+procedure TControlsForm.ButtonLockedClick(Sender: TObject);
 begin
   Status('The third button works now');
 end;
 
-procedure TDemoForm.CheckUnlockClick(Sender: TObject);
+procedure TControlsForm.EditNameChange(Sender: TObject);
+begin
+  Status('Hello will greet ' + EditName.Text);
+end;
+
+procedure TControlsForm.CheckUnlockClick(Sender: TObject);
 begin
   ButtonLocked.Enabled := CheckUnlock.Checked;
   if CheckUnlock.Checked then
@@ -125,14 +132,14 @@ begin
   end;
 end;
 
-procedure TDemoForm.CheckNotesClick(Sender: TObject);
+procedure TControlsForm.CheckNotesClick(Sender: TObject);
 begin
   MemoNotes.Visible := CheckNotes.Checked;
   if CheckNotes.Checked then Status('The notes are shown') else Status('The notes are hidden');
 end;
 
 { the notes' font: 7, 8 or 10 points }
-procedure TDemoForm.NotesSizeClick(Sender: TObject);
+procedure TControlsForm.NotesSizeClick(Sender: TObject);
 begin
   if Sender = RadioSmall then MemoNotes.Font.Size := 7
   else if Sender = RadioLarge then MemoNotes.Font.Size := 10
@@ -140,45 +147,47 @@ begin
   Status(TRadioButton(Sender).Caption);
 end;
 
-procedure TDemoForm.ListColoursClick(Sender: TObject);
+procedure TControlsForm.ListColoursClick(Sender: TObject);
 begin
   if ListColours.ItemIndex < 0 then Exit;
   LabelPicked.Caption := 'Colour: ' + ListColours.Items[ListColours.ItemIndex];
   Status('Picked ' + ListColours.Items[ListColours.ItemIndex]);
 end;
 
-procedure TDemoForm.ComboFruitChange(Sender: TObject);
+procedure TControlsForm.ComboFruitChange(Sender: TObject);
 begin
   LabelPicked.Caption := 'Fruit: ' + ComboFruit.Text;
   Status('Picked ' + ComboFruit.Text);
 end;
 
-procedure TDemoForm.RadioGroupClockClick(Sender: TObject);
+procedure TControlsForm.RadioGroupClockClick(Sender: TObject);
 begin
   if RadioGroupClock.ItemIndex = 1 then Timer1.Interval := 5000 else Timer1.Interval := 1000;
   Status('The clock ticks ' + LowerCase(RadioGroupClock.Items[RadioGroupClock.ItemIndex]));
 end;
 
-procedure TDemoForm.PanelTapClick(Sender: TObject);
+procedure TControlsForm.PanelTapClick(Sender: TObject);
 begin
   Inc(FTaps);
   if FTaps = 1 then PanelTap.Caption := 'Tapped once'
   else PanelTap.Caption := Format('Tapped %d times', [FTaps]);
 end;
 
-procedure TDemoForm.Timer1Timer(Sender: TObject);
+procedure TControlsForm.Timer1Timer(Sender: TObject);
 begin
   LabelClock.Caption := 'It is ' + FormatDateTime('hh:nn:ss', Now);
 end;
 
-procedure TDemoForm.MenuAboutClick(Sender: TObject);
+procedure TControlsForm.MenuAboutClick(Sender: TObject);
 begin
-  ShowMessage('A showcase of the controls of RAD Studio''s Android runtime, designed in RAD Studio''s form designer ' +
-    'and compiled by its Android compiler.');
+  ShowMessage('The standard controls of D6 Studio''s Android runtime, designed in D6 Studio''s form designer and ' +
+    'compiled by its Android compiler.');
 end;
 
-procedure TDemoForm.MenuResetClick(Sender: TObject);
+{ the counters back to nothing, once the user says so: MessageDlg waits for the answer }
+procedure TControlsForm.MenuResetClick(Sender: TObject);
 begin
+  if MessageDlg('Reset the counters?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
   FCount := 0;
   FTaps := 0;
   ButtonCount.Caption := 'Count';

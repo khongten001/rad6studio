@@ -337,6 +337,14 @@ begin
   begin
     Adv;
     if IsKw('OF') then Adv;
+    { "set of (a, b, c)": an anonymous enumeration - a bit set of ints }
+    if IsSym('(') then
+    begin
+      while (Cur.Kind <> tkEof) and not IsSym(')') do Adv;
+      if IsSym(')') then Adv;
+      Result := 'int';
+      Exit;
+    end;
     Result := 'Set<' + ReadType + '>';
     Exit;
   end;
@@ -369,6 +377,18 @@ begin
     while (Cur.Kind <> tkEof) and not IsSym(']') do Adv;
     Adv;
     Result := 'String';
+    Exit;
+  end;
+  { a subrange, "1..4" or "0..MaxInt": its base type is an ordinal one }
+  if (Cur.Kind = tkNumber) or IsSym('-') then
+  begin
+    if IsSym('-') then Adv;
+    if Cur.Kind = tkNumber then Adv;
+    if IsSym('.') then Adv;
+    if IsSym('.') then Adv;
+    if IsSym('-') then Adv;
+    if (Cur.Kind = tkNumber) or (Cur.Kind = tkIdent) then Adv;
+    Result := 'int';
     Exit;
   end;
   { a simple or qualified type name }
@@ -542,12 +562,17 @@ begin
         while (Cur.Kind <> tkEof) and not IsSym(']') do Adv;
         if IsSym(']') then Adv;
       end;
-      if IsSym(':') then Adv;
-      Ret := ReadType;
+      if IsSym(':') then
+      begin
+        Adv;
+        Ret := ReadType;
+      end
+      else
+        Ret := '';   { "property Active;": a redeclaration, nothing to declare here }
       { read/write/index/default ... to ';' }
       while (Cur.Kind <> tkEof) and not IsSym(';') do Adv;
       if IsSym(';') then Adv;
-      Emit('  __property ' + Ret + ' ' + Nm + ';');
+      if Ret <> '' then Emit('  __property ' + Ret + ' ' + Nm + ';');
       Continue;
     end;
     { otherwise a field group: A, B: T; }

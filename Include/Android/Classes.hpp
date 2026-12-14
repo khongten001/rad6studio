@@ -12,7 +12,10 @@ const fmShareExclusive = 0x0010;
 const fmShareDenyWrite = 0x0020;
 const fmShareDenyNone = 0x0040;
 typedef void (__closure *)() TNotifyEvent;
+typedef int TShiftState;
 enum TDuplicates { dupIgnore, dupAccept, dupError };
+
+enum TAlignment { taLeftJustify, taRightJustify, taCenter };
 
 class EListError : public Exception {};
 class EStringListError : public Exception {};
@@ -21,6 +24,10 @@ class EFOpenError : public EStreamError {};
 class EFCreateError : public EStreamError {};
 class EReadError : public EStreamError {};
 class EWriteError : public EStreamError {};
+class EThread : public Exception {};
+typedef void (__closure *)() TThreadMethod;
+enum TThreadPriority { tpIdle, tpLowest, tpLower, tpNormal, tpHigher, tpHighest, tpTimeCritical };
+
 class TPersistent : public TObject
 {
   public:
@@ -28,6 +35,7 @@ class TPersistent : public TObject
 };
 
 class TList;
+typedef int TComponentState;
 class TComponent : public TPersistent
 {
   public:
@@ -36,13 +44,18 @@ class TComponent : public TPersistent
   String FName;
   int FTag;
   TList FComponents;
+  TComponentState FComponentState;
   int GetComponentCount();
+  protected:
+  void BeginLoading();
   public:
   virtual TComponent(TComponent AOwner);
+  virtual ~TComponent();
   virtual void Loaded();
   TComponent FindComponent(const String &AName);
   TComponent GetComponent(int Index);
   __property TComponent Owner;
+  __property TComponentState ComponentState;
   __property String Name;
   __property int Tag;
   __property int ComponentCount;
@@ -84,6 +97,55 @@ class TList : public TObject
 };
 
 class TStream;
+class TCollection;
+class TCollectionItem : public TPersistent
+{
+  public:
+  private:
+  TCollection FCollection;
+  int FID;
+  int GetIndex();
+  void SetCollection(TCollection Value);
+  protected:
+  void Changed(bool AllItems);
+  virtual String GetDisplayName();
+  public:
+  virtual TCollectionItem(TCollection Collection);
+  virtual ~TCollectionItem();
+  __property TCollection Collection;
+  __property int ID;
+  __property int Index;
+  __property String DisplayName;
+};
+
+typedef TCollectionItem * TCollectionItemClass;
+class TCollection : public TPersistent
+{
+  public:
+  private:
+  TCollectionItemClass FItemClass;
+  TList FItems;
+  int FUpdateCount, FNextID;
+  int GetCount();
+  TCollectionItem GetItem(int Index);
+  protected:
+  virtual void Update(TCollectionItem Item);
+  void Changed();
+  public:
+  TCollection(TCollectionItemClass ItemClass);
+  virtual ~TCollection();
+  TCollectionItem Add();
+  TCollectionItem Insert(int Index);
+  void Delete(int Index);
+  void Clear();
+  virtual void BeginUpdate();
+  virtual void EndUpdate();
+  TCollectionItem FindItemID(int ID);
+  __property int Count;
+  __property TCollectionItemClass ItemClass;
+  __property TCollectionItem Items;
+};
+
 class TStrings : public TPersistent
 {
   public:
@@ -243,8 +305,102 @@ class TFileStream : public TMemoryStream
   __property String FileName;
 };
 
+class TThreadRunner;
+class TThread
+{
+  public:
+  private:
+  JThread FJava;
+  TThreadRunner FRunner;
+  JAtomicBoolean FTerminated;
+  bool FCreateSuspended, FSuspended, FFreeOnTerminate, FFinished, FEnded;
+  int FReturnValue;
+  TNotifyEvent FOnTerminate;
+  TObject FFatalException;
+  TThreadPriority FPriority;
+  void CallOnTerminate();
+  void Run();
+  bool GetTerminated();
+  unsigned GetThreadID();
+  void SetPriority(TThreadPriority Value);
+  void SetSuspended(bool Value);
+  protected:
+  virtual void DoTerminate();
+  virtual void Execute() = 0;
+  void Synchronize(TThreadMethod Method);
+  __property int ReturnValue;
+  __property bool Terminated;
+  public:
+  TThread(bool CreateSuspended);
+  virtual ~TThread();
+  virtual void AfterConstruction();
+  void Resume();
+  void Suspend();
+  void Terminate();
+  unsigned WaitFor();
+  static void Synchronize(TThread AThread, TThreadMethod AMethod);
+  static void StaticSynchronize(TThread AThread, TThreadMethod AMethod);
+  __property TObject FatalException;
+  __property bool FreeOnTerminate;
+  __property unsigned Handle;
+  __property TThreadPriority Priority;
+  __property bool Suspended;
+  __property unsigned ThreadID;
+  __property TNotifyEvent OnTerminate;
+};
+
+class TThreadRunner : public TObject, public JRunnable
+{
+  public:
+  TThread Thread;
+  void run();
+};
+
+class TThreadList
+{
+  public:
+  private:
+  TList FList;
+  JReentrantLock FLock;
+  TDuplicates FDuplicates;
+  public:
+  TThreadList();
+  virtual ~TThreadList();
+  void Add(void * Item);
+  void Clear();
+  TList LockList();
+  void Remove(void * Item);
+  void UnlockList();
+  __property TDuplicates Duplicates;
+};
+
+class TAsideWait : public TObject, public JRunnable
+{
+  public:
+  private:
+  TThreadMethod FMethod;
+  bool FDone;
+  JObject FError;
+  public:
+  virtual TAsideWait();
+  virtual void Wait();
+  virtual void Finished();
+  void run();
+};
+
+typedef TAsideWait * TAsideWaitClass;
+bool CheckSynchronize(int Timeout);
+void PostRunnable(JRunnable R, int Delay);
+void RunAside(TThreadMethod Method);
+void RaiseLater(JObject Error);
+extern TNotifyEvent WakeMainThread;
+extern TAsideWaitClass AsideWaitClass;
 TBytes ReadFileBytes(const String &FileName);
 void WriteFileBytes(const String &FileName, const TBytes &Bytes, int Count);
 TBytes StrToUtf8(const String &S);
 String Utf8ToStr(const TBytes &Bytes, int Offset, int Count);
 String Utf8Text(const TBytes &Bytes, int Count);
+TPoint Point(int AX, int AY);
+TRect Rect(int ALeft, int ATop, int ARight, int ABottom);
+TRect Rect(const TPoint &ATopLeft, const TPoint &ABottomRight);
+TRect Bounds(int ALeft, int ATop, int AWidth, int AHeight);

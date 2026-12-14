@@ -3,14 +3,80 @@
 
 enum TBevelShape { bsBox, bsFrame, bsTopLine, bsBottomLine, bsLeftLine, bsRightLine, bsSpacer };
 
+enum TShapeType { stRectangle, stSquare, stRoundRect, stRoundSquare, stEllipse, stCircle };
+
+enum TResizeStyle { rsNone, rsLine, rsUpdate, rsPattern };
+
+typedef void (__closure *)() TCanResizeEvent;
+class TShape : public TDrawnControl
+{
+  public:
+  private:
+  TPen FPen;
+  TBrush FBrush;
+  TShapeType FShape;
+  void StyleChanged(TObject Sender);
+  void SetPen(TPen Value);
+  void SetBrush(TBrush Value);
+  void SetShape(TShapeType Value);
+  protected:
+  virtual void Paint();
+  public:
+  virtual TShape(TComponent AOwner);
+  __property TPen Pen;
+  __property TBrush Brush;
+  __property TShapeType Shape;
+};
+
+class TSplitter : public TDrawnControl
+{
+  public:
+  private:
+  TControl FControl;
+  int FDown, FSize;
+  int FMinSize;
+  TResizeStyle FResizeStyle;
+  bool FBeveled, FAutoSnap;
+  TCanResizeEvent FOnCanResize;
+  TNotifyEvent FOnMoved;
+  TControl FindControl();
+  protected:
+  virtual bool WantsTouches();
+  virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual void MouseMove(TShiftState Shift, int X, int Y);
+  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
+  public:
+  virtual TSplitter(TComponent AOwner);
+  __property int MinSize;
+  __property TResizeStyle ResizeStyle;
+  __property bool Beveled;
+  __property bool AutoSnap;
+  __property TCanResizeEvent OnCanResize;
+  __property TNotifyEvent OnMoved;
+};
+
+enum TBevelCut { bvNone, bvLowered, bvRaised, bvSpace };
+
+typedef int TBevelWidth;
+typedef int TBorderWidth;
 class TPanel : public TWinControl
 {
   public:
   private:
   JTextView FTitle;
+  TBevelCut FBevelInner, FBevelOuter;
+  TBevelWidth FBevelWidth;
+  TBorderWidth FBorderWidth;
   protected:
   virtual JView CreateView(JContext Ctx);
   virtual void UpdateView();
+  virtual void AdjustClientRect(TRect &Rect);
+  public:
+  virtual TPanel(TComponent AOwner);
+  __property TBevelCut BevelInner;
+  __property TBevelCut BevelOuter;
+  __property TBevelWidth BevelWidth;
+  __property TBorderWidth BorderWidth;
 };
 
 class TBevel : public TControl
@@ -52,23 +118,40 @@ class TImage : public TControl
   public:
   private:
   TPicture FPicture;
+  JBitmap FShown;
   bool FStretch, FCenter, FProportional, FAutoSize, FTransparent;
   void PictureChanged(TObject Sender);
   void SetStretch(bool Value);
   void SetCenter(bool Value);
   void SetProportional(bool Value);
   void SetAutoSize(bool Value);
+  TCanvas GetImageCanvas();
   protected:
   virtual JView CreateView(JContext Ctx);
   virtual void UpdateView();
   public:
   virtual TImage(TComponent AOwner);
   __property TPicture Picture;
+  __property TCanvas Canvas;
   __property bool Stretch;
   __property bool Center;
   __property bool Proportional;
   __property bool AutoSize;
   __property bool Transparent;
+};
+
+class TPaintBox : public TControl
+{
+  public:
+  private:
+  TNotifyEvent FOnPaint;
+  protected:
+  virtual JView CreateView(JContext Ctx);
+  virtual void Paint();
+  public:
+  virtual TPaintBox(TComponent AOwner);
+  __property TCanvas Canvas;
+  __property TNotifyEvent OnPaint;
 };
 
 class TRadioGroup : public TGroupBox

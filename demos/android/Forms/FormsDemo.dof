@@ -1,0 +1,10 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.forms
+Label=Forms Demo
+
+[FileVersion]
+Version=6.0
+

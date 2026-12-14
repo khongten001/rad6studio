@@ -119,6 +119,9 @@ type
     Offset: Integer;               // a field of a record with a variant part: its offset in Delphi 7's layout
     AliasOf: TDSym;                // a variable declared absolute: the variable whose place it names
     IsStatic: Boolean;             // a class field or a unit's variable
+    { a threadvar: its box (Boxed) one per thread, slot ThreadSlot of the array its unit's ThreadLocal $tv gives }
+    IsThreadVar: Boolean;
+    ThreadSlot: Integer;
     { routines }
     Flags: TDRoutineFlags;
     Params: TList;                 // TDSym (dsVar, vpParam)

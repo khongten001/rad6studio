@@ -21,7 +21,7 @@ uses SdOtaD7,
   Windows, Messages, SysUtils, Classes, Controls, Forms, ExtCtrls, Menus, SdTabStrip,
   TypInfo, SdSciDefs, SdSciEdit, SdInlineCompletion, SdEncoding, SdCodeInsight, SdDocComment, SdUnused, SdInspect, SdCodeLens, SdSciPeek, SdFormSrc, SdCompletion, SdDesignHost, SdKeymaps, SdCppSrc,
   SdFormDesigner, SdDfmConvert, SdDesignUndo, SdDiagram, SdFileNames, SdHints, SdDbgEval, SdPageBar, SdZoom, SdHistory,
-  SdHistoryFrame, SdRichView, SdUnitGraph, SdProfile, SdCoverage, SdSpell;
+  SdHistoryFrame, SdRichView, SdUnitGraph, SdProfile, SdCoverage, SdSpell, SdPanels;
 
 const
   CM_SD_DESIGNSTEP = WM_APP + 120;    // a change of the designer is over: one undo step
@@ -346,6 +346,8 @@ type
     FView: TPageViewKind;            // the view shown
     FKeptVersion: Integer;          // the text's TextVersion its last Unsaved version was taken of
     FDesigner: TFormDesigner;
+    FDesignZoom: Integer;         // SetDesignZoom's zoom for the designer not made yet (0: none) ...
+    FDesignScroll: TPoint;        // ... and its scroll positions
     FBridge: TPageBridge;
     FHasForm: Boolean;
     FDfmText: string;
@@ -480,6 +482,9 @@ type
     procedure SetDiagramUnits(Value: Boolean);
     procedure PreviewLink(Sender: TObject; const Target: WideString);
     procedure ShowViewOf(Kind: TPageViewKind; Value, TakeFocus: Boolean);
+    { the designer goes (Reload, DropDesigner), its zoom and scroll positions kept for the one made next
+      (EnsureDesigner); ToCode: the page shows its code, else only when it showed the design }
+    procedure FreeDesigner(ToCode: Boolean);
     function GetDesignView: Boolean;
     function GetDiagramView: Boolean;
     function GetHistoryView: Boolean;
@@ -743,6 +748,9 @@ type
       as little as needed }
     procedure ShowText(TopLine, Line, Col: Integer);
     function EnsureDesigner: Boolean;
+    { DesignZoomText }
+    function GetDesignZoomText: string;
+    procedure SetDesignZoomText(const Value: string);
     { Edit | Undo and Redo in the design view: every change of the designer is one step, the
       unit's source goes back with the form (SdDesignUndo) }
     function CanDesignUndo: Boolean;
@@ -960,6 +968,10 @@ type
     property HeaderLoaded: Boolean read FHeaderLoaded;
     property HeaderView: Boolean read GetHeaderView;
     property Designer: TFormDesigner read FDesigner;
+    { the form designer's zoom and scroll positions (TFormDesigner.GetView) as 'zoom,x,y', the main form's
+      memory of the forms' zooms and the project desktop's: '' at 100 % at 0, 0, and without a designer or a
+      view to give it. Set: to the designer, or kept for the designer made next (EnsureDesigner) }
+    property DesignZoomText: string read GetDesignZoomText write SetDesignZoomText;
     property HasForm: Boolean read FHasForm;
     property View: TPageViewKind read FView;
     property DesignView: Boolean read GetDesignView;
@@ -2993,7 +3005,6 @@ end;
 
 procedure TEditorPage.Reload;
 var
-  D: TFormDesigner;
   Design: Boolean;
 begin
   if FUntitled then Exit;
@@ -3009,16 +3020,7 @@ begin
   { the changes the reload lets go are kept as a version }
   if Modified then KeepVersion(hkReloaded);
   Design := FView = pvDesign;
-  if FDesigner <> nil then
-  begin
-    { the field is nil before the view changes: the page change ShowDesign reports must not
-      hand the old designer out again (as in DropDesigner) }
-    D := FDesigner;
-    FDesigner := nil;
-    if Design then ShowDesign(False, False);
-    D.Free;
-    FUndo.Clear;
-  end;
+  if FDesigner <> nil then FreeDesigner(False);
   FDesignFailed := False;
   if FFileSystem <> '' then LoadFromFileSystem(FFileName, FFileSystem) else LoadFromFile(FFileName);
   if Design and FHasForm then ShowDesign(True, False);
@@ -3410,17 +3412,23 @@ end;
 
 { the form is shown as text: the designer goes, the page shows its code }
 procedure TEditorPage.DropDesigner;
-var
-  D: TFormDesigner;
 begin
   if FDesigner = nil then Exit;
   if FDesigner.IsModified then FFormModified := True;
+  FreeDesigner(True);
+end;
+
+procedure TEditorPage.FreeDesigner(ToCode: Boolean);
+var
+  D: TFormDesigner;
+begin
   { the designer leaves the page before the view changes: the page change that ShowDesign
     reports (IDE.PageChanged) would hand it to the Object Inspector and the Object TreeView
     again, and they would keep it after it is freed }
   D := FDesigner;
   FDesigner := nil;
-  ShowDesign(False, False);
+  D.GetView(FDesignZoom, FDesignScroll);
+  if ToCode then ShowDesign(False, False) else ShowViewOf(pvDesign, False, False);
   D.Free;
   FUndo.Clear;
 end;
@@ -3890,6 +3898,11 @@ begin
       FDesigner := D;
       D := nil;
       FUndo.Reset(FDesigner.SaveToText, FDesigner.SelectionNames);
+      if FDesignZoom > 0 then
+      begin
+        FDesigner.RestoreView(FDesignZoom, FDesignScroll);
+        FDesignZoom := 0;
+      end;
       Result := True;
     except
       on E: Exception do
@@ -3904,6 +3917,40 @@ begin
   finally
     D.Free;
     Errs.Free;
+  end;
+end;
+
+function TEditorPage.GetDesignZoomText: string;
+var
+  Z: Integer;
+  S: TPoint;
+begin
+  Result := '';
+  if FDesigner <> nil then
+    FDesigner.GetView(Z, S)
+  else if FDesignZoom > 0 then
+  begin
+    Z := FDesignZoom;
+    S := FDesignScroll;
+  end
+  else
+    Exit;
+  if (Z <> 100) or (S.X <> 0) or (S.Y <> 0) then
+    Result := Format('%d,%d,%d', [Z, S.X, S.Y]);
+end;
+
+procedure TEditorPage.SetDesignZoomText(const Value: string);
+var
+  F: array[0..2] of Integer;
+begin
+  if not FHasForm or not IntFields(Value, F) or (F[0] <= 0) then
+    Exit;
+  if FDesigner <> nil then
+    FDesigner.RestoreView(F[0], Point(F[1], F[2]))
+  else
+  begin
+    FDesignZoom := F[0];
+    FDesignScroll := Point(F[1], F[2]);
   end;
 end;
 

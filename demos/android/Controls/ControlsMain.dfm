@@ -1,9 +1,10 @@
-object DemoForm: TDemoForm
+object ControlsForm: TControlsForm
   Left = 192
   Top = 107
-  Width = 368
-  Height = 699
-  Caption = 'Android Demo'
+  AutoScroll = False
+  Caption = 'Controls Demo'
+  ClientHeight = 640
+  ClientWidth = 360
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -12,16 +13,15 @@ object DemoForm: TDemoForm
   Font.Style = []
   Menu = MainMenu1
   OldCreateOrder = False
-  Position = poDesigned
   OnCreate = FormCreate
   PixelsPerInch = 96
   TextHeight = 13
   object LabelTitle: TLabel
     Left = 8
     Top = 8
-    Width = 134
+    Width = 127
     Height = 20
-    Caption = 'Controls showcase'
+    Caption = 'Standard controls'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clWindowText
     Font.Height = -16
@@ -47,30 +47,30 @@ object DemoForm: TDemoForm
   object GroupBoxButtons: TGroupBox
     Left = 8
     Top = 52
-    Width = 336
+    Width = 344
     Height = 57
     Caption = 'Buttons'
     TabOrder = 0
     object ButtonHello: TButton
       Left = 8
       Top = 20
-      Width = 100
+      Width = 104
       Height = 25
       Caption = 'Say hello'
       TabOrder = 0
       OnClick = ButtonHelloClick
     end
     object ButtonCount: TButton
-      Left = 116
+      Left = 120
       Top = 20
-      Width = 100
+      Width = 104
       Height = 25
       Caption = 'Count'
       TabOrder = 1
       OnClick = ButtonCountClick
     end
     object ButtonLocked: TButton
-      Left = 224
+      Left = 232
       Top = 20
       Width = 104
       Height = 25
@@ -83,11 +83,9 @@ object DemoForm: TDemoForm
   object GroupBoxText: TGroupBox
     Left = 8
     Top = 116
-    Width = 336
+    Width = 344
     Height = 121
     Caption = 'Text'
-    Color = clBackground
-    ParentColor = False
     TabOrder = 1
     object LabelName: TLabel
       Left = 8
@@ -99,15 +97,16 @@ object DemoForm: TDemoForm
     object EditName: TEdit
       Left = 56
       Top = 20
-      Width = 272
+      Width = 280
       Height = 21
       TabOrder = 0
       Text = 'Delphi'
+      OnChange = EditNameChange
     end
     object MemoNotes: TMemo
       Left = 8
       Top = 48
-      Width = 320
+      Width = 328
       Height = 61
       Lines.Strings = (
         'Your notes. They stay while the program runs.')
@@ -117,11 +116,9 @@ object DemoForm: TDemoForm
   object GroupBoxChoices: TGroupBox
     Left = 8
     Top = 244
-    Width = 336
+    Width = 344
     Height = 89
     Caption = 'Choices'
-    Color = clBackground
-    ParentColor = False
     TabOrder = 2
     object CheckUnlock: TCheckBox
       Left = 8
@@ -157,7 +154,7 @@ object DemoForm: TDemoForm
     object RadioSmall: TRadioButton
       Left = 184
       Top = 20
-      Width = 144
+      Width = 152
       Height = 17
       Caption = 'Small notes'
       TabOrder = 3
@@ -166,7 +163,7 @@ object DemoForm: TDemoForm
     object RadioNormal: TRadioButton
       Left = 184
       Top = 42
-      Width = 144
+      Width = 152
       Height = 17
       Caption = 'Normal notes'
       Checked = True
@@ -177,7 +174,7 @@ object DemoForm: TDemoForm
     object RadioLarge: TRadioButton
       Left = 184
       Top = 64
-      Width = 144
+      Width = 152
       Height = 17
       Caption = 'Large notes'
       TabOrder = 5
@@ -187,7 +184,7 @@ object DemoForm: TDemoForm
   object GroupBoxLists: TGroupBox
     Left = 8
     Top = 340
-    Width = 336
+    Width = 344
     Height = 121
     Caption = 'Lists'
     TabOrder = 3
@@ -217,7 +214,7 @@ object DemoForm: TDemoForm
     object ComboFruit: TComboBox
       Left = 176
       Top = 20
-      Width = 152
+      Width = 160
       Height = 21
       ItemHeight = 13
       ItemIndex = 0
@@ -233,7 +230,7 @@ object DemoForm: TDemoForm
     object ComboOff: TComboBox
       Left = 176
       Top = 76
-      Width = 152
+      Width = 160
       Height = 21
       Enabled = False
       ItemHeight = 13
@@ -257,29 +254,34 @@ object DemoForm: TDemoForm
   object PanelTap: TPanel
     Left = 184
     Top = 468
-    Width = 160
+    Width = 168
     Height = 97
     Caption = 'Tap me'
     TabOrder = 5
     OnClick = PanelTapClick
   end
-  object PanelStatus: TPanel
-    Left = 0
-    Top = 611
-    Width = 352
-    Height = 29
-    Align = alBottom
+  object Bevel2: TBevel
+    Left = 8
+    Top = 576
+    Width = 344
+    Height = 2
+    Shape = bsTopLine
+  end
+  object LabelStatus: TLabel
+    Left = 8
+    Top = 584
+    Width = 31
+    Height = 13
     Caption = 'Ready'
-    TabOrder = 6
   end
   object Timer1: TTimer
     OnTimer = Timer1Timer
     Left = 304
-    Top = 8
+    Top = 600
   end
   object MainMenu1: TMainMenu
-    Left = 272
-    Top = 8
+    Left = 240
+    Top = 600
     object MenuDemo: TMenuItem
       Caption = 'Demo'
       object MenuAbout: TMenuItem
@@ -293,8 +295,8 @@ object DemoForm: TDemoForm
     end
   end
   object PopupMenu1: TPopupMenu
-    Left = 240
-    Top = 8
+    Left = 176
+    Top = 600
     object PopupAbout: TMenuItem
       Caption = 'About'
       OnClick = MenuAboutClick

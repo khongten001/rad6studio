@@ -20,8 +20,9 @@ unit SdApk;
     ApkIconId); ApkIconPng: an .ico, .png ... as that PNG.
   * TApkSigner: the key of the APK Signature Scheme v2 - D6 Studio's debug key (RSA 2048 by CNG, a self-signed
     certificate, kept in a file of its own) or a release key of a PKCS #12 keystore (.p12 / .pfx, RSA), which
-    Windows' CNG signs with.
-  * ApkBuild: the ZIP of the package (entries stored, their data 4-byte aligned) with the v2 signing block.
+    Windows' CNG signs with; SignedData: the PKCS #7 block of a JAR signature (an App Bundle's).
+  * ApkBuild: the ZIP of the package (entries stored, their data 4-byte aligned) with the v2 signing block; ApkZip:
+    a ZIP of entries alone (an App Bundle's, SdAab).
 
   Text (labels, names) is the IDE's: UTF-8. }
 
@@ -32,11 +33,23 @@ uses
 
 const
   ApkIconId = $7F010000;          // the launcher icon's resource: package 0x7f, type 1 (mipmap), entry 0
+  ApkIconType = 'mipmap';
+  ApkIconName = 'ic_launcher';
+  ApkIconPath = 'res/mipmap/ic_launcher.png';
+  AndroidNs = 'http://schemas.android.com/apk/res/android';
 
 type
   EApk = class(Exception);
 
   TAxmlKind = (axStr, axInt, axHex, axBool, axRef);
+
+  TAxmlAttr = class
+    Name: string;                  // without 'android:'
+    Android: Boolean;
+    Kind: TAxmlKind;
+    S: string;                     // axStr: the text; axRef: the resource's name (type/name)
+    I: Cardinal;
+  end;
 
   TAxmlNode = class
   private
@@ -46,6 +59,8 @@ type
     procedure AddAttr(const AName: string; AKind: TAxmlKind; const S: string; I: Cardinal);
     function GetChild(Index: Integer): TAxmlNode;
     function GetChildCount: Integer;
+    function GetAttr(Index: Integer): TAxmlAttr;
+    function GetAttrCount: Integer;
   public
     constructor Create(const AName: string);
     destructor Destroy; override;
@@ -55,10 +70,14 @@ type
     procedure SetInt(const AName: string; Value: Integer);
     procedure SetHex(const AName: string; Value: Cardinal);
     procedure SetBool(const AName: string; Value: Boolean);
-    procedure SetRef(const AName: string; ResId: Cardinal);
+    { RefName: the resource's type/name (mipmap/ic_launcher), which a proto XML document names it by }
+    procedure SetRef(const AName: string; ResId: Cardinal; const RefName: string);
     property Name: string read FName;
     property ChildCount: Integer read GetChildCount;
     property Children[Index: Integer]: TAxmlNode read GetChild;
+    { in the order of their resource ids (those without one first) }
+    property AttrCount: Integer read GetAttrCount;
+    property Attrs[Index: Integer]: TAxmlAttr read GetAttr;
   end;
 
   TApkManifest = record
@@ -88,11 +107,15 @@ type
     function Sign(const Data: string): string;
     { the certificate's SubjectPublicKeyInfo (DER) }
     function PublicKeyInfo: string;
+    { a detached PKCS #7 SignedData of Data (SHA-256 with RSA, the certificate in it): a JAR signature's block }
+    function SignedData(const Data: string): string;
     property Certificate: string read FCertificate;       // X.509, DER
   end;
 
 { the binary XML of a document; raises EApk for an android: attribute it does not know }
 function AxmlDocument(Root: TAxmlNode): string;
+{ the framework's resource id of the attribute android:Name; raises EApk for one it does not know }
+function AxmlAttrId(const Name: string): Cardinal;
 { the manifest's element tree; the caller frees it }
 function ApkManifest(const M: TApkManifest): TAxmlNode;
 { resources.arsc of a package holding the launcher icon }
@@ -107,6 +130,8 @@ function ApkKeystoreSigner(const FileName: string; const Password: WideString): 
 
 { the signed package }
 function ApkBuild(const Entries: TApkEntries; Signer: TApkSigner): string;
+{ a ZIP of the entries, stored, in their order }
+function ApkZip(const Entries: TApkEntries): string;
 procedure AddApkEntry(var Entries: TApkEntries; const Name, Data: string);
 
 { helpers of the Android writers: little-endian integers, padding, text }
@@ -114,6 +139,8 @@ function ApkU16(V: Cardinal): string;
 function ApkU32(V: Cardinal): string;
 function ApkU64(V: Int64): string;
 function ApkSha(AlgId: PWideChar; const Data: string): string;
+{ Data in Base64, on one line }
+function ApkBase64(const Data: string): string;
 { S padded with #0 to a multiple of 4 bytes }
 procedure Pad4(var S: string);
 { the UTF-16 code units of the IDE's UTF-8 text (a text that is no UTF-8: as it is) }
@@ -170,17 +197,32 @@ begin
   if (Result = '') and (S <> '') then Result := S;
 end;
 
+const
+  CRYPT_STRING_BASE64 = $00000001;
+  CRYPT_STRING_NOCRLF = $40000000;
+
+function CryptBinaryToStringA(pbBinary: PByte; cbBinary, dwFlags: DWORD; pszString: PChar;
+  var pcchString: DWORD): BOOL; stdcall; external 'crypt32.dll';
+
+function ApkBase64(const Data: string): string;
+var
+  N: DWORD;
+begin
+  Result := '';
+  if Data = '' then Exit;
+  N := 0;
+  if not CryptBinaryToStringA(PByte(PChar(Data)), Length(Data), CRYPT_STRING_BASE64 or CRYPT_STRING_NOCRLF, nil, N) then
+    RaiseLastOSError;
+  SetLength(Result, N);
+  if not CryptBinaryToStringA(PByte(PChar(Data)), Length(Data), CRYPT_STRING_BASE64 or CRYPT_STRING_NOCRLF,
+    PChar(Result), N) then
+    RaiseLastOSError;
+  SetLength(Result, N);
+end;
+
 { ---- binary XML ---------------------------------------------------------------------------------------------- }
 
 type
-  TAxmlAttr = class
-    Name: string;                  // without 'android:'
-    Android: Boolean;
-    Kind: TAxmlKind;
-    S: string;
-    I: Cardinal;
-  end;
-
   { the framework's attributes D6 Studio writes (android.R.attr) }
   TAttrId = record
     Name: string;
@@ -188,7 +230,6 @@ type
   end;
 
 const
-  AndroidNs = 'http://schemas.android.com/apk/res/android';
   AttrIds: array[0..18] of TAttrId = (
     (Name: 'theme'; Id: $01010000), (Name: 'label'; Id: $01010001), (Name: 'icon'; Id: $01010002),
     (Name: 'name'; Id: $01010003), (Name: 'permission'; Id: $01010006), (Name: 'hasCode'; Id: $0101000C),
@@ -199,7 +240,7 @@ const
     (Name: 'targetSdkVersion'; Id: $01010270), (Name: 'maxSdkVersion'; Id: $01010271),
     (Name: 'allowBackup'; Id: $01010280), (Name: 'required'; Id: $0101028E));
 
-function AttrIdOf(const Name: string): Cardinal;
+function AxmlAttrId(const Name: string): Cardinal;
 var
   I: Integer;
 begin
@@ -214,7 +255,7 @@ end;
 
 function AttrKey(A: TAxmlAttr): Cardinal;
 begin
-  if A.Android then Result := AttrIdOf(A.Name) else Result := 0;
+  if A.Android then Result := AxmlAttrId(A.Name) else Result := 0;
 end;
 
 constructor TAxmlNode.Create(const AName: string);
@@ -244,6 +285,16 @@ end;
 function TAxmlNode.GetChildCount: Integer;
 begin
   Result := FChildren.Count;
+end;
+
+function TAxmlNode.GetAttr(Index: Integer): TAxmlAttr;
+begin
+  Result := FAttrs[Index];
+end;
+
+function TAxmlNode.GetAttrCount: Integer;
+begin
+  Result := FAttrs.Count;
 end;
 
 function TAxmlNode.Add(const AName: string): TAxmlNode;
@@ -289,9 +340,9 @@ begin
   if Value then AddAttr(AName, axBool, '', $FFFFFFFF) else AddAttr(AName, axBool, '', 0);
 end;
 
-procedure TAxmlNode.SetRef(const AName: string; ResId: Cardinal);
+procedure TAxmlNode.SetRef(const AName: string; ResId: Cardinal; const RefName: string);
 begin
-  AddAttr(AName, axRef, '', ResId);
+  AddAttr(AName, axRef, RefName, ResId);
 end;
 
 function Chunk(Typ, HeaderSize: Word; const Body: string): string;
@@ -356,7 +407,7 @@ begin
   for I := 0 to Node.FAttrs.Count - 1 do
   begin
     A := Node.FAttrs[I];
-    if A.Android and (PoolIndex(Ids, A.Name) < 0) then Ids.AddObject(A.Name, TObject(AttrIdOf(A.Name)));
+    if A.Android and (PoolIndex(Ids, A.Name) < 0) then Ids.AddObject(A.Name, TObject(AxmlAttrId(A.Name)));
   end;
   for I := 0 to Node.ChildCount - 1 do CollectStrings(Node.Children[I], Pool, Ids);
 end;
@@ -476,11 +527,13 @@ begin
   end;
   App := Result.Add('application');
   App.SetStr('android:label', M.AppLabel);
-  if M.Icon then App.SetRef('android:icon', ApkIconId);
+  if M.Icon then App.SetRef('android:icon', ApkIconId, ApkIconType + '/' + ApkIconName);
   if M.Debuggable then App.SetBool('android:debuggable', True);
   Act := App.Add('activity');
   Act.SetStr('android:name', M.Activity);
   Act.SetBool('android:exported', True);
+  { one activity: the launcher and Recents bring back the running one, whatever intent started it (Run's) }
+  Act.SetInt('android:launchMode', 2);
   { the activity keeps its state through a turn, a fold, a new size or keyboard: orientation, keyboardHidden,
     screenSize, smallestScreenSize, screenLayout, density, uiMode, keyboard, navigation }
   Act.SetHex('android:configChanges', $0080 or $0020 or $0400 or $0800 or $0100 or $1000 or $0200 or $0010 or
@@ -516,8 +569,8 @@ begin
   Name := '';
   for I := 1 to 128 do
     if I <= Length(W) then Name := Name + ApkU16(Ord(W[I])) else Name := Name + ApkU16(0);
-  TypePool := OnePool('mipmap');
-  KeyPool := OnePool('ic_launcher');
+  TypePool := OnePool(ApkIconType);
+  KeyPool := OnePool(ApkIconName);
   { ResTable_typeSpec: type 1, one entry, its configuration flags }
   Spec := Chunk($0202, 16, #1#0 + ApkU16(0) + ApkU32(1) + ApkU32(0));
   { ResTable_type: the default configuration, one entry - key 0, a string: the file's path, value 0 of the pool }
@@ -526,7 +579,7 @@ begin
     ApkU16(8) + ApkU16(0) + ApkU32(0) + ApkU16(8) + #0#$03 + ApkU32(0));
   { ResTable_package: id 0x7f, its name, where its type and key pools lie }
   Header := ApkU32($7F) + Name + ApkU32(288) + ApkU32(1) + ApkU32(288 + Length(TypePool)) + ApkU32(1) + ApkU32(0);
-  Result := Chunk($0002, 12, ApkU32(1) + OnePool('res/mipmap/ic_launcher.png') +
+  Result := Chunk($0002, 12, ApkU32(1) + OnePool(ApkIconPath) +
     Chunk($0200, 288, Header + TypePool + KeyPool + Spec + TypeChunk));
 end;
 
@@ -621,11 +674,20 @@ const
   OidSha256Rsa = #$06#$09#$2A#$86#$48#$86#$F7#$0D#$01#$01#$0B;
   OidRsa       = #$06#$09#$2A#$86#$48#$86#$F7#$0D#$01#$01#$01;
   OidCN        = #$06#$03#$55#$04#$03;
+  OidSha256    = #$06#$09#$60#$86#$48#$01#$65#$03#$04#$02#$01;
+  OidPkcs7Data = #$06#$09#$2A#$86#$48#$86#$F7#$0D#$01#$07#$01;
+  OidPkcs7Signed = #$06#$09#$2A#$86#$48#$86#$F7#$0D#$01#$07#$02;
 
-{ the SubjectPublicKeyInfo of an X.509 certificate }
-function CertPublicKeyInfo(const Cert: string): string;
+  { the fields of an X.509 TBSCertificate after its version }
+  CertSerial = 1;
+  CertIssuer = 3;
+  CertKeyInfo = 6;
+
+{ the field Field of an X.509 certificate's TBSCertificate (serial, signature, issuer, validity, subject, key ...),
+  DER with its tag and length }
+function CertField(const Cert: string; Field: Integer): string;
 var
-  P, Start, Len, I, Field, TbsEnd: Integer;
+  P, Start, Len, I, N, TbsEnd: Integer;
   Tag: Byte;
 begin
   P := 1;
@@ -634,18 +696,24 @@ begin
   DerNext(Cert, P, Tag, Start, Len);          // TBSCertificate
   P := Start;
   TbsEnd := Start + Len;
-  Field := 0;
+  N := 0;
   I := P;
   while P < TbsEnd do
   begin
     I := P;
     DerNext(Cert, P, Tag, Start, Len);
     if Tag = $A0 then Continue;               // [0] version
-    Inc(Field);
-    if Field = 6 then Break;                  // serial, signature, issuer, validity, subject, key
+    Inc(N);
+    if N = Field then Break;
   end;
-  if Field <> 6 then raise EApk.Create('The certificate has no public key.');
+  if N <> Field then raise EApk.Create('The certificate cannot be read.');
   Result := Copy(Cert, I, P - I);
+end;
+
+{ the SubjectPublicKeyInfo of an X.509 certificate }
+function CertPublicKeyInfo(const Cert: string): string;
+begin
+  Result := CertField(Cert, CertKeyInfo);
 end;
 
 { ---- signers ------------------------------------------------------------------------------------------------- }
@@ -658,6 +726,20 @@ end;
 function TApkSigner.PublicKeyInfo: string;
 begin
   Result := CertPublicKeyInfo(FCertificate);
+end;
+
+function TApkSigner.SignedData(const Data: string): string;
+var
+  Sha256: string;
+begin
+  Sha256 := Der($30, OidSha256 + #$05#$00);
+  { SignerInfo: version 1, the certificate by its issuer and serial, no authenticated attributes }
+  Result := Der($30, Der($02, #1) + Der($30, CertField(FCertificate, CertIssuer) + CertField(FCertificate, CertSerial)) +
+    Sha256 + Der($30, OidRsa + #$05#$00) + Der($04, Sign(Data)));
+  { SignedData: version 1, the digest algorithm, the content detached, the certificate, the signer }
+  Result := Der($30, Der($02, #1) + Der($31, Sha256) + Der($30, OidPkcs7Data) + Der($A0, FCertificate) +
+    Der($31, Result));
+  Result := Der($30, OidPkcs7Signed + Der($A0, Result));
 end;
 
 type
@@ -951,21 +1033,12 @@ begin
   Entries[High(Entries)].Data := Data;
 end;
 
-function ApkBuild(const Entries: TApkEntries; Signer: TApkSigner): string;
-const
-  RsaPkcs1Sha256 = $0103;
-  V2BlockId = $7109871A;
+{ the entries stored: their local headers and data (Align: each one's data 4-byte aligned, by its header's extra
+  field), the central directory }
+procedure ZipParts(const Entries: TApkEntries; Align: Boolean; out Body, CD: string);
 var
   I, Extra: Integer;
   Crc, Ofs, DosTime: Cardinal;
-  Body, CD, SignedData, Signer1, Pairs, Block: string;
-
-  function Eocd(CdOfs: Cardinal): string;
-  begin
-    Result := ApkU32($06054B50) + ApkU16(0) + ApkU16(0) + ApkU16(Length(Entries)) + ApkU16(Length(Entries)) +
-      ApkU32(Length(CD)) + ApkU32(CdOfs) + ApkU16(0);
-  end;
-
 begin
   DosTime := DateTimeToFileDate(Now);
   Body := '';
@@ -975,7 +1048,7 @@ begin
     begin
       Ofs := Length(Body);
       Crc := Crc32(Data);
-      Extra := (4 - (Length(Body) + 30 + Length(Name)) mod 4) mod 4;
+      if Align then Extra := (4 - (Length(Body) + 30 + Length(Name)) mod 4) mod 4 else Extra := 0;
       Body := Body + ApkU32($04034B50) + ApkU16(10) + ApkU16(0) + ApkU16(0) + ApkU32(DosTime) + ApkU32(Crc) +
         ApkU32(Length(Data)) + ApkU32(Length(Data)) + ApkU16(Length(Name)) + ApkU16(Extra) + Name +
         StringOfChar(#0, Extra) + Data;
@@ -983,14 +1056,39 @@ begin
         ApkU32(Crc) + ApkU32(Length(Data)) + ApkU32(Length(Data)) + ApkU16(Length(Name)) + ApkU16(0) + ApkU16(0) +
         ApkU16(0) + ApkU16(0) + ApkU32(0) + ApkU32(Ofs) + Name;
     end;
-  SignedData := LP(LP(ApkU32(RsaPkcs1Sha256) + LP(ChunkedDigest([Body, CD, Eocd(Length(Body))])))) +
-    LP(LP(Signer.Certificate)) + LP('');
+end;
+
+{ the end of the central directory }
+function ZipEnd(Count: Integer; const CD: string; CdOfs: Cardinal): string;
+begin
+  Result := ApkU32($06054B50) + ApkU16(0) + ApkU16(0) + ApkU16(Count) + ApkU16(Count) + ApkU32(Length(CD)) +
+    ApkU32(CdOfs) + ApkU16(0);
+end;
+
+function ApkZip(const Entries: TApkEntries): string;
+var
+  Body, CD: string;
+begin
+  ZipParts(Entries, False, Body, CD);
+  Result := Body + CD + ZipEnd(Length(Entries), CD, Length(Body));
+end;
+
+function ApkBuild(const Entries: TApkEntries; Signer: TApkSigner): string;
+const
+  RsaPkcs1Sha256 = $0103;
+  V2BlockId = $7109871A;
+var
+  Body, CD, SignedData, Signer1, Pairs, Block: string;
+begin
+  ZipParts(Entries, True, Body, CD);
+  SignedData := LP(LP(ApkU32(RsaPkcs1Sha256) + LP(ChunkedDigest([Body, CD, ZipEnd(Length(Entries), CD,
+    Length(Body))])))) + LP(LP(Signer.Certificate)) + LP('');
   Signer1 := LP(SignedData) + LP(LP(ApkU32(RsaPkcs1Sha256) + LP(Signer.Sign(SignedData)))) +
     LP(Signer.PublicKeyInfo);
   Pairs := LP(LP(Signer1));
   Pairs := ApkU64(4 + Length(Pairs)) + ApkU32(V2BlockId) + Pairs;
   Block := ApkU64(Length(Pairs) + 8 + 16) + Pairs + ApkU64(Length(Pairs) + 8 + 16) + 'APK Sig Block 42';
-  Result := Body + Block + CD + Eocd(Length(Body) + Length(Block));
+  Result := Body + Block + CD + ZipEnd(Length(Entries), CD, Length(Body) + Length(Block));
 end;
 
 end.

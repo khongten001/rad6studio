@@ -58,6 +58,7 @@ type
     { a routine's own constants and types (a TDScope each, owned) by its routine node: declared before the code is
       generated, so that its typed constants are the unit's static fields and its classes are generated with the unit's }
     LocalScopes: TStringList;
+    ThreadVarCount: Integer;       // its threadvars
     constructor Create;
     destructor Destroy; override;
     function LocalScope(Node: Integer): TDScope;
@@ -89,7 +90,9 @@ type
     { T = type Base: a type of its own, Base's representation }
     function DistinctType(Base: TDType; const Name, UnitName: string): TDType;
     function FindFile(const UnitName: string): string;
-    function LoadUnit(const Name: string; Tok: Integer): TDroidUnit;
+    { unit Name, read and declared once: from InPath (a uses clause's in, its folder that of the file naming it) when
+      given, else from the search path }
+    function LoadUnit(const Name: string; Tok: Integer; const InPath: string = ''): TDroidUnit;
     procedure ParseUnit(U: TDroidUnit);
     { a source's text: SourceFunc's, else the file's }
     function SourceText(const FileName: string): string;
@@ -108,6 +111,7 @@ type
     procedure DeclareRoutineLocals(U: TDroidUnit);
     procedure JavaInits(U: TDroidUnit; T: TDType; Cls: TDexClass; const Super: string);
     procedure RecordBytes(U: TDroidUnit; T: TDType; Cls: TDexClass; Put: Boolean);
+    procedure GenerateThreadVars(U: TDroidUnit; Cls: TDexClass);
     procedure GenerateClass(U: TDroidUnit; T: TDType);
     procedure GenerateMain;
   public
@@ -120,6 +124,7 @@ type
     Assets: TStringList;
     Defines: TStringList;
     AppPackage: string;            // the Java package of the program's Activity
+    ThemeMode: Integer;            // the program's theme: 0 the device's, 1 light, 2 dark (System.ThemeMode)
     { the error of the last compile }
     ErrorText: string;
     ErrorFile: string;
@@ -149,6 +154,9 @@ type
     { the units compiled, in their order of initialization }
     function UnitCount: Integer;
     function UnitAt(I: Integer): TDroidUnit;
+    { Into: the permissions the units compiled ask Android for - a unit names one with the directive
+      PERMISSION 'android.permission.X' (AndroidNet's the network) -, each once }
+    procedure UnitPermissions(Into: TStrings);
   end;
 
 implementation
@@ -245,6 +253,7 @@ type
     Loops: array of TLoop;
     Tries: array of TTryRec;
     ExcRegs: array of Integer;     // the Throwables of the handlers being generated
+    Calls: Integer;                // the calls generated or analysed so far (ArgCalls)
     CurStmt: Integer;              // the statement being generated: where an error without a node is
     Withs: array of TItem;         // the objects of the with statements around: their type and register
     OuterLocals: TDScope;          // a nested routine's: the scope of the routine around it
@@ -294,6 +303,8 @@ type
     function VarUnbox(const It: TItem; Typ: TDType; N: Integer): TItem;
     { A Op B with a Variant: System._VarOp }
     function VarBinary(const A, B: TItem; Op: PToken; NA, NB: Integer): TItem;
+    function ArgCalls(N: Integer; Want: TDType): Boolean;
+    procedure ArgOrder(Args: TList; S: TDSym; var Order: array of Integer);
     function CallItem(var It: TItem; ArgsNode: Integer; AsStatement: Boolean): TItem;
     function ChooseOverload(First: TDSym; ArgsNode: Integer; out Err: string): TDSym;
     function Intrinsic(Sym: TDSym; ArgsNode, N: Integer; AsStatement: Boolean): TItem;
@@ -314,6 +325,9 @@ type
     procedure AllocArray(Reg: Integer; Typ: TDType);
     { Reg: a new array of type Desc of Len (a register) elements of type Elem, each its first value }
     procedure NewElems(Reg, Len: Integer; const Desc: string; Elem: TDType);
+    { the elements From .. Len - 1 (registers) of the array in Reg given their first values (InitValue), when Elem's
+      need one; From's register counts on }
+    procedure InitElems(Reg, From, Len: Integer; Elem: TDType);
     function ArrayLen(Arr: Integer): Integer;
     { a block of Size bytes (a register) for a pointer of type PT: a pointer to an array of its pointee - as many as fit,
       at least one; a pointer to a static array: that array of as many elements, in a box of its own; an untyped
@@ -372,6 +386,8 @@ type
     { Write's and Writeln's arguments from From on as one text, their widths and decimals Delphi's }
     function ArgsText(Args: TList; From: Integer): TItem;
     function VarArgBox(NArg: Integer; P: TDSym; var Box: Integer; var Loc: TItem): Integer;
+    { the value of parameter P's default, an argument left out: its expression is a node of the unit that declares P }
+    function DefaultArg(P: TDSym): TItem;
     { a pointer (System's TPtr, the elements' Delphi 7 size) to A: an element of an array, a whole array's first, a
       variable's box; else a box of its own with A's value - Box and Loc, for VarArgBack when WriteBack }
     function RefOf(const A: TItem; N: Integer; WriteBack: Boolean; var Box: Integer; var Loc: TItem): Integer;
@@ -563,6 +579,26 @@ end;
 function TDroidCompiler.UnitAt(I: Integer): TDroidUnit;
 begin
   Result := FOrder[I];
+end;
+
+procedure TDroidCompiler.UnitPermissions(Into: TStrings);
+var
+  I, J: Integer;
+  T: TPasCheck;
+  S: string;
+begin
+  Into.Clear;
+  for I := 0 to UnitCount - 1 do
+  begin
+    T := UnitAt(I).Tree;
+    if T = nil then Continue;
+    for J := 0 to T.DirectiveCount - 1 do
+      if SameText(T.Directives[J].Name, 'PERMISSION') then
+      begin
+        S := Trim(StringReplace(T.Directives[J].Arg, '''', '', [rfReplaceAll]));
+        if (S <> '') and (Into.IndexOf(S) < 0) then Into.Add(S);
+      end;
+  end;
 end;
 
 function TDroidCompiler.DistinctType(Base: TDType; const Name, UnitName: string): TDType;
@@ -804,10 +840,10 @@ begin
   NameUnit(U);
 end;
 
-function TDroidCompiler.LoadUnit(const Name: string; Tok: Integer): TDroidUnit;
+function TDroidCompiler.LoadUnit(const Name: string; Tok: Integer; const InPath: string): TDroidUnit;
 var
   I: Integer;
-  F: string;
+  F, Held: string;
   Prev: TDroidUnit;
 begin
   if FUnits.Find(Name, I) then
@@ -817,7 +853,13 @@ begin
       RaiseAt(FCur, Tok, Format('Circular unit reference to ''%s''', [Name]));
     Exit;
   end;
-  F := FindFile(Name);
+  F := '';
+  if InPath <> '' then
+  begin
+    F := InPath;
+    if not FileExists(F) and not (Assigned(SourceFunc) and SourceFunc(F, Held)) then F := '';
+  end;
+  if F = '' then F := FindFile(Name);
   if F = '' then RaiseAt(FCur, Tok, Format('File not found: ''%s.pas''', [Name]));
   Result := TDroidUnit.Create;
   Result.Name := Name;
@@ -838,17 +880,26 @@ end;
 { the names of a uses clause loaded and declared }
 procedure TDroidCompiler.UsesList(U: TDroidUnit; Node: Integer; List: TList);
 var
-  N: Integer;
-  Name: string;
+  N, T: Integer;
+  Name, InPath: string;
   Used: TDroidUnit;
 begin
   N := U.Tree.Nodes[Node].Child;
   while N >= 0 do
   begin
-    Name := U.Tree.TokenStr(U.Tree.Nodes[N].First);
+    T := U.Tree.Nodes[N].First;
+    Name := U.Tree.TokenStr(T);
+    { Name in 'folder\file.pas': its file, the folder relative to the file naming it }
+    InPath := '';
+    if (T + 2 < U.Tree.TokenCount) and SameText(U.Tree.TokenStr(T + 1), 'in') then
+    begin
+      InPath := U.Tree.TokenStr(T + 2);
+      if (Length(InPath) >= 2) and (InPath[1] = '''') then InPath := Copy(InPath, 2, Length(InPath) - 2);
+      if InPath <> '' then InPath := ExpandFileName(ExtractFilePath(U.FileName) + InPath);
+    end;
     if not SameText(Name, 'System') then
     begin
-      Used := LoadUnit(Name, U.Tree.Nodes[N].First);
+      Used := LoadUnit(Name, T, InPath);
       FCur := U;
       if List.IndexOf(Used) < 0 then List.Add(Used);
     end;
@@ -867,6 +918,7 @@ type
       which makes them unique in the unit; '' at the unit's level }
     Prefix: string;
     VarStart: Integer;             // RecordFields: where the record's variant part begins (-1: none)
+    ThreadSection: Boolean;        // DeclVar: the variables follow threadvar
     procedure Error(Tk: Integer; const Msg: string);
     function Lookup(const Name: string): TDSym;
     function TypeOf(N: Integer; const Name: string): TDType;
@@ -941,13 +993,18 @@ begin
 end;
 
 { the names after @ in tokens First .. Last of T, into Names: the variables whose address is taken - by name, so that one
-  of the name is kept in a box wherever it is (a box too many costs little) }
+  of the name is kept in a box wherever it is (a box too many costs little). The variable an Interlocked function of
+  Windows is given too: in its box the function reads and writes the variable itself under its lock, where a variable
+  of another place would be copied in and written back after it }
 procedure AddressedNames(T: TPasCheck; First, Last: Integer; Names: TStringList; Members: TStringList = nil);
 var
   I, K: Integer;
 begin
   for I := First to Last - 1 do
-    if (T.Token(I).Kind = tkSymbol) and (T.Token(I).Symbol = syAt) and (T.Token(I + 1).Kind = tkIdent) then
+    if ((T.Token(I).Kind = tkSymbol) and (T.Token(I).Symbol = syAt) or (T.Token(I).Kind = tkSymbol) and
+      (T.Token(I).Symbol = syLParen) and (I > First) and (T.Token(I - 1).Kind = tkIdent) and
+      (Pos(',' + LowerCase(T.TokenStr(I - 1)) + ',', ',interlockedincrement,interlockeddecrement,interlockedexchange,' +
+      'interlockedexchangeadd,') > 0)) and (T.Token(I + 1).Kind = tkIdent) then
     begin
       { @X: a variable; @R.F, @Obj.Prop: the names after the dots (Members) a field, a property's field }
       K := I + 1;
@@ -1550,6 +1607,10 @@ var
 begin
   Names := TStringList.Create;
   try
+    { the section's word before its first variable }
+    if Tok(T.Nodes[N].First - 1).Kind = tkKeyword then ThreadSection := Tok(T.Nodes[N].First - 1).Keyword = kwThreadvar;
+    if ThreadSection and (Place <> vpGlobal) then
+      Error(T.Nodes[N].First, 'Thread local variables cannot be local to a function');
     NamesBefore(N, syColon, Names);
     Ty := TypeOf(Child(N, 0), '');
     { X: T absolute Y - another name of Y's place, Y of the same type }
@@ -1578,6 +1639,15 @@ begin
       S.IsStatic := Place = vpGlobal;
       S.Node := N;
       if Target = nil then S.Default := Child(N, 1) else S.Default := -1;
+      if ThreadSection then
+      begin
+        if Target <> nil then Error(T.Nodes[N].First, 'Thread local variables cannot be ABSOLUTE');
+        if S.Default >= 0 then Error(T.Nodes[N].First, 'Cannot initialize thread local variables');
+        S.IsThreadVar := True;
+        S.Boxed := True;
+        S.ThreadSlot := U.ThreadVarCount;
+        Inc(U.ThreadVarCount);
+      end;
       AddTo(Self, S, Integer(Names.Objects[I]));
       if Into <> nil then Into.Add(S);
     end;
@@ -1722,6 +1792,18 @@ begin
     if Over = nil then Error(T.Nodes[N].First, Format('Method ''%s'' not found in base class', [Name]));
     Result.Overridden := Over;
     Result.JavaName := Over.JavaName;
+  end
+  else if (Owner <> nil) and not Owner.IsJava and (Owner.Parent <> nil) then
+  begin
+    { a method that hides an ancestor's (Delphi's static methods, a new virtual one of the name): a Java name of its
+      own, else Java would take it for an override - TThread's private Run called a descendant's Run }
+    Over := FindMember(Owner.Parent, Name);
+    while (Over <> nil) and ((Over.Kind <> dsRoutine) or (Over.Proto <> Result.Proto)) do Over := Over.Overloads;
+    { an object type's virtual method of a virtual one's name overrides it, as in Turbo Pascal }
+    if (Over <> nil) and (Over.Owner <> nil) and not Over.Owner.IsJava and not Over.Owner.JavaRoot and
+      (Over.JavaName <> '<init>') and not (Owner.ObjectType and (rfVirtual in Result.Flags) and
+      (rfVirtual in Over.Flags)) then
+      Result.JavaName := Name + '$' + Owner.Name;
   end;
   if (Owner <> nil) and (rfConstructor in Result.Flags) and (Owner.IsJava or Owner.JavaRoot) then
     Result.JavaName := '<init>';
@@ -1821,7 +1903,7 @@ end;
 procedure TDecl.PropertyDecl(T: TDType; N: Integer);
 var
   P, Inh: TDSym;
-  I, K: Integer;
+  I, K, NameAt: Integer;
   Dir: TDirective;
 begin
   I := Self.T.Nodes[N].First + 1;
@@ -1850,13 +1932,16 @@ begin
     P.Typ := Inh.Typ;
     P.ReadSym := Inh.ReadSym;
     P.WriteSym := Inh.WriteSym;
+    P.PropIndex := Inh.PropIndex;
     P.IndexParams := nil;
   end;
-  { read / write / index / default specifiers, in order: an accessor is the next pnTypeName }
+  { read / write / index / default specifiers, in order: an accessor is the next pnTypeName; the property's own name
+    (Index, Default ...) is none }
+  NameAt := Self.T.Nodes[N].First + 1;
   I := Self.T.Nodes[N].First;
   while I <= Self.T.Nodes[N].Last do
   begin
-    if Tok(I).Kind = tkIdent then
+    if (Tok(I).Kind = tkIdent) and (I <> NameAt) then
     begin
       Dir := Tok(I).Directive;
       if (Dir in [dvRead, dvWrite]) and (I + 1 <= Self.T.Nodes[N].Last) then
@@ -3056,7 +3141,24 @@ begin
     dsVar:
       begin
         Result.Kind := ikLoc;
-        if S.Place = vpGlobal then
+        if S.IsThreadVar then
+        begin
+          { a threadvar: this thread's box, from its unit's ThreadLocal }
+          Result.Loc := lkBox;
+          Result.Reg := Alloc(nil);
+          if Emit then
+          begin
+            Code.I21c(OP_SGET_OBJECT, Result.Reg, drField, UnitDescOf(C, S.UnitName) + '->$tv:Ljava/lang/ThreadLocal;');
+            Code.Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/ThreadLocal;->get()Ljava/lang/Object;', [Result.Reg]);
+            Code.I11x(OP_MOVE_RESULT_OBJECT, Result.Reg);
+            Code.I21c(OP_CHECK_CAST, Result.Reg, drType, '[Ljava/lang/Object;');
+            R := Alloc(C.TInt);
+            LoadInt(R, S.ThreadSlot, False);
+            Code.I23x(OP_AGET_OBJECT, Result.Reg, Result.Reg, R);
+            Code.I21c(OP_CHECK_CAST, Result.Reg, drType, '[' + ElemDesc(S.Typ));
+          end;
+        end
+        else if S.Place = vpGlobal then
         begin
           Result.FieldRef := UnitDescOf(C, S.UnitName) + '->' + S.JavaName + ':' + VarDesc(S);
           if S.Boxed then
@@ -3781,10 +3883,25 @@ begin
   if (Result = 0) and (Dest.Kind in [dtClass, dtInterface]) and (Dest.Desc = From.Desc) then Result := 2;
 end;
 
+{ A and B take the same parameters: an override and the method it overrides }
+function SameParams(A, B: TDSym): Boolean;
+var
+  I: Integer;
+begin
+  Result := A.ParamCount = B.ParamCount;
+  if Result then
+    for I := 0 to A.ParamCount - 1 do
+      if (A.Param(I).Typ <> B.Param(I).Typ) and (A.Param(I).Typ.Desc <> B.Param(I).Typ.Desc) then
+      begin
+        Result := False;
+        Exit;
+      end;
+end;
+
 function TGen.ChooseOverload(First: TDSym; ArgsNode: Integer; out Err: string): TDSym;
 var
   Args: TList;
-  S: TDSym;
+  S, Head: TDSym;
   I, Score, Best, Fit, Count: Integer;
   Ambiguous: Boolean;
   AT: TDType;
@@ -3802,6 +3919,7 @@ begin
     Ambiguous := False;
     Count := 0;
     S := First;
+    Head := First;
     while S <> nil do
     begin
       if S.Kind = dsRoutine then
@@ -3828,6 +3946,10 @@ begin
             begin
               if S.Param(I).Typ.Kind in [dtOpenArray, dtSet] then Fit := 2 else Fit := 0;
             end
+            { a procedure named for a procedural parameter (Synchronize(Report)): the procedure, not a call - a
+              call of it has no value to give }
+            else if (AT = nil) and (S.Param(I).Typ.Kind = dtProc) then
+              Fit := 2
             else
               Fit := Compatible(AT, S.Param(I).Typ);
             if Fit = 0 then
@@ -3843,11 +3965,18 @@ begin
             Result := S;
             Ambiguous := False;
           end
-          else if (Score = Best) and (Score >= 0) then
+          else if (Score = Best) and (Score >= 0) and not SameParams(S, Result) then
             Ambiguous := True;
         end;
       end;
       S := S.Overloads;
+      { a method declared overload leaves its class's ancestors' methods of the name callable }
+      if (S = nil) and (rfOverload in Head.Flags) and (Head.Owner <> nil) and (Head.Owner.Kind = dtClass) and
+        (Head.Owner.Parent <> nil) then
+      begin
+        S := FindMember(Head.Owner.Parent, Head.Name);
+        if (S <> nil) and (S.Kind = dsRoutine) then Head := S else S := nil;
+      end;
     end;
     if Result = nil then
     begin
@@ -3879,6 +4008,56 @@ begin
   end;
 end;
 
+{ whether argument N (for a parameter of type Want; nil: untyped) calls a routine or a property's reader: its value is
+  made by code with effects, which Delphi 7 runs before it reads the plain values }
+function TGen.ArgCalls(N: Integer; Want: TDType): Boolean;
+var
+  Dry: TDryState;
+  It: TItem;
+  Before: Integer;
+begin
+  BeginDry(Dry);
+  try
+    Before := Calls;
+    It := Expr(N, Want);
+    Result := (Calls <> Before) or (It.Kind = ikLoc) and (It.Loc = lkProp);
+  finally
+    EndDry(Dry);
+  end;
+end;
+
+{ the order in which Delphi 7 evaluates the arguments Args of a call of S, into Order: those that call something (ArgCalls)
+  from the last to the first, then the plain values - variables, constants, a default parameter's -, which it reads
+  when the call is made }
+procedure TGen.ArgOrder(Args: TList; S: TDSym; var Order: array of Integer);
+var
+  I, K: Integer;
+  Calls_: array of Boolean;
+  P: TDSym;
+  Want: TDType;
+begin
+  SetLength(Calls_, Length(Order));
+  for I := 0 to High(Order) do
+  begin
+    P := S.Param(I);
+    if P.Untyped then Want := nil else Want := P.Typ;
+    Calls_[I] := (I < Args.Count) and (Length(Order) > 1) and ArgCalls(Integer(Args[I]), Want);
+  end;
+  K := 0;
+  for I := High(Order) downto 0 do
+    if Calls_[I] then
+    begin
+      Order[K] := I;
+      Inc(K);
+    end;
+  for I := High(Order) downto 0 do
+    if not Calls_[I] then
+    begin
+      Order[K] := I;
+      Inc(K);
+    end;
+end;
+
 function TGen.CallItem(var It: TItem; ArgsNode: Integer; AsStatement: Boolean): TItem;
 var
   S: TDSym;
@@ -3887,7 +4066,8 @@ var
   Regs: array of Integer;
   Boxes: array of Integer;
   BoxLocs: array of TItem;
-  I, NArg, Obj, Mark: Integer;
+  ArgRegs, Order: array of Integer;
+  I, K, NArg, Obj, Mark: Integer;
   A, V: TItem;
   P: TDSym;
   Op: Byte;
@@ -3907,6 +4087,7 @@ var
   end;
 
 begin
+  Inc(Calls);
   S := It.Sym;
   if rfIntrinsic in S.Flags then
   begin
@@ -3964,8 +4145,13 @@ begin
       AddReg(It.SelfReg, False);
     { a nested routine: the frame of the routine it is declared in }
     if S.FrameParam then AddReg(FrameOf(S.Outer, ArgsNode), False);
-    for I := 0 to S.ParamCount - 1 do
+    { the arguments in Delphi 7's order (ArgOrder) }
+    SetLength(ArgRegs, S.ParamCount);
+    SetLength(Order, S.ParamCount);
+    ArgOrder(Args, S, Order);
+    for K := 0 to S.ParamCount - 1 do
     begin
+      I := Order[K];
       P := S.Param(I);
       Boxes[I] := -1;
       if I < Args.Count then
@@ -3973,13 +4159,16 @@ begin
       else
         NArg := P.Default;
       if P.Boxed or P.Untyped then
-        AddReg(VarArgBox(NArg, P, Boxes[I], BoxLocs[I]), False)
+        ArgRegs[I] := VarArgBox(NArg, P, Boxes[I], BoxLocs[I])
       else
       begin
-        V := Load(Convert(Expr(NArg, P.Typ), P.Typ, NArg, False), NArg);
-        AddReg(V.Reg, P.Typ.IsWide);
+        if I < Args.Count then V := Load(Convert(Expr(NArg, P.Typ), P.Typ, NArg, False), NArg)
+        else V := DefaultArg(P);
+        ArgRegs[I] := V.Reg;
       end;
     end;
+    for I := 0 to S.ParamCount - 1 do AddReg(ArgRegs[I], not (S.Param(I).Boxed or S.Param(I).Untyped) and
+      S.Param(I).Typ.IsWide);
     { the call }
     Skip := False;
     if NewObj and (It.Typ.IsJava or It.Typ.JavaRoot) then
@@ -4019,6 +4208,9 @@ begin
       Code.I21t(OP_IF_EQZ, Regs[0], SkipL);
     end;
     Invoke(Op, Ref, Regs, Length(Regs));
+    { a Pascal object made: its AfterConstruction, as Delphi calls it after the outermost constructor }
+    if NewObj and not (It.Typ.IsJava or It.Typ.JavaRoot) then
+      Invoke(OP_INVOKE_VIRTUAL, C.TObj.Desc + '->AfterConstruction()V', [Obj], 1);
     if NewObj then
       Result.Reg := Obj
     else if S.ResultType <> nil then
@@ -4247,6 +4439,8 @@ begin
                 [V.Reg, B.Reg], 2);
               MoveResult(R, A.Typ);
               Code.I21c(OP_CHECK_CAST, R, drType, S);
+              { the elements added - records, strings, static arrays - their first values, as Delphi's zeroed ones }
+              if NeedsInit(A.Typ.Elem) then InitElems(R, ArrayLen(V.Reg), B.Reg, A.Typ.Elem);
             end
             else
             begin
@@ -4257,8 +4451,7 @@ begin
             end;
             Code.Goto_(L2);
             Code.Mark(L1);
-            Code.I22c(OP_NEW_ARRAY, Dest4(R, 1), Scratch(B.Reg, C.TInt, 0), drType, A.Typ.Desc);
-            if R > 15 then Move(R, 2, A.Typ);
+            NewElems(R, B.Reg, A.Typ.Desc, A.Typ.Elem);
             Code.Mark(L2);
           end
           else
@@ -5032,6 +5225,9 @@ begin
           (Typ.Desc = 'Ljava/lang/Object;') and F.IsObject or (F.Desc = Typ.Desc) or
           (F.Kind = dtString) and (Typ.Desc = 'Ljava/lang/CharSequence;') then
         begin
+          { a string constant loaded as the string it is: retyped, it would load as a nil object }
+          if It.IsConst and (F.Kind = dtString) then
+            if Emit then Result := Load(It, N) else Result := NewItem(ikValue, F);
           Result.Typ := Typ;
           Exit;
         end;
@@ -5430,7 +5626,8 @@ begin
     X := Load(Convert(X, RT, N, False), N);
     Y := Load(Convert(Y, RT, N, False), N);
     R := Alloc(C.TInt);
-    if RT = C.TInt64 then Code.I23x(OP_CMP_LONG, R, X.Reg, Y.Reg)
+    { Int64 and a set of up to 64 elements are longs }
+    if RT.Kind <> dtFloat then Code.I23x(OP_CMP_LONG, R, X.Reg, Y.Reg)
     else if Cond in [OP_IF_LT, OP_IF_LE] then Code.I23x(OP_CMPG_DOUBLE, R, X.Reg, Y.Reg)
     else Code.I23x(OP_CMPL_DOUBLE, R, X.Reg, Y.Reg);
     Code.I21t(Cond + (OP_IF_EQZ - OP_IF_EQ), R, Target);
@@ -5588,7 +5785,11 @@ begin
     Exit;
   end;
   if NodeKind(L) = pnDesig then
-    Dst := Desig(L, nil, True)
+  begin
+    Dst := Desig(L, nil, True);
+    { a procedural variable named alone (Hook;): a call, as Delphi's }
+    if (Dst.Kind in [ikLoc, ikValue]) and (Dst.Typ <> nil) and (Dst.Typ.Kind = dtProc) then CallProc(Dst, -1);
+  end
   else
     Error(L, 'Statement expected');
 end;
@@ -5833,7 +6034,7 @@ var
   Cls: TDType;
   HScope, SaveLocals: TDScope;
   EV: TDSym;
-  HasOn: Boolean;
+  HasOn, JavaExc: Boolean;
 begin
   Last := T.Nodes[N].LastChild;
   IsFinally := NodeKind(Last) = pnFinally;
@@ -5885,7 +6086,10 @@ begin
           Next_ := Code.NewLabel;
           Cls := TypeOfName(Child(OnK, 0));
           if Cls.Kind <> dtClass then Error(Child(OnK, 0), 'Class type required');
-          if Cls.IsJava then Code.I22c(OP_INSTANCE_OF, Dest4(Tst, 1), Scratch(Exc, C.TJThrowable, 0), drType, Cls.Desc)
+          { a Java throwable - a Java class's or a Pascal class's derived from one, as raise throws it - is the exception
+            itself; a Pascal exception is the object its throwable carries }
+          JavaExc := Cls.IsJava or Cls.InheritsFrom(C.TJThrowable);
+          if JavaExc then Code.I22c(OP_INSTANCE_OF, Dest4(Tst, 1), Scratch(Exc, C.TJThrowable, 0), drType, Cls.Desc)
           else Code.I22c(OP_INSTANCE_OF, Dest4(Tst, 1), Scratch(Obj, C.TObj, 0), drType, Cls.Desc);
           if Tst > 15 then Move(Tst, 2, C.TBool);
           Code.I21t(OP_IF_EQZ, Tst, Next_);
@@ -5899,7 +6103,7 @@ begin
             EV.Typ := Cls;
             EV.Place := vpLocal;
             EV.Reg := Alloc(Cls);
-            if Cls.IsJava then Move(EV.Reg, Exc, Cls) else Move(EV.Reg, Obj, Cls);
+            if JavaExc then Move(EV.Reg, Exc, Cls) else Move(EV.Reg, Obj, Cls);
             Code.I21c(OP_CHECK_CAST, EV.Reg, drType, Cls.Desc);
             HScope.Add(EV);
             Locals := HScope;
@@ -5953,9 +6157,11 @@ begin
   if not Emit then Exit;
   It := Load(It, Child(N, 0));
   R := SystemCall('Raise', '(Ljava/lang/Object;)Ljava/lang/Throwable;', [It.Reg], 1, C.TJThrowable);
-  { the stack trace taken here: the throwable was made inside _Raise, and the runtime reports an exception to a
-    debugger only in the method its trace begins with }
-  Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/Throwable;->fillInStackTrace()Ljava/lang/Throwable;', [R], 1);
+  { a Pascal object's stack trace taken here: its throwable was made inside _Raise, and the runtime reports an exception
+    to a debugger only in the method its trace begins with; a Java throwable keeps the trace it has (a cause raised
+    again: where it was thrown) }
+  if not ((It.Typ.Kind = dtClass) and It.Typ.InheritsFrom(C.TJThrowable)) then
+    Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/Throwable;->fillInStackTrace()Ljava/lang/Throwable;', [R], 1);
   Code.I11x(OP_THROW, R);
 end;
 
@@ -6001,26 +6207,32 @@ end;
 
 procedure TGen.NewElems(Reg, Len: Integer; const Desc: string; Elem: TDType);
 var
-  Idx, Sub: Integer;
-  Top, Done: TDexLabel;
+  Idx: Integer;
 begin
   Code.I22c(OP_NEW_ARRAY, Dest4(Reg, 1), Scratch(Len, C.TInt, 0), drType, Desc);
   if Reg > 15 then Move(Reg, 2, TDType(nil));
-  if NeedsInit(Elem) then
-  begin
-    Idx := Alloc(C.TInt);
-    Sub := Alloc(Elem);
-    LoadInt(Idx, 0, False);
-    Top := Code.NewLabel;
-    Done := Code.NewLabel;
-    Code.Mark(Top);
-    Code.I22t(OP_IF_GE, Scratch(Idx, C.TInt, 0), Scratch(Len, C.TInt, 1), Done);
-    InitValue(Sub, Elem);
-    Code.I23x(OP_APUT_OBJECT, Sub, Reg, Idx);
-    Code.I22b(OP_ADD_INT_LIT8, Idx, Idx, 1);
-    Code.Goto_(Top);
-    Code.Mark(Done);
-  end;
+  if not NeedsInit(Elem) then Exit;
+  Idx := Alloc(C.TInt);
+  LoadInt(Idx, 0, False);
+  InitElems(Reg, Idx, Len, Elem);
+end;
+
+procedure TGen.InitElems(Reg, From, Len: Integer; Elem: TDType);
+var
+  Sub: Integer;
+  Top, Done: TDexLabel;
+begin
+  if not NeedsInit(Elem) then Exit;
+  Sub := Alloc(Elem);
+  Top := Code.NewLabel;
+  Done := Code.NewLabel;
+  Code.Mark(Top);
+  Code.I22t(OP_IF_GE, Scratch(From, C.TInt, 0), Scratch(Len, C.TInt, 1), Done);
+  InitValue(Sub, Elem);
+  Code.I23x(OP_APUT_OBJECT, Sub, Reg, From);
+  Code.I22b(OP_ADD_INT_LIT8, From, From, 1);
+  Code.Goto_(Top);
+  Code.Mark(Done);
 end;
 
 function TGen.ArrayLen(Arr: Integer): Integer;
@@ -6364,7 +6576,7 @@ var
   It, V: TItem;
   R: Integer;
 begin
-  if S.AliasOf <> nil then Exit;
+  if (S.AliasOf <> nil) or S.IsThreadVar then Exit;
   if S.Boxed and Emit then
   begin
     { the box first, its value the type's initial one: what follows reaches the variable through it }
@@ -7518,6 +7730,27 @@ begin
   IOCheck;
 end;
 
+function TGen.DefaultArg(P: TDSym): TItem;
+var
+  I: Integer;
+  SaveU: TDroidUnit;
+  SaveT: TPasCheck;
+begin
+  SaveU := U;
+  SaveT := T;
+  if not SameText(P.UnitName, U.Name) and C.FUnits.Find(P.UnitName, I) then
+  begin
+    U := TDroidUnit(C.FUnits.Objects[I]);
+    T := U.Tree;
+  end;
+  try
+    Result := Load(Convert(Expr(P.Default, P.Typ), P.Typ, P.Default, False), P.Default);
+  finally
+    U := SaveU;
+    T := SaveT;
+  end;
+end;
+
 { the box of var argument NArg for parameter P: the variable's own when it lives in one (Box -1), else a new array of
   one with its value (none for out) - Box and Loc, which VarArgBack writes back after the call }
 function TGen.VarArgBox(NArg: Integer; P: TDSym; var Box: Integer; var Loc: TItem): Integer;
@@ -7560,6 +7793,19 @@ begin
   end;
   if A.Kind in [ikVoid, ikType, ikUnit, ikRoutine] then Error(N, 'Variable required');
   if not Emit then Exit;
+  if (A.Kind = ikLoc) and (A.Loc = lkStrChar) then
+  begin
+    { S[I]: the string's characters as Delphi 7's bytes from I on, a copy (a string of Android's cannot change), which
+      makes the string again after the call (WriteBoxBack) }
+    Result := PtrMove(SystemCall('StrToPChar', '(Ljava/lang/String;)Lsystem/TPtr;', [Load(A.StrLoc^, N).Reg], 1,
+      C.TNil), AddConst(A.IdxReg, -1), False);
+    if WriteBack then
+    begin
+      Box := Result;
+      Loc := A;
+    end;
+    Exit;
+  end;
   ElemT := A.Typ;
   Idx := -1;
   if (A.Kind = ikLoc) and (A.Loc = lkArray) then
@@ -7599,6 +7845,13 @@ var
   V: TItem;
 begin
   if Box < 0 then Exit;
+  if (Loc.Kind = ikLoc) and (Loc.Loc = lkStrChar) then
+  begin
+    V := NewItem(ikValue, C.TStr);
+    V.Reg := SystemCall('PtrArrayStr', '(Lsystem/TPtr;)Ljava/lang/String;', [Box], 1, C.TStr);
+    Store(Loc.StrLoc^, V, N);
+    Exit;
+  end;
   V := NewItem(ikLoc, Loc.Typ);
   V.Loc := lkBox;
   V.Reg := Box;
@@ -7629,11 +7882,13 @@ function TGen.CallProc(const It: TItem; ArgsNode: Integer): TItem;
 var
   Sig, P: TDSym;
   Args: TList;
-  I, Arr, Idx, M, R: Integer;
+  Order: array of Integer;
+  I, K, Arr, Idx, M, R: Integer;
   V: TItem;
   Boxes: array of Integer;
   BoxLocs: array of TItem;
 begin
+  Inc(Calls);
   Sig := It.Typ.ProcRoutine;
   Args := ArgList(ArgsNode);
   try
@@ -7652,8 +7907,12 @@ begin
     if Arr > 15 then Move(Arr, 2, C.TNil);
     SetLength(Boxes, Args.Count);
     SetLength(BoxLocs, Args.Count);
-    for I := 0 to Args.Count - 1 do
+    { Delphi 7's order (ArgOrder); each value boxed into the arguments' array at once }
+    SetLength(Order, Args.Count);
+    ArgOrder(Args, Sig, Order);
+    for K := 0 to Args.Count - 1 do
     begin
+      I := Order[K];
       P := Sig.Param(I);
       Boxes[I] := -1;
       { a var parameter: its box, an array of one, is the method's argument as a direct call's }
@@ -8380,6 +8639,12 @@ begin
   end;
 end;
 
+{ the class of unit U's ThreadLocal: its initial value a thread's boxes of the unit's threadvars }
+function ThreadVarsDesc(U: TDroidUnit): string;
+begin
+  Result := Copy(U.Desc, 1, Length(U.Desc) - 1) + '$TV;';
+end;
+
 procedure TDroidCompiler.GenerateUnit(U: TDroidUnit);
 var
   Cls: TDexClass;
@@ -8398,8 +8663,14 @@ begin
   for I := 0 to U.Globals.Count - 1 do
   begin
     S := U.Globals[I];
-    if S.AliasOf = nil then Cls.AddField(S.JavaName, VarDesc(S), ACC_PUBLIC or ACC_STATIC);
+    if (S.AliasOf = nil) and not S.IsThreadVar then
+    begin
+      Cls.AddField(S.JavaName, VarDesc(S), ACC_PUBLIC or ACC_STATIC);
+      { for the debugger: the field holds the variable's box (SdDroidDebug.GlobalValue) }
+      if S.Boxed then Cls.AddField('$box$' + S.JavaName, 'Z', ACC_PUBLIC or ACC_STATIC);
+    end;
   end;
+  if U.ThreadVarCount > 0 then GenerateThreadVars(U, Cls);
   { the routines of the interface need their bodies }
   for I := 0 to U.Intf.Count - 1 do
   begin
@@ -8429,6 +8700,12 @@ begin
     G.LoadInt(J, 1, False);
     M.Code.I21c(OP_SPUT_BOOLEAN, J, drField, U.Desc + '->$inited:Z');
     if (U <> FSystem) and (FSystem <> nil) then G.Invoke(OP_INVOKE_STATIC, FSystem.Desc + '->$init()V', [], 0);
+    if U.ThreadVarCount > 0 then
+    begin
+      M.Code.I21c(OP_NEW_INSTANCE, J, drType, ThreadVarsDesc(U));
+      M.Code.Invoke(OP_INVOKE_DIRECT, ThreadVarsDesc(U) + '-><init>()V', [J]);
+      M.Code.I21c(OP_SPUT_OBJECT, J, drField, U.Desc + '->$tv:Ljava/lang/ThreadLocal;');
+    end;
     Used := TList.Create;
     try
       Used.Assign(U.IntfUses);
@@ -8452,6 +8729,61 @@ begin
     G.Free;
   end;
   for I := 0 to U.Types.Count - 1 do GenerateClass(U, U.Types[I]);
+end;
+
+{ unit U's threadvars: the field $tv - a ThreadLocal of the class ThreadVarsDesc, whose initialValue is $tvnew -, and
+  $tvnew, a new thread's boxes, each with its type's initial value (the threadvar's place: TGen.SymItem) }
+procedure TDroidCompiler.GenerateThreadVars(U: TDroidUnit; Cls: TDexClass);
+var
+  TV: TDexClass;
+  Code: TDexCode;
+  M: TDexMethod;
+  G: TGen;
+  I, A, K, R: Integer;
+  S: TDSym;
+begin
+  Cls.AddField('$tv', 'Ljava/lang/ThreadLocal;', ACC_PUBLIC or ACC_STATIC);
+  { for the debugger: each threadvar's name, slot and box type (SdDroidDebug's ThreadVarValue) }
+  for I := 0 to U.Globals.Count - 1 do
+  begin
+    S := U.Globals[I];
+    if S.IsThreadVar then
+      Cls.AddField('$tv$' + S.JavaName + '$' + IntToStr(S.ThreadSlot), '[' + ElemDesc(S.Typ), ACC_PUBLIC or ACC_STATIC);
+  end;
+  M := Cls.AddMethod('$tvnew', '()[Ljava/lang/Object;', ACC_PUBLIC or ACC_STATIC);
+  G := TGen.Create(Self, U, M.Code, nil, nil);
+  try
+    G.Locals := TDScope.Create(nil);
+    A := G.Alloc(nil);
+    K := G.Alloc(TInt);
+    G.LoadInt(K, U.ThreadVarCount, False);
+    M.Code.I22c(OP_NEW_ARRAY, A, K, drType, '[Ljava/lang/Object;');
+    for I := 0 to U.Globals.Count - 1 do
+    begin
+      S := U.Globals[I];
+      if not S.IsThreadVar then Continue;
+      R := G.Alloc(S.Typ);
+      G.InitValue(R, S.Typ);
+      R := G.BoxOf(R, S.Typ, True);
+      G.LoadInt(K, S.ThreadSlot, False);
+      M.Code.I23x(OP_APUT_OBJECT, R, A, K);
+    end;
+    G.ResultReg := A;
+    G.Finish(TJObject);
+  finally
+    G.Locals.Free;
+    G.Free;
+  end;
+  TV := FDex.AddClass(ThreadVarsDesc(U), 'Ljava/lang/ThreadLocal;', ACC_PUBLIC);
+  Code := TV.AddMethod('<init>', '()V', ACC_PUBLIC or ACC_CONSTRUCTOR).Code;
+  Code.Registers := 1;
+  Code.Invoke(OP_INVOKE_DIRECT, 'Ljava/lang/ThreadLocal;-><init>()V', [0]);
+  Code.I10x(OP_RETURN_VOID);
+  Code := TV.AddMethod('initialValue', '()Ljava/lang/Object;', ACC_PUBLIC).Code;
+  Code.Registers := 2;
+  Code.Invoke(OP_INVOKE_STATIC, U.Desc + '->$tvnew()[Ljava/lang/Object;', []);
+  Code.I11x(OP_MOVE_RESULT_OBJECT, 0);
+  Code.I11x(OP_RETURN_OBJECT, 0);
 end;
 
 procedure TDroidCompiler.GenerateClass(U: TDroidUnit; T: TDType);
@@ -8559,8 +8891,8 @@ begin
           if rfStatic in S.Flags then M := Cls.AddMethod(S.JavaName, S.Proto, ACC_PUBLIC or ACC_STATIC)
           else if S.JavaName = '<init>' then M := Cls.AddMethod(S.JavaName, S.Proto, ACC_PUBLIC or ACC_CONSTRUCTOR)
           else M := Cls.AddMethod(S.JavaName, S.Proto, ACC_PUBLIC);
-          if rfStatic in S.Flags then GenRoutine(Self, U, S, M.Code, nil, Cls, nil)
-          else GenRoutine(Self, U, S, M.Code, T, Cls, nil);
+          { a class method has no Self, but its class's class methods by their names (an instance member: an error) }
+          GenRoutine(Self, U, S, M.Code, T, Cls, nil);
         end
         else
           RaiseAt(U, U.Tree.Nodes[S.Node].First, Format('Unsatisfied forward or external declaration: ''%s.%s''',
@@ -8721,6 +9053,26 @@ var
   Code: TDexCode;
   TryS, TryE, Handler, After, Done: TDexLabel;
 
+  { an override Name(Arg) of the Activity that calls the Activity's own, then System's _ActivityEvent(Event) }
+  procedure EventMethod(const Name, Arg: string; Event: Integer);
+  begin
+    if Arg = '' then
+    begin
+      Code := Cls.AddMethod(Name, '()V', ACC_PUBLIC).Code;
+      Code.Registers := 2;                   // v0, this v1
+      Code.Invoke(OP_INVOKE_SUPER, Act + '->' + Name + '()V', [1]);
+    end
+    else
+    begin
+      Code := Cls.AddMethod(Name, '(' + Arg + ')V', ACC_PUBLIC).Code;
+      Code.Registers := 3;                   // v0, this v1, the argument v2
+      Code.Invoke(OP_INVOKE_SUPER, Act + '->' + Name + '(' + Arg + ')V', [1, 2]);
+    end;
+    Code.I11n(OP_CONST_4, 0, Event);
+    Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_ActivityEvent(I)V', [0]);
+    Code.I10x(OP_RETURN_VOID);
+  end;
+
   { an override Name(Arg): Boolean of the Activity that returns System's _Helper(Arg) }
   procedure HookMethod(const Name, Arg, Helper: string);
   begin
@@ -8757,11 +9109,20 @@ begin
   Code := Cls.AddMethod('onCreate', '(Landroid/os/Bundle;)V', ACC_PUBLIC).Code;
   Code.Registers := 8;                       // this v6, the bundle v7
   Code.Invoke(OP_INVOKE_SUPER, Act + '->onCreate(Landroid/os/Bundle;)V', [6, 7]);
+  Code.I11n(OP_CONST_4, 0, ThemeMode);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetThemeMode(I)V', [0]);
   Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetActivity(Ljava/lang/Object;)V', [6]);
   TryS := Code.NewLabel;
   TryE := Code.NewLabel;
   Handler := Code.NewLabel;
   After := Code.NewLabel;
+  { main once in a process: a new activity of the running program (Android's own, or the launcher's after Run's) shows
+    its forms again, its output }
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_Started()Z', []);
+  Code.I11x(OP_MOVE_RESULT, 3);
+  Code.I21t(OP_IF_EQZ, 3, TryS);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_Reattach()V', []);
+  Code.Goto_(After);
   Code.Mark(TryS);
   Code.Invoke(OP_INVOKE_STATIC, P.Desc + '->main()V', []);
   Code.Mark(TryE);
@@ -8794,6 +9155,37 @@ begin
   { the options menu: System's hooks, which the Menus unit serves }
   HookMethod('onCreateOptionsMenu', 'Landroid/view/Menu;', 'OptionsMenu');
   HookMethod('onOptionsItemSelected', 'Landroid/view/MenuItem;', 'OptionsItem');
+  { the lifecycle, to the Forms unit (System's ActivityStart ...): the application's events, the theme of the device }
+  EventMethod('onStart', '', 1);
+  EventMethod('onResume', '', 2);
+  EventMethod('onPause', '', 3);
+  EventMethod('onStop', '', 4);
+  EventMethod('onConfigurationChanged', 'Landroid/content/res/Configuration;', 5);
+  { an activity's answer and the user's to a permission request, to System's _ActivityResult and _PermissionsResult (the
+    AndroidDevice unit's waits) }
+  Code := Cls.AddMethod('onActivityResult', '(IILandroid/content/Intent;)V', ACC_PUBLIC).Code;
+  Code.Registers := 4;                       // this v0, the request v1, the result v2, the intent v3
+  Code.Invoke(OP_INVOKE_SUPER, Act + '->onActivityResult(IILandroid/content/Intent;)V', [0, 1, 2, 3]);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_ActivityResult(IILjava/lang/Object;)V', [1, 2, 3]);
+  Code.I10x(OP_RETURN_VOID);
+  Code := Cls.AddMethod('onRequestPermissionsResult', '(I[Ljava/lang/String;[I)V', ACC_PUBLIC).Code;
+  Code.Registers := 4;                       // this v0, the request v1, the permissions v2, the grants v3
+  Code.Invoke(OP_INVOKE_SUPER, Act + '->onRequestPermissionsResult(I[Ljava/lang/String;[I)V', [0, 1, 2, 3]);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_PermissionsResult(ILjava/lang/Object;Ljava/lang/Object;)V',
+    [1, 2, 3]);
+  Code.I10x(OP_RETURN_VOID);
+  { the device's keys: System's _KeyEvent first (the Forms unit's controls), the Activity's own dispatch for the rest }
+  Code := Cls.AddMethod('dispatchKeyEvent', '(Landroid/view/KeyEvent;)Z', ACC_PUBLIC).Code;
+  Code.Registers := 3;                       // this v1, the event v2
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_KeyEvent(Ljava/lang/Object;)Z', [2]);
+  Code.I11x(OP_MOVE_RESULT, 0);
+  Done := Code.NewLabel;
+  Code.I21t(OP_IF_EQZ, 0, Done);
+  Code.I11x(OP_RETURN, 0);
+  Code.Mark(Done);
+  Code.Invoke(OP_INVOKE_SUPER, Act + '->dispatchKeyEvent(Landroid/view/KeyEvent;)Z', [1, 2]);
+  Code.I11x(OP_MOVE_RESULT, 0);
+  Code.I11x(OP_RETURN, 0);
 end;
 
 function TDroidCompiler.CompileProgram(const FileName: string; out Dex: string): Boolean;

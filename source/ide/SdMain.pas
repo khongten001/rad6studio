@@ -32,7 +32,7 @@ uses
   SdResImage, SdResPage, SdOtaPalette, SdPaletteEngine, SdPaletteBar, SdOtaViews, SdOtaToDo, SdNavBar, SdPageBar, SdZoom, SdHistory,
   SdHistoryFrame, SdUpdate, SdRefactor, SdRefactorGen, SdRefactorClean, SdRefactorMove, SdRefactorView, SdMetrics, SdMetricsView, SdProfile, SdProfSampler, SdProfilerView, SdTests, SdTestView, SdTestExplorer, SdDataTools, SdUpdater, SdDesktops, SdResTools, SdPackageTools, SdRefactorTools, SdFormTools, SdStructTools, SdRunTools, SdEncTools, SdNewTestDlg, SdCoverage, SdDbgLeaks, SdLeaksView, SdProcStats, SdDiagView, SdCallHierarchyFrame, SdTypeHierarchyFrame, SdTypeHierarchy,
   SdRefactorDlg, SdRefactorListDlg, SdChangeParamsDlg, SdMacros, SdMacrosView, SdBookmarksView, SdMacroPlayDlg, SdFileExplorer, SdDataExplorer, SdDataDrivers, SdDataDrop, SdQueryResults, SdSqlScript, SdRichView, SdInsight, SdCodeLens, SdUnitIndex, SdQuickFix, SdSpell,
-  SdUnitGraph, SdDiagram, SdCaptionBar, SdHash;
+  SdUnitGraph, SdDiagram, SdCaptionBar, SdHash, SdPanels;
 
 const
   WM_SDTESTKEY = WM_APP + 76;          // test mode: the postkey command's key, from the message loop (CMTestKey)
@@ -1557,8 +1557,9 @@ type
   FRestart: Boolean;          // closing to start again (a new UI font): D6Studio.dpr starts the EXE
     FUpdater: TSdUpdater;       // the check for updates, a newer release's dialog and setup (SdUpdater)
     FResRecreated: TStringList; // the .res files written at the open of their projects, still to be told of (WMResRecreated)
-    FClosingAll: Boolean;       // every page closes (project closed): none is activated on the way
-    FCheckingFiles: Boolean;    // AppActivate asks about files changed on the disk (its boxes activate again)
+    FFormZooms: TStringList; // the forms' zooms, 'file|zoom,x,y' (TEditorPage.DesignZoomText): KeepFormZoom, AdoptPage, the desktop
+    FClosingAll: Boolean; // every page closes (project closed): none is activated on the way
+    FCheckingFiles: Boolean; // AppActivate asks about files changed on the disk (its boxes activate again)
     FErrorPage: TEditorPage;
     FExecPage: TEditorPage; // the page with the execution point's markers (nil: none)
     { the values of a stop at the lines' ends (Debugger Options | Show values inline): the page, the place of the frame
@@ -2137,6 +2138,13 @@ type
     function DesktopActiveProject: TSdProject;
     procedure SaveDesktop;
     function LoadDesktop: Boolean;
+    { a page's form zoom and scroll positions into FFormZooms, for the form opened again (AdoptPage) and the
+      project desktop; 100 % at 0, 0 takes the form's entry out }
+    procedure KeepFormZoom(Page: TEditorPage);
+    { FFormZooms' value of a file, 'file|zoom,x,y': Delphi 6's TStrings has no NameValueSeparator, so the
+      '|' is found here; setting it adds the file's entry, an empty value keeps it empty as D7's Values[] }
+    function FormZoomValue(const FileName: string): string;
+    procedure SetFormZoomValue(const FileName, Value: string);
     procedure DebugBreakpointsChanged(Sender: TObject);
     procedure RefreshBreakMarkers(Page: TEditorPage);
     procedure SyncBreakpoints(Page: TEditorPage);
@@ -4250,6 +4258,7 @@ begin
   FPages := TList.Create;
   FDocs := TList.Create;
   FLockedPages := TList.Create;
+  FFormZooms := TStringList.Create;
   FHistory := TSdNavHistory.Create;
   LoadSettings;
 {$IFDEF RAD6}
@@ -7100,6 +7109,7 @@ begin
   FreeAndNil(FDocs);
   FreeAndNil(FPages);
   FLockedPages.Free;
+  FreeAndNil(FFormZooms);
   FreeAndNil(FInheritRenames);
   FreeAndNil(FFilledMenus);
   FHistory.Free;
@@ -13470,6 +13480,7 @@ end;
 procedure TAppBuilder.AdoptPage(Page: TEditorPage; const FileName: string; Activate: Boolean);
 begin
   FTodo.ForgetFile(FileName);
+  Page.DesignZoomText := FormZoomValue(FileName); // the zoom the form had when it closed
   AddDoc(Page);
   if FRunLocked then
     LockForRun(Page);
@@ -14130,6 +14141,7 @@ begin
       FFindRangeEd := nil;
     if FBookmarkView <> nil then
       FBookmarkView.PageGone(P);
+    KeepFormZoom(P);
     if P.Editor = FFindSkipEd then
       FFindSkipEd := nil;
     { the Code Explorer showed its unit }
@@ -14511,6 +14523,7 @@ begin
     F := FGroup.Beside(0).FileName; // a copy: the package is freed as it goes
     ProjectGoes(F, True, False);
   end;
+  FFormZooms.Clear; // the group's forms: kept in its desktop
   GroupEmptied;
 end;
 
@@ -15011,6 +15024,45 @@ const
   ResDeskSection = 'D6 Studio Resources'; // the .dsk's section of the resources' pages
   PkgDeskSection = 'D6 Studio Package Editors'; // ... of the package editors and the packages beside the group
   LayoutDeskSection = 'D6 Studio Layout'; // ... of the dock's arrangement, in [Panes]' format (TSdDock.Save)
+  FormZoomDeskSection = 'D6 Studio Form Zoom'; // ... of the forms' zooms (FFormZooms)
+
+procedure TAppBuilder.KeepFormZoom(Page: TEditorPage);
+begin
+  if (FFormZooms <> nil) and Page.HasForm and not Page.Untitled then
+    SetFormZoomValue(Page.FileName, Page.DesignZoomText);
+end;
+
+function TAppBuilder.FormZoomValue(const FileName: string): string;
+var
+  I, P: Integer;
+begin
+  Result := '';
+  if (FFormZooms = nil) or (FileName = '') then Exit;
+  P := Length(FileName) + 1;
+  for I := 0 to FFormZooms.Count - 1 do
+    if (Length(FFormZooms[I]) > P) and (FFormZooms[I][P] = '|') and
+      SameText(Copy(FFormZooms[I], 1, P - 1), FileName) then
+    begin
+      Result := Copy(FFormZooms[I], P + 1, MaxInt);
+      Exit;
+    end;
+end;
+
+procedure TAppBuilder.SetFormZoomValue(const FileName, Value: string);
+var
+  I, P: Integer;
+begin
+  if (FFormZooms = nil) or (FileName = '') then Exit;
+  P := Length(FileName) + 1;
+  for I := 0 to FFormZooms.Count - 1 do
+    if (Length(FFormZooms[I]) > P) and (FFormZooms[I][P] = '|') and
+      SameText(Copy(FFormZooms[I], 1, P - 1), FileName) then
+    begin
+      FFormZooms[I] := FileName + '|' + Value;
+      Exit;
+    end;
+  FFormZooms.Add(FileName + '|' + Value);
+end;
 
 { the package editors in the desktop - as Delphi keeps each package's window there
   (TPackageFormHandler.SaveModuleForms) -, in a section of D6 Studio's own: per editor view|shown|
@@ -15152,6 +15204,7 @@ begin
     for I := 0 to FPages.Count - 1 do
     begin
       P := Pages[I];
+      KeepFormZoom(P);
       if not Reopens(P) then
         Continue;
       V := 'View' + IntToStr(N);
@@ -15189,6 +15242,9 @@ begin
     if N > 0 then
       D.WriteInteger(ResDeskSection, 'Count', N);
     SavePackageEditors(D);
+    { the forms' zooms, open and closed: a section of D6 Studio's own }
+    if FFormZooms.Count > 0 then
+      SaveIniList(D, FormZoomDeskSection, FFormZooms);
     FDock.Save(D, LayoutDeskSection);
     if EnvOptions.DesktopSymbols then
     begin
@@ -15249,6 +15305,8 @@ begin
       LoadArrangement(LayoutDeskSection, D);
       FDesktops.ShowUnnamed;
     end;
+    { the forms' zooms before the files: each page takes its form's as it opens (AdoptPage) }
+    LoadIniList(D, FormZoomDeskSection, FFormZooms);
     N := D.ReadInteger('Modules', 'Count', 0);
     Cur := D.ReadInteger('EditWindow0', 'CurrentView', -1);
     Active := nil;

@@ -146,9 +146,18 @@ procedure UIDrawListRow(List: TCustomListBox; DC: HDC; const R: TRect; const Tex
 { a control whose painting follows its width all along - an owner-drawn list's rows with text at the
   right, a line across, text cut with an ellipsis; a Scintilla window, whose blank margin at the right
   a wider window kept as a line through the text (one per step of a drag), a narrower one lost: painted
-  again whole, without an erase, when its width changes. Without CS_HREDRAW a new size repaints only
-  what it uncovers, and Windows copies the rest as it was }
+  again whole, without an erase, when its width changes - at once: the strip a wider window gains shows
+  the pixels of its frame of before until it is painted (the code editor's minimap twice), and a batch
+  of moves goes on laying out other windows first. Without CS_HREDRAW a new size repaints only what it
+  uncovers, and Windows copies the rest as it was }
 procedure UIRepaintOnWidth(Control: TWinControl);
+{ Control, a window laid over a place of its parent that keeps its gaps to the parent's right and bottom
+  edges (the code editor's window over its slot), takes a new size of its parent at once - before the
+  parent lays out its other children, whose layout (the page's bars) puts the place right only later.
+  Until then a copy of the parent's old pixels showed what is anchored at its right (the minimap, the
+  scroll bars) a step off during a splitter's drag. Its own placement follows as before and finds it there
+  when the guess was right. One control per parent }
+procedure UIFollowParentSize(Control: TWinControl);
 { a flat line under a control and Padding pixels of space below the line (the tool bar), Margin
   pixels of space around its client area (above the line too) - in its
   non-client area, so its layout and automatic size stay as they are. (A tool bar's BorderWidth
@@ -2989,12 +2998,70 @@ begin
   P := TWMWindowPosChanged(Message).WindowPos;
   if (P^.flags and SWP_NOSIZE <> 0) or (P^.cx = FWidth) then Exit;
   FWidth := P^.cx;
-  InvalidateRect(FControl.Handle, nil, False);
+  RedrawWindow(FControl.Handle, nil, 0, RDW_INVALIDATE or RDW_UPDATENOW);
 end;
 
 procedure UIRepaintOnWidth(Control: TWinControl);
 begin
   if UIFindHook(Control, TWidthRepaint) = nil then TWidthRepaint.Create(Control, True);
+end;
+
+type
+  { UIFollowParentSize's: a hook of the parent, owned by it }
+  TParentSizeFollow = class(TUIWindowHook)
+  private
+    FChild: TWinControl;
+    FWidth, FHeight: Integer;   // the parent's client size last seen
+  protected
+    procedure Hook(var Message: TMessage); override;
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
+  end;
+
+procedure TParentSizeFollow.Hook(var Message: TMessage);
+var
+  W, H, DW, DH: Integer;
+begin
+  { at WM_SIZE: the parent has its new bounds (WM_WINDOWPOSCHANGED's UpdateBounds), its children are aligned
+    after it - earlier, a resize of the child left the parent's alignment its old width }
+  if (Message.Msg = WM_SIZE) and (Message.WParam <> SIZE_MINIMIZED) then
+  begin
+    W := LoWord(Message.LParam);
+    H := HiWord(Message.LParam);
+    DW := W - FWidth;
+    DH := H - FHeight;
+    FWidth := W;
+    FHeight := H;
+    { the window alone: the VCL takes its bounds from its WM_WINDOWPOSCHANGED, without aligning the parent }
+    if (FChild <> nil) and ((DW <> 0) or (DH <> 0)) and FChild.Visible and (FChild.Parent = FControl) and
+      FChild.HandleAllocated and (FChild.Width + DW > 0) and (FChild.Height + DH > 0) then
+      SetWindowPos(FChild.Handle, 0, 0, 0, FChild.Width + DW, FChild.Height + DH,
+        SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE or SWP_NOOWNERZORDER);
+  end;
+  FOldProc(Message);
+end;
+
+procedure TParentSizeFollow.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited Notification(AComponent, Operation);
+  if (Operation = opRemove) and (AComponent = FChild) then FChild := nil;
+end;
+
+procedure UIFollowParentSize(Control: TWinControl);
+var
+  F: TParentSizeFollow;
+begin
+  if Control.Parent = nil then Exit;
+  F := TParentSizeFollow(UIFindHook(Control.Parent, TParentSizeFollow));
+  if F = nil then
+  begin
+    F := TParentSizeFollow.Create(Control.Parent, True);
+    F.FWidth := Control.Parent.ClientWidth;
+    F.FHeight := Control.Parent.ClientHeight;
+  end;
+  if F.FChild = Control then Exit;
+  if F.FChild <> nil then F.FChild.RemoveFreeNotification(F);
+  F.FChild := Control;
+  Control.FreeNotification(F);
 end;
 
 { --- windows on the screen ------------------------------------------------------------------- }
@@ -4257,6 +4324,9 @@ begin
     Exit;
   end;
   FOldProc(Message);
+  { its icon or picture lies in the middle or at a corner: a new size paints all of it again, the container's class
+    may repaint only what the size uncovers (SdPanels) }
+  if (Message.Msg = WM_SIZE) and IsEmpty and FControl.HandleAllocated then InvalidateRect(FControl.Handle, nil, False);
 end;
 
 { the container's empty view - made when it has none -, without an icon or a picture }
@@ -5713,6 +5783,8 @@ type
     frame is its client edge, 2 px of non-client area: after WM_NCPAINT, the outer line the
     border and the inner one the edit's colour. }
   TFlatBorder = class(TUIWindowHook)
+  private
+    FBufferDrawn: Boolean;  // a combo box's paint drew the frame into the VCL's buffer
   protected
     procedure Hook(var Message: TMessage); override;
   end;
@@ -5737,14 +5809,22 @@ var
   DC: HDC;
   R: TRect;
 begin
+  { a paint of a combo box: drawn into the buffer when the VCL paints through one (the WM_PAINT it sends with its
+    DC, inside this one), else on the screen - not both: the buffer reaches the screen with the frame, and a frame
+    drawn on the screen as well read its corners' pixels back from it, which is slow }
+  if (Message.Msg = WM_PAINT) and (Message.WParam = 0) and (FControl is TCustomComboBox) then
+    FBufferDrawn := False;
   FOldProc(Message);
   if not FControl.HandleAllocated then Exit;
   if FControl is TCustomComboBox then
   begin
     if Message.Msg <> WM_PAINT then Exit;
     if Message.WParam <> 0 then
-      PaintCombo(HDC(Message.WParam))
-    else
+    begin
+      PaintCombo(HDC(Message.WParam));
+      FBufferDrawn := True;
+    end
+    else if not FBufferDrawn then
     begin
       DC := GetDC(FControl.Handle);
       try

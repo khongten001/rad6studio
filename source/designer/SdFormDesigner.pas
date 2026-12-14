@@ -30,6 +30,7 @@ const
   CM_SD_ZOOMRENDER = WM_USER + 302;   // the zoomed design view paints the stage again (TDesignZoomView) ...
   ZoomBarsOnly = 1;                   // ... its WParam: only the scroll bars set again
   CM_SD_DESIGNNOTIFY = WM_USER + 303; // the structure and the selection reported after removals (TFormDesigner.PostNotify)
+  CM_SD_RESTOREVIEW = WM_USER + 304;  // RestoreView's scroll positions, once the page is laid out (ApplyPendingView)
   { snap lines: by default an edge
     within 5 px of a line goes onto it; the lines are the same edges of the other controls of
     the container, 8 px from a control beside it (related controls 8 apart) and
@@ -175,6 +176,7 @@ type
     procedure WMPrint(var Message: TMessage); message WM_PRINT;
     procedure WMNCActivate(var Message: TMessage); message WM_NCACTIVATE;
     procedure WMNCHitTest(var Message: TWMNCHitTest); message WM_NCHITTEST;
+    procedure WMGetMinMaxInfo(var Message: TWMGetMinMaxInfo); message WM_GETMINMAXINFO;
   protected
     procedure CreateParams(var Params: TCreateParams); override;
     procedure WndProc(var Message: TMessage); override;
@@ -227,6 +229,8 @@ type
     procedure WMKeyUp(var Message: TWMKeyUp); message WM_KEYUP;
     procedure WMNCPaint(var Message: TWMNCPaint); message WM_NCPAINT;
     procedure WMMouseWheel(var Message: TWMMouseWheel); message WM_MOUSEWHEEL;
+    procedure CMShowingChanged(var Message: TMessage); message CM_SHOWINGCHANGED;
+    procedure CMRestoreView(var Message: TMessage); message CM_SD_RESTOREVIEW;
   protected
     procedure CreateParams(var Params: TCreateParams); override;
     procedure CreateWnd; override;
@@ -358,6 +362,11 @@ type
     FWheelZoom: Integer;              // ... with the zoom key (SdZoom)
     FZoom: Integer;                   // per cent (100: the surface shows the stage itself)
     FZoomView: TWinControl;           // TDesignZoomView: the stage at the zoom, over the surface
+    FViewPending: Boolean;            // RestoreView's zoom and scroll positions wait for the surface on the screen
+    FScrollPending: Boolean;          // ... the zoom is set, the positions set again at each new size ...
+    FViewPosted: Boolean;             // ... until CM_SD_RESTOREVIEW (the page laid out)
+    FPendingZoom: Integer;
+    FPendingScroll: TPoint;
     procedure PositionerMoved(Sender: TObject; ALeft, ATop: Integer; APosition: TPosition);
     { the wheel over the designed form, the stage, the surface or the zoomed view: with the zoom key
       it zooms at ScreenPt, else it scrolls (Shift: sideways, in the zoomed view) }
@@ -377,6 +386,12 @@ type
     procedure SetZoom(Value: Integer; AtPoint: Boolean; const At: TPoint);
     { the view at the stage's top left: the zoomed view's scroll positions, else the surface's }
     procedure ScrollHome;
+    { RestoreView's zoom and scroll positions, once the surface is on the screen with a size (its Resize and
+      CM_SHOWINGCHANGED, the zoomed view's Resize) }
+    procedure ApplyPendingView;
+    procedure ScrollToPending;
+    procedure RestoreViewNow;
+    function ViewShown: Boolean;
     { the stage changed: the zoomed view paints it again - Now: at once (a step of a drag), else
       when the messages of now are done }
     procedure StageShown(Now: Boolean = False);
@@ -713,6 +728,11 @@ type
     { test mode: zoom|shown|origin x,y|client wxh|stage wxh|capture; at 100 %: zoom|0|surface x,y
       (its scroll positions) }
     function ZoomState: string;
+    { the zoom and the scroll positions - the zoomed view's origin, at 100 % the surface's -, as the
+      project desktop keeps them; a view RestoreView has not applied yet: that one }
+    procedure GetView(out Zoom: Integer; out Scroll: TPoint);
+    { ... given back: once the surface is on the screen and its page laid out (ApplyPendingView) }
+    procedure RestoreView(Zoom: Integer; const Scroll: TPoint);
   end;
 
 type
@@ -1914,6 +1934,22 @@ begin
     end;
 end;
 
+{ The form keeps its designed size, also beyond the screen: Windows limits a window with a sizing frame to
+  the screen's size plus its frame (the default maximum tracking size), which cut a tall form - an Android
+  form scrolls on the device - to the screen's height as it was read, and that height went into the .dfm
+  and the compiled program. The stage scrolls to show it. Constraints still apply. }
+procedure TSdDesignForm.WMGetMinMaxInfo(var Message: TWMGetMinMaxInfo);
+const
+  NoLimit = 32767;
+begin
+  inherited;
+  with Message.MinMaxInfo^ do
+  begin
+    if Constraints.MaxWidth = 0 then ptMaxTrackSize.X := NoLimit;
+    if Constraints.MaxHeight = 0 then ptMaxTrackSize.Y := NoLimit;
+  end;
+end;
+
 procedure TSdDesignForm.WMNCHitTest(var Message: TWMNCHitTest);
 var
   WR: TRect;
@@ -2519,11 +2555,28 @@ begin
   if (Button = mbLeft) and (FDesigner <> nil) then FDesigner.ClearSelection;
 end;
 
-{ a new size, or scroll bars that come or go: the form positioner keeps to the corner }
+{ a new size, or scroll bars that come or go: the form positioner keeps to the corner; a view to
+  restore takes the size }
 procedure TDesignSurface.Resize;
 begin
   inherited Resize;
-  if FDesigner <> nil then FDesigner.PlacePositioner;
+  if FDesigner <> nil then
+  begin
+    FDesigner.PlacePositioner;
+    FDesigner.ApplyPendingView;
+  end;
+end;
+
+{ on the screen: a view to restore }
+procedure TDesignSurface.CMShowingChanged(var Message: TMessage);
+begin
+  inherited;
+  if FDesigner <> nil then FDesigner.ApplyPendingView;
+end;
+
+procedure TDesignSurface.CMRestoreView(var Message: TMessage);
+begin
+  if FDesigner <> nil then FDesigner.RestoreViewNow;
 end;
 
 { ---------------------------------------------------------------- TDesignZoomView }
@@ -3084,7 +3137,11 @@ begin
   inherited Resize;
   UpdateScrollBars;
   Invalidate;
-  if (FDesigner <> nil) and Visible then FDesigner.PlacePositioner;
+  if (FDesigner <> nil) and Visible then
+  begin
+    FDesigner.PlacePositioner;
+    FDesigner.ApplyPendingView;   // restored positions, at the size the page gives it
+  end;
 end;
 
 { a zoom between whole multiples above 100 %: the part of the picture in view at the zoom by
@@ -6011,6 +6068,9 @@ begin
       V.Visible := True;
       V.BringToFront;
     end;
+    { the surface's place (both alClient): shown while the panel aligns the surface - a restored zoom, from
+      the surface's Resize -, the view's own alignment is dropped (AlignControl clears csAlignmentNeeded) }
+    V.BoundsRect := FSurface.BoundsRect;
     V.Render;
     V.UpdateScrollBars;
     V.Invalidate;
@@ -6090,6 +6150,93 @@ begin
   V := TDesignZoomView(FZoomView);
   Result := Result + Format('|%d,%d|%dx%d|%dx%d|%d', [V.FOrigin.X, V.FOrigin.Y, V.ClientWidth,
     V.ClientHeight, FSurface.FStage.Width, FSurface.FStage.Height, Ord(V.FCapture <> 0)]);
+end;
+
+procedure TFormDesigner.GetView(out Zoom: Integer; out Scroll: TPoint);
+begin
+  if FViewPending then
+  begin
+    Zoom := FPendingZoom;
+    Scroll := FPendingScroll;
+  end
+  else
+  begin
+    Zoom := FZoom;
+    if Zoomed then
+      Scroll := TDesignZoomView(FZoomView).FOrigin
+    else if FSurface <> nil then
+      Scroll := Point(FSurface.HorzScrollBar.Position, FSurface.VertScrollBar.Position)
+    else
+      Scroll := Point(0, 0);
+  end;
+end;
+
+procedure TFormDesigner.RestoreView(Zoom: Integer; const Scroll: TPoint);
+begin
+  FPendingZoom := Zoom;
+  FPendingScroll := Scroll;
+  FViewPending := True;
+  ApplyPendingView;
+end;
+
+{ the surface with a size, it and every window it lies in Showing - as the VCL asks before it shows a new
+  child (TWinControl.UpdateControlState). Not while the page or its panel comes: their children hear
+  CM_SHOWINGCHANGED before they are Showing themselves, and a zoomed view made then would stay hidden -
+  a window shows only the children it had when it came }
+function TFormDesigner.ViewShown: Boolean;
+var
+  C: TWinControl;
+begin
+  Result := not FDestroying and (FForm <> nil) and (FSurface <> nil) and FSurface.HandleAllocated and
+    (FSurface.ClientWidth > 0) and (FSurface.ClientHeight > 0);
+  C := FSurface;
+  while Result and (C <> nil) do
+  begin
+    Result := C.Showing;
+    C := C.Parent;
+  end;
+end;
+
+{ the zoom as soon as the view is shown (SetZoom keeps the middle of the view); the scroll positions, which
+  the zoomed view and the surface keep within the size they have, again at each new size until
+  CM_SD_RESTOREVIEW: the page's bars come after the surface shows. The message, posted while the page
+  comes, runs before the paint that shows it (UIEndSwap posts that later): what no new size applied
+  applies there }
+procedure TFormDesigner.ApplyPendingView;
+begin
+  if not ViewShown then
+  begin
+    if FViewPending and not FViewPosted and (FSurface <> nil) and FSurface.HandleAllocated then
+      FViewPosted := PostMessage(FSurface.Handle, CM_SD_RESTOREVIEW, 0, 0);
+    Exit;
+  end;
+  if FViewPending then
+  begin
+    FViewPending := False;  // SetZoom's scroll bars resize the surface: no second run
+    SetZoom(FPendingZoom, False, Point(0, 0));
+    if not FViewPosted then FViewPosted := PostMessage(FSurface.Handle, CM_SD_RESTOREVIEW, 0, 0);
+    FScrollPending := FViewPosted;
+  end;
+  if FScrollPending then ScrollToPending;
+end;
+
+procedure TFormDesigner.ScrollToPending;
+begin
+  if Zoomed then
+    TDesignZoomView(FZoomView).ScrollTo(FPendingScroll.X, FPendingScroll.Y)
+  else
+  begin
+    FSurface.HorzScrollBar.Position := FPendingScroll.X;
+    FSurface.VertScrollBar.Position := FPendingScroll.Y;
+  end;
+end;
+
+{ the page is laid out: the zoom if no new size brought it, the scroll positions a last time }
+procedure TFormDesigner.RestoreViewNow;
+begin
+  ApplyPendingView;       // FViewPosted still set: nothing posted again
+  FViewPosted := False;
+  FScrollPending := False;
 end;
 
 function TFormDesigner.IsDesignMsg(Sender: TControl; var Message: TMessage): Boolean;
@@ -6253,9 +6400,12 @@ begin
           Result := True;
         end;
       WM_SYSCOMMAND:
+        { the form's own commands do nothing at design time, but its sizing and the scroll bars' - the default
+          window procedure turns a click on a scroll bar into SC_VSCROLL / SC_HSCROLL, whose tracking scrolls the form,
+          as in Delphi 7 }
         if Sender = FForm then
           case Message.WParam and $FFF0 of
-            SC_SIZE: ;
+            SC_SIZE, SC_VSCROLL, SC_HSCROLL: ;
           else
             Result := True;
           end;
@@ -6677,6 +6827,8 @@ procedure TFormDesigner.ForgetPosted;
 begin
   FUpdatePosted := False;
   FNotifyPosted := False;
+  FViewPosted := False;
+  FScrollPending := False;  // no CM_SD_RESTOREVIEW comes to end it
 end;
 
 function TFormDesigner.NeighbourOf(C: TControl; DX, DY: Integer): TControl;

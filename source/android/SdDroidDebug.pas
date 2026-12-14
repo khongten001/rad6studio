@@ -139,7 +139,10 @@ type
     procedure ForgetBreakpoints;
     { the process as the Event Log names it: "name (pid)" }
     function ProcessText: string;
+    function UnitClassOf(Frame: TDroidClass): TJdwpId;
     function GlobalValue(const Name: string; out V: TJdwpValue; out Sig: string): Boolean;
+    function ThreadVarValue(C: TDroidClass; const Name: string; out V: TJdwpValue; out Sig: string): Boolean;
+    function BoxValue(Box: TJdwpId; const BoxSig: string; out V: TJdwpValue; out Sig: string): Boolean;
     function Resolve(const Expr: string; out V: TJdwpValue; out Sig: string): Boolean;
     { a pointer of the program's (System's TPtr: an array and an index): the value it points at, as text }
     function PointerText(Obj: TJdwpId): string;
@@ -1033,6 +1036,29 @@ begin
   Result := C.Super;
 end;
 
+{ the class of the unit whose source declares Frame's class: named as its file (Lunit1/Unit1;), or - a program, whose class
+  is named as its program line (Threads of threads.dpr) - a loaded class of the package by that name in another case;
+  0: none }
+function TDroidDebugSession.UnitClassOf(Frame: TDroidClass): TJdwpId;
+var
+  Pkg, Name: string;
+  I: Integer;
+  C: TDroidClass;
+begin
+  Pkg := DescPackage(Frame.Signature);
+  Name := ChangeFileExt(Frame.SourceFile, '');
+  Result := FClient.ClassBySignature(ClassDesc(Pkg, Name));
+  if Result <> 0 then Exit;
+  for I := 0 to FClasses.Count - 1 do
+  begin
+    C := TDroidClass(FClasses[I]);
+    if (DescPackage(C.Signature) = Pkg) and SameText(DescSimpleName(C.Signature), Name) then
+    begin
+      Result := C.Id;
+      Exit;
+    end;
+  end;
+end;
 { a global variable of the frame's unit: a static field of the unit's class (Lunit1/Unit1;), or of the frame's class }
 function TDroidDebugSession.GlobalValue(const Name: string; out V: TJdwpValue; out Sig: string): Boolean;
 var
@@ -1041,14 +1067,15 @@ var
   K, I: Integer;
   C: TDroidClass;
   Values: TJdwpValues;
+  Box: TJdwpId;
+  BoxSig: string;
 begin
   Result := False;
   if (FCurrent < 0) or (FCurrent > High(FFrames)) then Exit;
   Frame := ClassOf(FFrames[FCurrent].Loc.Cls);
   Ids[0] := Frame.Id;
   Ids[1] := 0;
-  if Frame.SourceFile <> '' then
-    Ids[1] := FClient.ClassBySignature(ClassDesc(DescPackage(Frame.Signature), ChangeFileExt(Frame.SourceFile, '')));
+  if Frame.SourceFile <> '' then Ids[1] := UnitClassOf(Frame);
   for K := 0 to 1 do
   begin
     if Ids[K] = 0 then Continue;
@@ -1063,9 +1090,80 @@ begin
         FPlace.Kind := dpStatic;
         FPlace.Cls := C.Id;
         FPlace.Field := C.Fields[I].Id;
-        Result := True;
+        { a variable whose address is taken: its box, the value in it }
+        if (FindField(C, '$box$' + C.Fields[I].Name, True) >= 0) and (V.Obj <> 0) then
+        begin
+          Box := V.Obj;
+          BoxSig := Sig;
+          Result := BoxValue(Box, BoxSig, V, Sig);
+        end
+        else
+          Result := True;
         Exit;
       end;
+    if ThreadVarValue(C, Name, V, Sig) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+{ the value in Box, a variable's box (an array of one) of signature BoxSig; the place Modify changes its element }
+function TDroidDebugSession.BoxValue(Box: TJdwpId; const BoxSig: string; out V: TJdwpValue; out Sig: string): Boolean;
+var
+  Values: TJdwpValues;
+begin
+  Values := FClient.ArrayValues(Box, 0, 1);
+  Result := Length(Values) > 0;
+  if not Result then Exit;
+  V := Values[0];
+  Sig := Copy(BoxSig, 2, MaxInt);
+  FPlace.Kind := dpElement;
+  FPlace.Obj := Box;
+  FPlace.Index := 0;
+end;
+
+{ a threadvar of class C - a unit's -, the stopped thread's: its unit's ThreadLocal ($tv) is the key of an entry of the
+  thread's table of thread locals (Thread.threadLocals, a ThreadLocalMap), whose value is the array of the thread's
+  boxes; the box at the threadvar's slot - the field $tv$<name>$<slot> the compiler declares, its type the box's - holds
+  the value. False: no such threadvar, or the thread has not used its unit's threadvars yet }
+function TDroidDebugSession.ThreadVarValue(C: TDroidClass; const Name: string; out V: TJdwpValue;
+  out Sig: string): Boolean;
+var
+  Tv: TJdwpId;
+  I, Slot, K: Integer;
+  Prefix, BoxSig, S: string;
+  Values, Entries: TJdwpValues;
+  X: TJdwpValue;
+begin
+  Result := False;
+  ReadFields(C);
+  Prefix := LowerCase('$tv$' + Name + '$');
+  Slot := -1;
+  for I := 0 to High(C.Fields) do
+    if Copy(LowerCase(C.Fields[I].Name), 1, Length(Prefix)) = Prefix then
+    begin
+      Slot := StrToIntDef(Copy(C.Fields[I].Name, Length(Prefix) + 1, MaxInt), -1);
+      BoxSig := C.Fields[I].Signature;
+    end;
+  I := FindField(C, '$tv', True);
+  if (Slot < 0) or (I < 0) then Exit;
+  Values := FClient.StaticValues(C.Id, [C.Fields[I].Id]);
+  if (Length(Values) = 0) or (Values[0].Obj = 0) then Exit;
+  Tv := Values[0].Obj;
+  if not FieldValue(FThread, 'threadLocals', X, S) or (X.Obj = 0) then Exit;
+  if not FieldValue(X.Obj, 'table', X, S) or (X.Obj = 0) then Exit;
+  Entries := FClient.ArrayValues(X.Obj, 0, FClient.ArrayLength(X.Obj));
+  for K := 0 to High(Entries) do
+  begin
+    if Entries[K].Obj = 0 then Continue;
+    if not FieldValue(Entries[K].Obj, 'referent', X, S) or (X.Obj <> Tv) then Continue;
+    if not FieldValue(Entries[K].Obj, 'value', X, S) or (X.Obj = 0) then Exit;
+    Values := FClient.ArrayValues(X.Obj, Slot, 1);
+    if (Length(Values) = 0) or (Values[0].Obj = 0) then Exit;
+    Result := BoxValue(Values[0].Obj, BoxSig, V, Sig);
+    Exit;
   end;
 end;
 

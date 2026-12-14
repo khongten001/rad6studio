@@ -1,0 +1,44 @@
+#------------------------------------------------------------------------------
+VERSION = BWS.01
+#------------------------------------------------------------------------------
+!ifndef ROOT
+ROOT = $(MAKEDIR)\..
+!endif
+#------------------------------------------------------------------------------
+MAKE = $(ROOT)\bin\make.exe -$(MAKEFLAGS) -f$**
+DCC = $(ROOT)\bin\dcc32.exe $**
+BRCC = $(ROOT)\bin\brcc32.exe $**
+#------------------------------------------------------------------------------
+PROJECTS = ControlsDemo.exe ComCtrlsDemo.exe CanvasDemo.exe ThreadsDemo.exe FormsDemo.exe ScrollingDemo.exe \
+  MoreControlsDemo.exe SocketsDemo.exe DeviceDemo.exe
+#------------------------------------------------------------------------------
+default: $(PROJECTS)
+#------------------------------------------------------------------------------
+
+ControlsDemo.exe: Controls\ControlsDemo.dpr
+  $(DCC)
+
+ComCtrlsDemo.exe: ComCtrls\ComCtrlsDemo.dpr
+  $(DCC)
+
+CanvasDemo.exe: Canvas\CanvasDemo.dpr
+  $(DCC)
+
+ThreadsDemo.exe: Threads\ThreadsDemo.dpr
+  $(DCC)
+
+FormsDemo.exe: Forms\FormsDemo.dpr
+  $(DCC)
+
+ScrollingDemo.exe: Scrolling\ScrollingDemo.dpr
+  $(DCC)
+
+MoreControlsDemo.exe: MoreControls\MoreControlsDemo.dpr
+  $(DCC)
+
+SocketsDemo.exe: Sockets\SocketsDemo.dpr
+  $(DCC)
+
+DeviceDemo.exe: Device\DeviceDemo.dpr
+  $(DCC)
+

@@ -3,12 +3,39 @@
 
 enum TCloseAction { caNone, caHide, caFree, caMinimize };
 
+enum TFormBorderStyle { bsNone, bsSingle, bsSizeable, bsDialog, bsToolWindow, bsSizeToolWin };
+
+typedef bsNone TBorderStyle;
+enum TBorderIcon { biSystemMenu, biMinimize, biMaximize, biHelp };
+
+typedef Set<TBorderIcon> TBorderIcons;
+enum TFormStyle { fsNormal, fsMDIChild, fsMDIForm, fsStayOnTop };
+
+typedef void (__closure *)() TCloseEvent;
+typedef void (__closure *)() TCloseQueryEvent;
+typedef void (__closure *)() TExceptionEvent;
+typedef void (__closure *)() TSettingChangeEvent;
 class TCustomForm;
-class TFormLayout : public TObject, public JOnGlobalLayoutListener
+class TFormRoot : public JScrollView
+{
+  public:
+  TCustomForm Form;
+  virtual bool dispatchKeyEventPreIme(JKeyEvent E);
+  virtual void onScrollChanged(int L, int T, int OldL, int OldT);
+};
+
+class TFormLayout : public TObject, public JOnGlobalLayoutListener, public JDialogOnKeyListener
 {
   public:
   TCustomForm Form;
   void onGlobalLayout();
+  bool onKey(JDialogInterface D, int KeyCode, JKeyEvent E);
+};
+
+class TModalState
+{
+  public:
+  int Result;
 };
 
 class TCustomForm : public TWinControl
@@ -17,40 +44,106 @@ class TCustomForm : public TWinControl
   private:
   int FClientWidth, FClientHeight;
   double FScale;
-  TNotifyEvent FOnCreate, FOnShow, FOnDestroy;
-  JScrollView FRoot;
+  TNotifyEvent FOnCreate, FOnShow, FOnDestroy, FOnPaint, FOnHide, FOnActivate, FOnDeactivate;
+  TCloseEvent FOnClose;
+  TCloseQueryEvent FOnCloseQuery;
+  TFormRoot FRoot;
   JHorizontalScrollView FSideways;
   TFormLayout FLayout;
   int FRootW, FRootH;
   int FWidthNow, FHeightNow;
+  TFormBorderStyle FBorderStyle;
+  TBorderIcons FBorderIcons;
+  TFormStyle FFormStyle;
+  TModalResult FModalResult;
+  TModalState FModal;
+  bool FShowing;
+  JDialog FDialog;
+  bool FAutoScroll;
   void SetClientWidth(int Value);
   void SetClientHeight(int Value);
   void Measure();
   void WindowSized();
   int DesignWidth();
   int DesignHeight();
+  int AutoRange(bool Vert);
+  void SizeClient(int WindowH);
+  void PinBars();
   double FitScale(int W);
+  void Attach();
+  void ShowFloating();
+  void CloseModal();
+  void SetModalResult(TModalResult Value);
+  void SetVisible(bool Value);
+  void SetBorderStyle(TFormBorderStyle Value);
   protected:
-  virtual int ClientW();
-  virtual int ClientH();
   virtual void SetCaption(const String &Value);
   virtual void UpdateView();
+  virtual void Paint();
   virtual void _DfmLoad();
   public:
   virtual TCustomForm(TComponent AOwner);
+  virtual ~TCustomForm();
+  virtual int ClientW();
+  virtual int ClientH();
   virtual double Scale();
+  virtual void Realign();
+  bool Floating();
   void Show();
+  void Hide();
+  int ShowModal();
   void Close();
+  virtual bool CloseQuery();
+  void Release();
   __property int ClientWidth;
   __property int ClientHeight;
+  __property bool AutoScroll;
+  __property TFormBorderStyle BorderStyle;
+  __property TBorderIcons BorderIcons;
+  __property TFormStyle FormStyle;
+  __property TModalResult ModalResult;
+  __property bool Visible;
   __property TNotifyEvent OnCreate;
   __property TNotifyEvent OnShow;
+  __property TNotifyEvent OnHide;
+  __property TNotifyEvent OnActivate;
+  __property TNotifyEvent OnDeactivate;
+  __property TCloseEvent OnClose;
+  __property TCloseQueryEvent OnCloseQuery;
   __property TNotifyEvent OnDestroy;
+  __property TCanvas Canvas;
+  __property TNotifyEvent OnPaint;
+  __property bool KeyPreview;
 };
 
 class TForm : public TCustomForm
 {
   public:
+};
+
+class TScrollBox : public TWinControl
+{
+  public:
+  private:
+  JScrollView FScroll;
+  JHorizontalScrollView FSideways;
+  JFrameLayout FContent;
+  TBorderStyle FBorderStyle;
+  bool FAutoScroll;
+  int Border();
+  void SetBorderStyle(TBorderStyle Value);
+  void PlaceContent();
+  protected:
+  virtual JView CreateView(JContext Ctx);
+  virtual JViewGroup ChildGroup();
+  virtual void UpdateView();
+  public:
+  virtual TScrollBox(TComponent AOwner);
+  virtual int ClientW();
+  virtual int ClientH();
+  virtual void Realign();
+  __property TBorderStyle BorderStyle;
+  __property bool AutoScroll;
 };
 
 typedef TForm * TFormClass;
@@ -60,14 +153,33 @@ class TApplication : public TComponent
   private:
   TCustomForm FMainForm;
   String FTitle;
+  bool FActive;
+  unsigned FHandle;
+  TExceptionEvent FOnException;
+  TNotifyEvent FOnActivate, FOnDeactivate, FOnMinimize, FOnRestore;
+  TSettingChangeEvent FOnSettingChange;
   public:
   void Initialize();
   void CreateForm(TComponentClass InstanceClass, void * &Reference);
   void Run();
   void Terminate();
   void ProcessMessages();
+  void ShowException(Exception E);
+  int MessageBox(void * Text, void * Caption, int Flags);
   __property TCustomForm MainForm;
   __property String Title;
+  __property unsigned Handle;
+  __property bool Active;
+  __property TExceptionEvent OnException;
+  __property TNotifyEvent OnActivate;
+  __property TNotifyEvent OnDeactivate;
+  __property TNotifyEvent OnMinimize;
+  __property TNotifyEvent OnRestore;
+  __property TSettingChangeEvent OnSettingChange;
 };
 
+TCustomForm GetParentForm(TControl C);
+void ModalLoop(TModalState State);
+void EndModal(TModalState State, int AResult);
+int AlertBox(const String &Title, const String &Msg, const DynamicArray<String> &Buttons, int Cancel, JView Field);
 extern TApplication Application;

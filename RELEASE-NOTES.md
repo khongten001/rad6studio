@@ -11,6 +11,137 @@ installing in [README.md](source/README.md).
 
 ## [Unreleased]
 
+## [2.1.0.0]
+
+> **Android programs grow up.** They draw on a canvas, take touches and keys, run threads, show several forms, dialogs
+> and message boxes that wait for their answer, and have ComCtrls' controls, speed and bitmap buttons, tree views, grids,
+> check list boxes, date pickers, splitters and scroll boxes - in the designer's places and Material 3's look. They talk
+> over the network with Delphi 6's socket components and Indy's TCP and UDP clients and servers, use the device - its
+> clipboard, notifications, sensors, location, camera and photos, the share sheet, Android's permission prompts -,
+> follow the device's light or dark theme, get the application's events, and build the App Bundle Google Play takes.
+>
+> **Android demos.** Nine programs, one feature each, in the project group `AndroidDemos.bpg`: Setup installs them into
+> Delphi 6's `Demos\AndroidDemos`, a folder each - `Controls`, `ComCtrls`, `Canvas`, `Threads`, `Forms`, `Scrolling`,
+> `MoreControls`, `Sockets` and `Device`. Open the group, make a program the active project and run it on a phone or an
+> emulator; the folder's `README.md` tells what to try in each.
+
+### Added
+
+- **IDE**
+  - Android programs:
+    - drawing - TPaintBox and a form's OnPaint on their Canvas, TImage.Canvas, TBitmap with its Canvas; Delphi 6's
+      TCanvas with its pen, brush and font (bold, italic, underline, strike-out), lines, shapes, arcs, text, bitmaps and
+      pixels, scaled with the form;
+    - touch and keys - OnMouseDown, OnMouseMove and OnMouseUp from touches, OnKeyDown, OnKeyPress and OnKeyUp from a
+      keyboard with Windows' virtual keys, the form's KeyPreview, TEdit's and TMemo's OnChange; any of them may show a
+      message box that waits for its answer;
+    - threads - TThread with Synchronize, OnTerminate, FreeOnTerminate and FatalException, threadvar, SyncObjs'
+      TCriticalSection, TEvent and TSimpleEvent, atomic Interlocked routines; the debugger stops in a thread's code and
+      shows its threadvars;
+    - SysUtils' Ansi string routines (AnsiCompareText, AnsiUpperCase, AnsiSameText, AnsiQuotedStr ...) by the device's
+      language;
+    - several forms - one over the other, dialog forms floating -, ShowModal with ModalResult, OnCloseQuery and
+      OnClose, MessageDlg, InputQuery, InputBox and Application.MessageBox that wait for their answer, Back closing the
+      top form, Application.OnException;
+    - ComCtrls: TPageControl with its tab sheets, TProgressBar, TTrackBar, TStatusBar with its panels and TListView in
+      its report view, in Material 3's look; collections and list view items read from the form;
+    - a form's own controls aligned to its top or bottom - a tool bar, a status bar - stay at the screen's edges while
+      the rest of the form scrolls between them;
+    - App Bundle: *Project ▸ Options ▸ Android* writes the `.aab` Google Play takes beside the package, signed by the
+      same key;
+    - dark theme - the program follows the device's light or dark theme, also while it runs, or keeps the one *Project ▸
+      Options ▸ Android ▸ Theme* asks for; Delphi's system colours and Material's are dark in it;
+    - the application's events - Application.OnActivate, OnDeactivate, OnMinimize, OnRestore and OnSettingChange when
+      the program comes to the front, goes to the background or the theme switches; TApplicationEvents;
+    - more controls - TShape, TSplitter, TScrollBox, TSpeedButton and TBitBtn, TUpDown, TDateTimePicker with Android's
+      date and time dialogs, TTreeView, TCheckListBox, TStringGrid and TDrawGrid, TImageList - in the designer's places
+      and Material 3's look; Delphi 6's colour constants clSkyBlue, clMoneyGreen, clCream, clMedGray and the 3D colours;
+    - sockets - ScktComp's TClientSocket and TServerSocket (non-blocking with their events, blocking with
+      TWinSocketStream, thread-blocking servers) and Indy's TIdTCPClient, TIdTCPServer, TIdUDPClient and TIdUDPServer; a
+      call that waits on the network leaves the screen going; a program that uses them is given the network permission;
+    - the device - Clipbrd's Clipboard and ShellAPI's ShellExecute as in Delphi 6; AndroidDevice's permission prompts that
+      wait for the user's answer, OpenURL, ShareText and Vibrate; AndroidNotify's notifications; AndroidLocation's
+      TLocationSensor; AndroidSensors' TMotionSensor, TOrientationSensor and TLightSensor; AndroidCamera's TakePhoto and
+      PickPhoto; each unit asks for the permissions it needs.
+- **Demos**
+  - Android demos, a project group of nine programs in place of AndroidDemo, one feature each:
+    - ControlsDemo: the standard controls, menus, a timer;
+    - ComCtrlsDemo: page control, list view, track bar, progress bar, status bar;
+    - CanvasDemo: a sketch pad drawn with the finger, the canvas' shapes, the keyboard's keys;
+    - ThreadsDemo: worker threads with Synchronize, a critical section and an event;
+    - FormsDemo: several forms, a dialog form shown modally, the message and input boxes, the application's events;
+    - ScrollingDemo: a tall form scrolling between its tool bar and status bar;
+    - MoreControlsDemo: speed and bitmap buttons, a to-do list, a tree with images, date and time pickers, an up-down
+      control, an editable grid, a splitter, shapes in a scroll box;
+    - SocketsDemo: a chat between devices with the socket components, a web page's headers read with Indy;
+    - DeviceDemo: the clipboard, a web page, sharing, vibration, a notification, the sensors, the location, a photo.
+
+### Changed
+
+- **IDE**
+  - Android programs:
+    - ShowMessage waits for its answer, as in Delphi 6;
+    - the debug key is one per Windows user, `%LOCALAPPDATA%\D6Studio\Android\debug.key`, for every copy of D6 Studio
+      and d6build, and kept when D6 Studio is installed again - Setup keeps an earlier version's key there -, so a build
+      updates the program installed on a device.
+  - Manifest: a hand-written manifest in the project's `.res` that declares only what Project | Options | Application
+    sets, and nothing the options would drop, is replaced by the options' at the next compile, so Target Windows
+    (UTF-8) applies to older projects.
+- **Form designer**
+  - Zoom: each form keeps its zoom and scroll position when it is closed and opened again, shown as text and back, or
+    reloaded; the project desktop keeps them for the next session.
+- **RTL/VCL**
+  - Packages and programs with run-time packages built on the patched Delphi 6 also load in Delphi 6 without the
+    patch, unless they call the modernized RTL/VCL's new routines.
+
+### Fixed
+
+- **IDE**
+  - DLL experts that choose what they load by the IDE's version read Delphi 6's: CnWizards 1.8 loads through its
+    `CnWizLoader.dll`.
+  - Android programs:
+    - the form stays on the screen after switching to another app and back, and when Android makes its window again;
+    - an exception an event lets out is shown and the program goes on, as in Delphi 6;
+    - a form with AutoScroll scrolls to every control, also those below its client area, as on Windows;
+    - a form saved scrolled in the designer keeps its controls' places;
+    - a check box's or radio button's text is centred on its mark, as in the designer;
+    - a tap in an edit after its text puts the cursor at the text's end;
+    - an & in a caption marks its shortcut and is not shown, as in Delphi 6;
+    - controls aligned in a panel or a group box stay inside its bevel or under its caption, in Delphi 6's order;
+    - a unit the program names with its file (`Unit2 in 'folder\Unit2.pas'`) is compiled from that file;
+    - a call that leaves out an argument of a routine declared in another unit takes the default value;
+    - a method declared overload leaves its ancestors' methods of the name callable;
+    - a call of a class's static method no longer runs a descendant's method of the same name, which only hides it;
+    - a property redeclared to change its visibility keeps its index;
+    - a string's character passed to an untyped parameter (`Stream.Read(S[1], N)`) reads into the string;
+    - Format, FloatToStr and FormatFloat show a NaN and the infinities as NAN, INF and -INF, as Delphi 6 does;
+    - a procedural variable named alone as a statement is called;
+    - a class method calls its class's class methods by their names;
+    - a procedure given for a procedural parameter of an overloaded routine is taken;
+    - a call's arguments are evaluated in Delphi 6's order;
+    - a property named Index compiles;
+    - comparing a set with a set of variables (`S = [X]`) runs;
+    - SetLength gives a dynamic array's new records and strings their empty values;
+    - an on clause of a class derived from a Java exception catches it;
+    - a string constant passed to a method of Android's own is no longer nil;
+    - UpperCase, LowerCase, CompareText and SameText change and compare ASCII's letters only, and TStringList sorts by
+      the language, as in Delphi 6;
+    - an error before the program's units start is reported;
+    - the debugger reports an exception raised in an event handler at its own line;
+    - the debugger shows a program's global variables in its classes' methods, and a global variable whose address is
+      taken with its value.
+- **Form designer**
+  - A form taller or wider than the screen keeps its designed size, the design area scrolling to show it, instead of
+    being cut to the screen's size when it opens - an Android form lost its bottom on the device.
+  - The scroll bars of a form shorter or narrower than its controls scroll it, as in Delphi 6.
+
+## [2.0.0.0]
+
+A version-only release: the content is exactly 1.9.6.0's (below), with no functional change. The number
+moves to 2.0.0.0 because RAD Studio's C++ page now builds Android too, so the family - d7studio, D6 Studio
+and RAD Studio - is on one version again, and 2.0.0.0 means "Android for the whole family", as 1.9.6.0 said
+it would.
+
 ## [1.9.6.0] - 2026-12-13
 
 > **Note on the version number.** This release carries the Android support that d7studio 2.0.0.0
@@ -307,6 +438,138 @@ its window finds text in the conversation, keeps your earlier messages and shows
       project compiles before a save.
     - RAD Studio's light theme: links and the working spinner no longer pale; the composer's row white from the
       start.
+
+## [1.9.2.2] - 2026-12-09
+
+### Added
+
+- **Help | Check for Updates works**: D6 Studio's releases are now its update feed
+  (`tony2u/d6studio` on GitHub). *Help | Check for Updates* looks for a newer release, shows its
+  notes, downloads `D6Studio-<version>-setup.exe` and checks it against the release's SHA-256, and
+  starts the setup once D6 Studio has closed - it updates an installed D6 Studio in place. The
+  check at start-up uses the same feed (turned on or off in *Environment Options*); a build with no
+  feed said so instead, which was every D6 Studio build.
+- **Help | About's repository link** and the bug report's *Report it at* name this repository
+  (`tony2u/d6studio`), not the one D6 Studio was ported from.
+
+## [1.9.2.1] - 2026-12-09
+
+### Changed
+
+- **Autosave before a compile saves the project's options too** (*Environment Options | Preferences |
+  Autosave options | Editor files*): besides the modified files it writes the `.dof` and the `.res`
+  of every project whose options, version information or icon changed, and a project group that has
+  a file - so the files on disk agree with what the compile used, also for a build from the command
+  line (`d6build`).
+- **A compile stops when a file cannot be written**: the build would use what is on disk while the
+  editor shows something else. The Messages view says why and nothing is compiled.
+
+*Editor files* is off in a new installation (the settings imported from Delphi 6 keep their own
+value); the page is *Environment Options | Preferences*.
+
+## [1.9.2.0] - 2026-12-09
+
+**Highlight: the AI Assistant, reworked.** A new conversation view, changes allowed right under their
+lines, questions answered with a click, a task list for longer work, a composer for the mode, model and
+effort, and sub-agents that work on tasks at the same time.
+
+### Added
+
+- **Experts**
+  - AI Assistant:
+    - Code blocks show their language, with Copy and Insert at Cursor (the code into the code editor).
+    - Every change the assistant makes shows its lines in the conversation, removed and added, with their counts;
+      a reopened chat shows them too.
+    - Copy, Edit and Retry on your messages, Copy on answers, shown under the pointer.
+    - While the assistant works, a line at the conversation's foot shows what it does, for how long, and that Esc
+      stops it; Continue or Go Ahead follow a turn that needs them.
+    - A new chat suggests commands to begin with and links D6 Studio's repository.
+    - Under the message box: the mode (Agent or Ask), the model and the effort, each a menu, Attach for pictures and
+      files, and Send, which is Stop while the assistant works.
+    - The status line shows the cost last.
+    - Changes are allowed or denied in the conversation, under their lines; text typed before Deny tells the
+      assistant why.
+    - A task list above the message box shows how many steps of longer work are done, and the steps when opened.
+    - Questions: when it needs your choice, the assistant asks in the conversation with answers to click, or Other for
+      an answer of your own.
+    - Sub-agents: the assistant hands up to four independent tasks to assistants that work at the same time, each
+      shown under its call with its steps; their changes are allowed in the conversation as the assistant's. `/agents`
+      and a new chat's *Review the project with sub-agents* ask for them.
+
+### Changed
+
+- **IDE**
+  - Environment Options | Experts: after OK with a changed list of experts, D6 Studio offers to restart, as their
+    changes apply at the next start.
+  - Help | About: the credits thank Synopse's Enhanced Run-Time Library for Delphi 6 (Arnaud Bouchez) and
+    VCLFixPack (Andreas Hausladen).
+- **Code editor**
+  - Minimap: the lines with errors or warnings are marked in their colour, also in Show Entire Code.
+- **Experts**
+  - AI Assistant: the conversation is drawn anew, all in the code editor's font: your messages in boxes, no headings,
+    the reasoning folded into one line, the tools that read folded into one line that opens on each call and its
+    result. The tool bar keeps New Chat, Chats, Changes and Settings, with their captions; Continue and the modes are on the
+    conversation's menu, Fix Compile Errors is a new chat's suggestion and `/fix-errors`. The window first opens
+    larger, so a new chat's welcome shows whole.
+- **RTL/VCL**
+  - [MODERNIZATION.md](source/MODERNIZATION.md) has a Credits section: FastMM4, the Fastcode project, and thanks to
+    Synopse's Enhanced Run-Time Library for Delphi 6 and VCLFixPack, which showed which Delphi 6 bugs to fix.
+
+### Fixed
+
+- **Experts**
+  - AI Assistant and Git: the icons' soft edges are no longer drawn too dark; in RAD Studio's dark theme the icons are
+    IntelliJ's own dark ones, and disabled icons stay readable.
+  - AI Assistant: Settings no longer fails when no provider is set up.
+  - AI Assistant: the list of commands under `/` shows their descriptions in one column, the list of files under `@`
+    their folders.
+  - Git: copied diffs, commit messages and file names keep characters outside the system code page.
+
+## [1.9.1.0] - 2026-12-09
+
+### Fixed
+
+- **Windows 11 components: a `TW11AdaptiveTrigger` deleted in the form designer, or freed in code, read
+  freed memory**: the owner's removal notice reaches `Destroy` again inside `inherited Destroy`, after
+  the states were freed, and the notice read them - an access violation. `Destroy` clears them first.
+  (From d7studio 1.9.1.0.)
+
+## [1.9.0.4] - 2026-12-08
+
+### Fixed
+
+- **Importing Delphi 6's editor colours made a colourless theme**: when Delphi 6's *Editor | Highlight*
+  colours are its own defaults - nothing was set there - importing them made a theme of those defaults,
+  and choosing it left the editor without syntax colours. They are compared with the defaults first:
+  when they are the same, nothing is imported.
+
+## [1.9.0.3] - 2026-12-08
+
+### Fixed
+
+- **Chinese, Japanese and Korean folders**: the modernized `SysUtils` keeps `LeadBytes` empty in UTF-8
+  mode, so `ExtractFileName`, `ExtractFilePath` and every walker of `ByteType` no longer split a CJK path
+  at the wrong byte. Saving a project into such a folder saves it there, and opening one from it works.
+  (1.9.0.2's change covered only the project's name.)
+## [1.9.0.2] - 2026-12-08
+
+### Fixed
+
+- **A new project in a folder whose name is Chinese, Japanese or Korean**: the project's name is taken
+  from the path byte by byte, so `ExtractFileName` (which splits such a string by `ByteType` in UTF-8
+  mode) no longer makes it "The project name must be a valid identifier".
+## [1.9.0.1] - 2026-12-08
+
+### Fixed
+
+- **A newer release is offered at every start until it is installed**: the automatic update check
+  recorded its once-a-day check even when it found one, so a start later the same day did not ask
+  again. The check is left undone while there is something newer to install.
+- **The Samples page's components have their palette icons again**: a design-time package
+  registers a component whose image is in the run-time package it requires (`TCCalendar` and the
+  gauges in `bcbsmp60.bpl`, FastNet's in `nmfast60.bpl`, the ActiveX host's in
+  `bcb2kaxserver60.bpl`). The palette looked for the image in the design package's module alone;
+  it looks in the class's module too.
 
 ## [1.9.0.0] - 2026-12-08
 
@@ -1890,7 +2153,9 @@ The first release.
   - Updates in place, keeping the settings.
   - Installs Microsoft's WinHelp viewer for Delphi 6's help.
 
-[Unreleased]: https://github.com/tony2u/d6studio/compare/v1.9.6.0...HEAD
+[2.1.0.0]: https://github.com/tony2u/d6studio/compare/v2.0.0.0...v2.1.0.0
+[Unreleased]: https://github.com/tony2u/d6studio/compare/v2.0.0.0...HEAD
+[2.0.0.0]: https://github.com/tony2u/d6studio/compare/v1.9.6.0...v2.0.0.0
 [1.9.6.0]: https://github.com/tony2u/d6studio/compare/v1.9.5.5...v1.9.6.0
 [1.9.5.5]: https://github.com/tony2u/d6studio/compare/v1.9.5.4...v1.9.5.5
 [1.9.5.4]: https://github.com/tony2u/d6studio/compare/v1.9.5.3...v1.9.5.4
@@ -1898,16 +2163,23 @@ The first release.
 [1.9.5.2]: https://github.com/tony2u/d6studio/compare/v1.9.5.1...v1.9.5.2
 [1.9.5.1]: https://github.com/tony2u/d6studio/compare/v1.9.5.0...v1.9.5.1
 [1.9.5.0]: https://github.com/tony2u/d6studio/compare/v1.9.4.2...v1.9.5.0
-[1.9.4.2]: https://github.com/tony2u/d6studio/compare/v1.9.4.0...v1.9.4.2
-[1.9.4.0]: https://github.com/tony2u/d6studio/compare/v1.9.0.0...v1.9.4.0
+[1.9.4.2]: https://github.com/tony2u/d6studio/compare/v1.9.4.1...v1.9.4.2
+[1.9.4.1]: https://github.com/tony2u/d6studio/compare/v1.9.4.0...v1.9.4.1
+[1.9.4.0]: https://github.com/tony2u/d6studio/compare/v1.9.3.2...v1.9.4.0
+[1.9.3.2]: https://github.com/tony2u/d6studio/compare/v1.9.3.1...v1.9.3.2
+[1.9.3.1]: https://github.com/tony2u/d6studio/compare/v1.9.3.0...v1.9.3.1
+[1.9.3.0]: https://github.com/tony2u/d6studio/compare/v1.9.2.0...v1.9.3.0
+[1.9.2.0]: https://github.com/tony2u/d6studio/compare/v1.9.1.0...v1.9.2.0
+[1.9.1.0]: https://github.com/tony2u/d6studio/compare/v1.9.0.1...v1.9.1.0
+[1.9.0.1]: https://github.com/tony2u/d6studio/compare/v1.9.0.0...v1.9.0.1
 [1.9.0.0]: https://github.com/tony2u/d6studio/compare/v1.8.1.2...v1.9.0.0
 [1.8.1.2]: https://github.com/tony2u/d6studio/compare/v1.8.1.1...v1.8.1.2
 [1.8.1.1]: https://github.com/tony2u/d6studio/compare/v1.8.1.0...v1.8.1.1
 [1.8.1.0]: https://github.com/tony2u/d6studio/compare/v1.8.0.0...v1.8.1.0
-[1.8.0.0]: https://github.com/tony2u/d6studio/compare/v1.7.1.0...v1.8.0.0
+[1.8.0.0]: https://github.com/tony2u/d6studio/compare/v1.7.1.1...v1.8.0.0
+[1.7.1.1]: https://github.com/tony2u/d6studio/compare/v1.7.1.0...v1.7.1.1
 [1.7.1.0]: https://github.com/tony2u/d6studio/compare/v1.7.0.0...v1.7.1.0
 [1.7.0.0]: https://github.com/tony2u/d6studio/compare/v1.6.6.2...v1.7.0.0
-[1.0.0.0]: https://github.com/iznoguuud/d7studio/releases/tag/v1.0.0.0
 [1.6.6.2]: https://github.com/tony2u/d6studio/compare/v1.6.6.1...v1.6.6.2
 [1.6.6.1]: https://github.com/tony2u/d6studio/compare/v1.6.6.0...v1.6.6.1
 [1.6.6.0]: https://github.com/tony2u/d6studio/compare/v1.6.5.1...v1.6.6.0
@@ -1955,5 +2227,52 @@ The first release.
 [1.0.2.0]: https://github.com/tony2u/d6studio/compare/v1.0.1.1...v1.0.2.0
 [1.0.1.1]: https://github.com/tony2u/d6studio/compare/v1.0.1.0...v1.0.1.1
 [1.0.1.0]: https://github.com/tony2u/d6studio/compare/v1.0.0.0...v1.0.1.0
-
+[1.0.0.0]: https://github.com/tony2u/d6studio/releases/tag/v1.0.0.0
+[1.6.6.2]: https://github.com/tony2u/d6studio/compare/v1.6.6.1...v1.6.6.2
+[1.6.6.1]: https://github.com/tony2u/d6studio/compare/v1.6.6.0...v1.6.6.1
+[1.6.6.0]: https://github.com/tony2u/d6studio/compare/v1.6.5.1...v1.6.6.0
+[1.6.5.1]: https://github.com/tony2u/d6studio/compare/v1.6.5.0...v1.6.5.1
+[1.6.5.0]: https://github.com/tony2u/d6studio/compare/v1.6.4.0...v1.6.5.0
+[1.6.4.0]: https://github.com/tony2u/d6studio/compare/v1.6.3.0...v1.6.4.0
+[1.6.3.0]: https://github.com/tony2u/d6studio/compare/v1.6.2.0...v1.6.3.0
+[1.6.2.0]: https://github.com/tony2u/d6studio/compare/v1.6.1.0...v1.6.2.0
+[1.6.1.0]: https://github.com/tony2u/d6studio/compare/v1.6.0.0...v1.6.1.0
+[1.6.0.0]: https://github.com/tony2u/d6studio/compare/v1.5.0.0...v1.6.0.0
+[1.5.0.0]: https://github.com/tony2u/d6studio/compare/v1.4.0.0...v1.5.0.0
+[1.4.0.0]: https://github.com/tony2u/d6studio/compare/v1.3.0.0...v1.4.0.0
+[1.3.0.0]: https://github.com/tony2u/d6studio/compare/v1.2.1.0...v1.3.0.0
+[1.2.1.0]: https://github.com/tony2u/d6studio/compare/v1.2.0.0...v1.2.1.0
+[1.2.0.0]: https://github.com/tony2u/d6studio/compare/v1.1.1.0...v1.2.0.0
+[1.1.1.0]: https://github.com/tony2u/d6studio/compare/v1.1.0.5...v1.1.1.0
+[1.1.0.5]: https://github.com/tony2u/d6studio/compare/v1.1.0.4...v1.1.0.5
+[1.1.0.4]: https://github.com/tony2u/d6studio/compare/v1.1.0.3...v1.1.0.4
+[1.1.0.3]: https://github.com/tony2u/d6studio/compare/v1.1.0.2...v1.1.0.3
+[1.1.0.2]: https://github.com/tony2u/d6studio/compare/v1.1.0.1...v1.1.0.2
+[1.1.0.1]: https://github.com/tony2u/d6studio/compare/v1.1.0.0...v1.1.0.1
+[1.1.0.0]: https://github.com/tony2u/d6studio/compare/v1.0.9.3...v1.1.0.0
+[1.0.9.3]: https://github.com/tony2u/d6studio/compare/v1.0.9.2...v1.0.9.3
+[1.0.9.2]: https://github.com/tony2u/d6studio/compare/v1.0.9.1...v1.0.9.2
+[1.0.9.1]: https://github.com/tony2u/d6studio/compare/v1.0.9.0...v1.0.9.1
+[1.0.9.0]: https://github.com/tony2u/d6studio/compare/v1.0.8.0...v1.0.9.0
+[1.0.8.0]: https://github.com/tony2u/d6studio/compare/v1.0.7.0...v1.0.8.0
+[1.0.7.0]: https://github.com/tony2u/d6studio/compare/v1.0.6.4...v1.0.7.0
+[1.0.6.4]: https://github.com/tony2u/d6studio/compare/v1.0.6.3...v1.0.6.4
+[1.0.6.3]: https://github.com/tony2u/d6studio/compare/v1.0.6.2...v1.0.6.3
+[1.0.6.2]: https://github.com/tony2u/d6studio/compare/v1.0.6.1...v1.0.6.2
+[1.0.6.1]: https://github.com/tony2u/d6studio/compare/v1.0.6.0...v1.0.6.1
+[1.0.6.0]: https://github.com/tony2u/d6studio/compare/v1.0.5.1...v1.0.6.0
+[1.0.5.1]: https://github.com/tony2u/d6studio/compare/v1.0.5.0...v1.0.5.1
+[1.0.5.0]: https://github.com/tony2u/d6studio/compare/v1.0.4.1...v1.0.5.0
+[1.0.4.1]: https://github.com/tony2u/d6studio/compare/v1.0.4.0...v1.0.4.1
+[1.0.4.0]: https://github.com/tony2u/d6studio/compare/v1.0.3.4...v1.0.4.0
+[1.0.3.4]: https://github.com/tony2u/d6studio/compare/v1.0.3.3...v1.0.3.4
+[1.0.3.3]: https://github.com/tony2u/d6studio/compare/v1.0.3.2...v1.0.3.3
+[1.0.3.2]: https://github.com/tony2u/d6studio/compare/v1.0.3.1...v1.0.3.2
+[1.0.3.1]: https://github.com/tony2u/d6studio/compare/v1.0.3.0...v1.0.3.1
+[1.0.3.0]: https://github.com/tony2u/d6studio/compare/v1.0.2.2...v1.0.3.0
+[1.0.2.2]: https://github.com/tony2u/d6studio/compare/v1.0.2.1...v1.0.2.2
+[1.0.2.1]: https://github.com/tony2u/d6studio/compare/v1.0.2.0...v1.0.2.1
+[1.0.2.0]: https://github.com/tony2u/d6studio/compare/v1.0.1.1...v1.0.2.0
+[1.0.1.1]: https://github.com/tony2u/d6studio/compare/v1.0.1.0...v1.0.1.1
+[1.0.1.0]: https://github.com/tony2u/d6studio/compare/v1.0.0.0...v1.0.1.0
 

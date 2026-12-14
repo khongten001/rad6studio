@@ -7,6 +7,41 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.1.0.0] - 2026-12-14
+
+The shared source tree is D6 Studio 2.1.0.0's (d7studio 2.1.0.0). The Android runtime grew up - a canvas,
+touches and keys, threads, several forms and dialogs, ComCtrls and more controls, sockets, the device's own
+features, the light or dark theme and the App Bundle - and the C++ page builds all of it too; the
+C++Builder packages, libraries and headers are rebuilt from the modernized RTL/VCL that 2.1 ships.
+
+### Added
+
+- **The C++ page builds the 2.1 Android runtime**: ComCtrls, Grids, Buttons, CheckLst, ImgList, AppEvnts,
+  ScktComp, SyncObjs, Clipbrd, ShellAPI, Indy's TCP and UDP clients and servers, and the device's
+  AndroidDevice, AndroidNotify, AndroidLocation, AndroidSensors, AndroidCamera and AndroidNet - a C++
+  program that uses them finds the classes and their units. Their C++ headers are in `Include\Android\`
+  (53 `.hpp`), written by `tools\hppgen` from the runtime's sources; `tests\Run-HppGate.ps1` fails when
+  one is stale.
+- **Nine Android demos**: `demos\android` is now a project group of nine Pascal programs, one feature each,
+  in place of `AndroidDemo`; Setup installs them into C++Builder 6's `Demos\AndroidDemos`.
+- **A form's sets in C++**: a `.dfm`'s `Font.Style`, `Anchors` and `BorderIcons` are written as the value
+  the runtime keeps them in (a bit mask, the elements' bits in Delphi's order), so a C++ form with a bold
+  font or anchors builds and shows as designed instead of failing at `[]`.
+
+### Fixed
+
+- **`Show`, `Hide` and `Visible` of a form, in C++**: the runtime's `TCustomForm` declares them again
+  (the Pascal compiler mangles them `Show$TCustomForm`, `Hide$TCustomForm`, `SetVisible$TCustomForm`), and
+  the C++ front end resolved a call by the plain name to `TControl`'s declaration - which only sets the
+  flag -, so a form made in C++ (a `new TForm`, or a VCL project's `Form1`) attached nothing and the
+  program showed an empty screen. The most-derived declaration is taken, as the Pascal compiler takes it.
+- **The debug key** is `%LOCALAPPDATA%\D6Studio\Android\debug.key`, D6 Studio 2.1's: the Delphi page,
+  the C++ page and `d6build`/`cb6build` sign with one key, and the key of 2.0.0.0 (in
+  `%LOCALAPPDATA%\D6Studio\android-debug.key`, or in the settings folder) moves there the first time.
+- The C++ DFM writer skips the properties the runtime reads from the form itself, as 2.1's form text
+  writes them (`Position`, `PixelsPerInch`, `TextHeight`, `AutoScroll`, `State` ...), so a designer's
+  form loads in a C++ program as it does in a Pascal one.
+
 ## [2.0.0.0] - 2026-12-14
 
 The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). **2.0.0.0 is the family's version number

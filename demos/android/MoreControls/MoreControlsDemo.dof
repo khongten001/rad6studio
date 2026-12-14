@@ -1,0 +1,9 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.morecontrols
+Label=More Controls Demo
+
+[FileVersion]
+Version=6.0
