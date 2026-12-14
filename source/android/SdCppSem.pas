@@ -999,7 +999,11 @@ end;
 procedure TSdCppSem.CollectGlobal(Node: TSdAstNode);
 var
   Sym: TSdSym;
+  I: Integer;
 begin
+  { an extern declaration and the definition (a merged translation unit) name one global: the first collected wins }
+  for I := 0 to FGlobals.Count - 1 do
+    if SameText(TSdSym(FGlobals[I]).Name, Node.Text) then Exit;
   Sym := TSdSym.Create(skStaticField, Node.Text, TypeDescOf(Node.StrValue));
   Sym.Owner := UnitClassDesc;
   Sym.Slot := FGlobals.Count;

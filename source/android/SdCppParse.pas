@@ -294,6 +294,14 @@ var
 begin
   Result := nil;
   T := Cur;
+  { a C++Builder module registration call at file scope: USEFORM("Unit1.cpp", Form1); USERES("Proj.res"); - bcc
+    keywords, not C++ }
+  if (Cur.Kind = tkIdent) and (SameText(Cur.Text, 'USEFORM') or SameText(Cur.Text, 'USERES')) and
+     (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = '(') then
+  begin
+    SkipToSemicolon;
+    Exit;
+  end;
   if IsKw('namespace') then begin Result := ParseNamespace; Exit; end;
   if IsKw('class') or IsKw('struct') or IsKw('union') then begin Result := ParseClass; Exit; end;
   if IsKw('enum') then begin Result := ParseEnum; Exit; end;
@@ -309,9 +317,12 @@ begin
     Result := nil;
     Exit;
   end;
-  if IsKw('extern') and ((PeekTok(1).Kind = tkString)) then
+  if IsKw('extern') then
   begin
-    Take; Take; { extern "C" - treated as a plain declaration }
+    Take;
+    if Cur.Kind = tkString then Take; { extern "C" }
+    { the declaration it introduces follows: a prototype, or a global's extern declaration whose definition is
+      elsewhere (a merged translation unit) - a plain declaration }
   end;
   Result := ParseFunctionOrVar;
 end;

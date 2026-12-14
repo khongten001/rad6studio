@@ -1041,6 +1041,14 @@ begin
   try
     PP.Define('ANDROID', '1');
     PP.Define('__ANDROID__', '1');
+    { a C++Builder VCL program shell's words, so a Project1.cpp/Unit1.h written as C++Builder's templates parse:
+      WinMain's WINAPI/HINSTANCE/LPSTR (Android has no Windows handle type) and the PACKAGE export macro. WINAPI on
+      WinMain (the only place the template uses it) is int __stdcall, which the parser's return type + skipped
+      calling convention take }
+    PP.Define('WINAPI', 'int __stdcall');
+    PP.Define('PACKAGE', '');
+    PP.Define('HINSTANCE', 'int');
+    PP.Define('LPSTR', 'char*');
     if not PP.Process(Source, FileName, Toks) then
     begin
       for I := 0 to PP.Errors.Count - 1 do Errors.Add(PP.Errors[I]);
