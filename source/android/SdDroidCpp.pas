@@ -36,6 +36,7 @@ type
     function LowerExpr(Node: TSdAstNode): TSdIrNode;
     function MakeDtorCall(Local: TSdSym): TSdIrNode;   // 'Local.$dtor()' as a statement
     function LowerMethodPtr(const Name: string): TSdIrNode;   // a member function of the form as a TMethod, or nil
+    function LowerCreateForm(Node: TSdAstNode): TSdIrNode;   // Application->CreateForm(__classid(T), &Y) as the main form
     function FindScope(const Name: string): TSdSym;
     procedure DeclareLocal(Sym: TSdSym);
     function StripMember(const Text: string): string;
@@ -300,16 +301,93 @@ begin
   FCurOwner := '';
 end;
 
+{ Application->CreateForm(__classid(TForm1), &Form1) as the VCL main form: make the form and show it - the same
+  result the RTL's Application.CreateForm gives for the first form, but directly, because the RTL makes it through
+  Java reflection (a no-arg constructor), which a C++ class is not shaped for }
+function TSdCppCompile.LowerCreateForm(Node: TSdAstNode): TSdIrNode;
+var
+  Args, ClassNode, VarNode: TSdAstNode;
+  Cls: TSdCppClass;
+  VarSym: TSdSym;
+  Assign, NewN, CastN, Zero, Recv, ShowCall, Stmt: TSdIrNode;
+  ClassName, VarName: string;
+begin
+  Result := nil;
+  Args := nil;
+  if Node.Count > 1 then Args := Node.Kid(1);
+  ClassNode := nil; VarNode := nil;
+  if (Args <> nil) and (Args.Count > 0) then ClassNode := Args.Kid(0);
+  if (Args <> nil) and (Args.Count > 1) then VarNode := Args.Kid(1);
+  ClassName := '';
+  if (ClassNode <> nil) and (ClassNode.Kind = aIdent) and (ClassNode.StrValue = '__classid') then
+    ClassName := ClassNode.Text;
+  VarName := '';
+  if (VarNode <> nil) and (VarNode.Kind = aUnary) and (VarNode.Text = '&') and (VarNode.Kid(0) <> nil) and
+     (VarNode.Kid(0).Kind = aIdent) then VarName := VarNode.Kid(0).Text
+  else if (VarNode <> nil) and (VarNode.Kind = aIdent) then VarName := VarNode.Text;
+  Cls := FSem.FindClass(ClassName);
+  VarSym := FSem.FindGlobal(VarName);
+  if (Cls = nil) or (VarSym = nil) then
+  begin
+    Error('Application->CreateForm needs __classid(<a form class>) and &<its global>', Node);
+    Result := TSdIrNode.Create(ikBlock);
+    Exit;
+  end;
+  Result := TSdIrNode.Create(ikBlock);
+  Result.Line := Node.Line; Result.Col := Node.Col;
+  { Y = new T((TComponent *)0) }
+  Assign := TSdIrNode.Create(ikAssign);
+  Assign.Text := '=';
+  Assign.Line := Node.Line; Assign.Col := Node.Col;
+  Recv := TSdIrNode.Create(ikIdent);
+  Recv.Text := VarName; Recv.Sym := VarSym; Recv.Desc := VarSym.Desc;
+  NewN := TSdIrNode.Create(ikNew);
+  NewN.Text := ClassName; NewN.Desc := Cls.Sym.Desc; NewN.Sym := Cls.Sym;
+  CastN := TSdIrNode.Create(ikCast); CastN.Desc := TypeDesc('TComponent *');
+  Zero := TSdIrNode.Create(ikConstInt); Zero.IntValue := 0; Zero.Desc := 'I';
+  CastN.AddNode(Zero);
+  NewN.AddNode(CastN);
+  Assign.AddNode(Recv); Assign.AddNode(NewN);
+  Result.AddNode(Assign);
+  { Y->Show() }
+  ShowCall := TSdIrNode.Create(ikCallExpr);
+  ShowCall.Text := 'Show';
+  Recv := TSdIrNode.Create(ikIdent);
+  Recv.Text := VarName; Recv.Sym := VarSym; Recv.Desc := VarSym.Desc;
+  ShowCall.AddNode(Recv);
+  ShowCall.Sym := FSem.FindExternalMethod(VarSym.Desc, 'Show', 0);
+  if ShowCall.Sym = nil then ShowCall.Sym := FSem.FindMethodByName('Show');
+  if ShowCall.Sym = nil then
+    Error('the form class has no Show method', Node)
+  else
+    ShowCall.Desc := ShowCall.Sym.Desc;
+  Stmt := TSdIrNode.Create(ikExprStmt);
+  Stmt.AddNode(ShowCall);
+  Result.AddNode(Stmt);
+end;
+
 procedure TSdCppCompile.LowerUnit;
 var
-  I, J, BaseCount: Integer;
+  I, J, K, BaseCount: Integer;
   N, M: TSdAstNode;
+  HasBody: Boolean;
 begin
   for I := 0 to FRoot.Count - 1 do
   begin
     N := FRoot.Kid(I);
     if N.Kind = aFunc then
-      LowerFunction(N, '')
+    begin
+      { an out-of-class definition TForm1::Button1Click: lowered as that class's method }
+      if N.OwnerName <> '' then
+      begin
+        if FSem.FindClass(N.OwnerName) <> nil then
+          LowerFunction(N, FSem.FindClass(N.OwnerName).Sym.Desc)
+        else
+          Error('an out-of-class definition of an unknown class: ' + N.OwnerName, N);
+      end
+      else
+        LowerFunction(N, '');
+    end
     else if N.Kind = aClass then
     begin
       { only single inheritance is lowered (the classes have one base descriptor): a second base would be silently
@@ -323,7 +401,15 @@ begin
       begin
         M := N.Kid(J);
         if (M.Kind = aFunc) then
-          LowerFunction(M, FSem.FindClass(N.Text).Sym.Desc);
+        begin
+          { a member with a body (an inline definition) is lowered here; a prototype in the class (the .h) is not -
+            its body is the .cpp's out-of-class definition, lowered above }
+          HasBody := False;
+          for K := 0 to M.Count - 1 do
+            if M.Kid(K).Kind = aBlock then HasBody := True;
+          if HasBody then
+            LowerFunction(M, FSem.FindClass(N.Text).Sym.Desc);
+        end;
       end;
     end;
   end;
@@ -398,6 +484,7 @@ var
   CatchBlk, Inner: TSdIrNode;
   CatchSym: TSdSym;
   AssignExpr: TSdAstNode;
+  ExprNode: TSdAstNode;
   Recv, Fld, MP, Idx: TSdIrNode;
   Name, DeclOwner, Jvm, Sig, GJ, GP, PJ, PP: string;
   I: Integer;
@@ -409,6 +496,32 @@ var
 begin
   Result := nil;
   if Node = nil then Exit;
+  { a C++Builder VCL program's Application calls: Initialize/Run do nothing on Android (the Activity drives the
+    program); CreateForm is the main form made and shown directly - not through the RTL's Java-reflection
+    CreateForm, which a C++ class is not shaped for }
+  if Node.Kind = aExprStmt then
+  begin
+    ExprNode := Node.Kid(0);
+    if (ExprNode <> nil) and (ExprNode.Kind = aCall) and (ExprNode.Kid(0) <> nil) and
+       (ExprNode.Kid(0).Kind = aMember) and (ExprNode.Kid(0).Kid(0) <> nil) and
+       (ExprNode.Kid(0).Kid(0).Kind = aIdent) and
+       SameText(ExprNode.Kid(0).Kid(0).Text, 'Application') then
+    begin
+      Name := StripMember(ExprNode.Kid(0).Text);
+      if SameText(Name, 'Initialize') or SameText(Name, 'Run') or SameText(Name, 'ProcessMessages') or
+         SameText(Name, 'Terminate') then
+      begin
+        Result := TSdIrNode.Create(ikBlock);
+        Result.Line := Node.Line; Result.Col := Node.Col;
+        Exit;
+      end;
+      if SameText(Name, 'CreateForm') then
+      begin
+        Result := LowerCreateForm(ExprNode);
+        Exit;
+      end;
+    end;
+  end;
   case Node.Kind of
     aEmpty: begin Result := nil; Exit; end;
     aBlock: begin Result := LowerBlock(Node); Exit; end;

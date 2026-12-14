@@ -986,7 +986,26 @@ end;
 procedure TSdCppSem.CollectFunc(Node: TSdAstNode);
 var
   Sym: TSdSym;
+  C: TSdCppClass;
 begin
+  if Node.OwnerName <> '' then
+  begin
+    { an out-of-class definition (TForm1::TForm1, TForm1::Button1Click): its method symbol is the header class
+      declaration's; the definition's body is lowered onto it (LowerUnit). Add the method only if the class has no
+      declaration of it, so a single .h/.cpp pair names each method once. }
+    C := FindClass(Node.OwnerName);
+    if (C <> nil) and (C.FindMethod(Node.Text) = nil) then
+    begin
+      Sym := TSdSym.Create(skMethod, Node.Text, TypeDescOf(Node.StrValue));
+      if Sym.Desc = '' then Sym.Desc := 'V';
+      Sym.Owner := C.Sym.Desc;
+      Sym.IsStatic := False;
+      if SameText(Node.Text, C.Sym.Name) then Sym.JvmName := '<init>' else Sym.JvmName := Node.Text;
+      Sym.Slot := -1;
+      C.Methods.Add(Sym);
+    end;
+    Exit;
+  end;
   Sym := TSdSym.Create(skMethod, Node.Text, TypeDescOf(Node.StrValue));
   if Sym.Desc = '' then Sym.Desc := 'V';
   Sym.Owner := UnitClassDesc;

@@ -40,6 +40,7 @@ type
     IntValue: Int64;    // aInt / aBool
     FloatValue: Extended; // aFloat
     StrValue: string;   // a declaration's type text, or a literal's value
+    OwnerName: string;  // an out-of-class definition's class ('TForm1::Button1Click'); '' otherwise
     constructor Create(AKind: TSdAstKind; const AText: string; ALine, ACol: Integer);
     destructor Destroy; override;
     function Add(AKind: TSdAstKind; const AText: string; ALine, ACol: Integer): TSdAstNode;
@@ -426,11 +427,12 @@ begin
   begin
     Name := Cur.Text;
     Take;
-    { a qualified name a::b::c - keep the last as the name, drop the rest from the AST for now }
+    { a qualified name Owner::Name (an out-of-class definition): kept whole here; ParseFunctionOrVar moves the owner
+      into OwnerName and leaves the method's own name }
     while IsOp('::') and (PeekTok(1).Kind = tkIdent) do
     begin
       Take;
-      Name := Cur.Text;
+      Name := Name + '::' + Cur.Text;
       Take;
     end;
     Result := True;
@@ -491,6 +493,8 @@ function TSdCppParser.ParseFunctionOrVar: TSdAstNode;
 var
   Specs: string;
   Name: string;
+  OwnerNm: string;
+  P: Integer;
   HasName: Boolean;
   T: TSdCppToken;
   IsFunc: Boolean;
@@ -508,7 +512,17 @@ begin
   IsFunc := IsOp('(');
   if IsFunc then
   begin
+    { an out-of-class definition TForm1::Button1Click: OwnerName = the class, Name = the method }
+    OwnerNm := '';
+    P := Pos('::', Name);
+    while P > 0 do
+    begin
+      OwnerNm := Copy(Name, 1, P - 1);
+      Delete(Name, 1, P + 1);
+      P := Pos('::', Name);
+    end;
     Result := TSdAstNode.Create(aFunc, Name, T.Line, T.Col);
+    Result.OwnerName := OwnerNm;
     Result.StrValue := Specs;   // the return type
     Result.AddNode(ParseParams);
     if IsKw('const') then begin Take; Result.IntValue := Result.IntValue or 1; end; { a const member function }
@@ -1327,6 +1341,25 @@ begin
     Result := TSdAstNode.Create(aDelete, '', T.Line, T.Col);
     if IsOp('[') then Take;
     Result.AddNode(ParseUnary);
+    Exit;
+  end;
+  if IsKw('__classid') then
+  begin
+    { __classid(TForm1): a class reference - carried as an aIdent of the class name marked by StrValue, for
+      Application->CreateForm to lower (the class literal is not a general metaclass value here) }
+    Take;
+    Result := TSdAstNode.Create(aIdent, '', T.Line, T.Col);
+    Result.StrValue := '__classid';
+    if IsOp('(') then
+    begin
+      Take;
+      while (Cur.Kind in [tkIdent, tkKeyword]) or IsOp('::') do
+      begin
+        if IsOp('::') then Take
+        else begin Result.Text := Cur.Text; Take; end;
+      end;
+      ExpectOp(')');
+    end;
     Exit;
   end;
   if IsKw('this') then begin Take; Result := TSdAstNode.Create(aThis, 'this', T.Line, T.Col); Exit; end;
