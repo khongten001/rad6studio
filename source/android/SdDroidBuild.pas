@@ -439,11 +439,14 @@ begin
   Ldr := DfmLoaderTextCpp(UnitDfm, nil, FormClass, Err);
   if Err <> '' then begin ErrorText := Err; Exit; end;
   { one translation unit: the class (Unit1.h), its implementation (Unit1.cpp), the generated _DfmLoad, the project
-    source (WinMain), and the entry the Activity calls. The unit's own #include "Unit1.h" resolves (the file is beside
-    the project) and the include guard skips it - the class is already at the top. Passed a full path so #include
-    resolves. }
-  Source := UnitH + #13#10 + UnitCpp + #13#10 + Ldr + #13#10 + ProjSrc + #13#10 +
-    'int main() { return WinMain(0, 0, 0, 0); }'#13#10;
+    source (its entry main(), or C++Builder's WinMain), and the entry the Activity calls. The unit's own
+    #include "Unit1.h" resolves (the file is beside the project) and the include guard skips it - the class is already
+    at the top. Passed a full path so #include resolves. }
+  Source := UnitH + #13#10 + UnitCpp + #13#10 + Ldr + #13#10 + ProjSrc + #13#10;
+  { the Activity calls main()I: a project source written with C++Builder's WINAPI WinMain is bridged; a project source
+    that already has main() (Application->Initialize/CreateForm/Run in it) needs none }
+  if (Pos('WinMain', ProjSrc) > 0) and (Pos('int main', ProjSrc) = 0) then
+    Source := Source + 'int main() { return WinMain(0, 0, 0, 0); }'#13#10;
   DroidDefaults(O);
   O.Package := Package;
   O.OutApk := OutApk;
