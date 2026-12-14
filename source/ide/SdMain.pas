@@ -7346,7 +7346,7 @@ var
   begin
     Dfm := A1; Apk := A2; Pkg := 'org.rad6studio.cpprun';
     if (Dfm = '') or (Apk = '') then begin FTestResult := 5; Exit; end;
-    if not BuildCppFormFromDfm(Dfm, Apk, AndroidRtlDir, SettingsDir + 'android-debug.key', Pkg, BuildErr) then
+    if not BuildCppFormFromDfm(Dfm, Apk, AndroidRtlDir, AndroidDebugKeyFile, Pkg, BuildErr) then
     begin FTestResult := 5; Exit; end;
     Adb := AdbExe;
     if Adb = '' then begin FTestResult := 6; Exit; end;
@@ -7414,7 +7414,7 @@ var
     O.Package := 'org.rad6studio.androidcppdemo';
     O.OutApk := Apk;
     O.RtlDir := AndroidRtlDir;
-    O.DebugKey := SettingsDir + 'android-debug.key';
+    O.DebugKey := AndroidDebugKeyFile;
     O.AppLabel := ChangeFileExt(ExtractFileName(Src), '');
     O.Debuggable := True;
     R := CppMixedBuild(O, CppText, ExtractFileName(Src), 'Forms, StdCtrls', D, A);
@@ -7777,14 +7777,14 @@ begin
   end
   else if Verb = 'cppformapp' then // cppformapp <dfm> <apk>: build a C++ Android form from its .dfm (the C++ front end:
   begin // SdCppFormProjectSource then SdDroidBuild.CppMixedBuild, signed by D6 Studio's debug key)
-    if not BuildCppFormFromDfm(A1, A2, AndroidRtlDir, SettingsDir + 'android-debug.key',
+    if not BuildCppFormFromDfm(A1, A2, AndroidRtlDir, AndroidDebugKeyFile,
       'org.rad6studio.cppform', BuildErr) then
       FTestResult := 5;
   end
   else if Verb = 'cppvclapp' then // cppvclapp <bpr> <apk>: build a C++Builder VCL Android project (its main .cpp + the
   begin // form unit its USEFORM names) into <apk>
     if not BuildCppVclProject(ChangeFileExt(ExpandFileName(A1), '.cpp'), A2, AndroidRtlDir,
-      SettingsDir + 'android-debug.key', 'org.rad6studio.cppvcl', BuildErr) then
+      AndroidDebugKeyFile, 'org.rad6studio.cppvcl', BuildErr) then
       FTestResult := 5;
   end
   else if Verb = 'cppandroidrun' then // cppandroidrun <dfm> <apk>: build, install and start a C++ Android app (an
@@ -16804,7 +16804,7 @@ begin
       end;
       Fp := FindPage(MainCpp);
       if (Fp <> nil) and Fp.SourceModified then WriteFileU(MainCpp, Fp.Editor.FileBytes);
-      if BuildCppVclProject(MainCpp, P.ExeName, AndroidRtlDir, SettingsDir + 'android-debug.key',
+      if BuildCppVclProject(MainCpp, P.ExeName, AndroidRtlDir, AndroidDebugKeyFile,
         AndroidPackage(P), Err) then
       begin
         AddMessage('Built ' + ExtractFileName(P.ExeName), nil);
@@ -16836,7 +16836,7 @@ begin
     end;
     if not FileExists(Dfm) then
       AddMessage('[Fatal Error] a C++ Android project needs its form ' + ExtractFileName(Dfm) + ' beside the project', nil)
-    else if BuildCppFormFromDfm(Dfm, P.ExeName, AndroidRtlDir, SettingsDir + 'android-debug.key',
+    else if BuildCppFormFromDfm(Dfm, P.ExeName, AndroidRtlDir, AndroidDebugKeyFile,
       AndroidPackage(P), Err) then
     begin
       AddMessage('Built ' + ExtractFileName(P.ExeName), nil);

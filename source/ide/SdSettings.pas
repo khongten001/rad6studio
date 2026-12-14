@@ -94,6 +94,12 @@ procedure WriteSystemIniFile(Ini: TMemIniFile);
 function SettingsDir: string;
 { the crash log, error.log in SettingsDir: SdCrashLog's entries, which bugreport.exe reads }
 function ErrorLogFile: string;
+{ the debug key D6 Studio signs the Android packages it builds with (SdDroidBuild's DebugKey): one for
+  the user (android-debug.key in %LOCALAPPDATA%\D6Studio), as Android's debug.keystore is one for the
+  user - a device refuses a package another key signed over the app installed on it
+  (INSTALL_FAILED_UPDATE_INCOMPATIBLE), so every copy of D6 Studio must sign with the same one. A copy's
+  own android-debug.key of before, in SettingsDir, is copied there while it is not made yet. }
+function AndroidDebugKeyFile: string;
 { D6 Studio's own registry key of before (HKEY_CURRENT_USER, no leading backslash): Software\D6Studio,
   for the test instance (D6S_HOME) Software\D6Studio\Test - the experts' and Borland's design-time
   windows' settings were kept there; they are Delphi 6's key's now (SdDelphiDir.DelphiRegKey), and
@@ -447,6 +453,31 @@ end;
 function ErrorLogFile: string;
 begin
   Result := SettingsDir + 'error.log';
+end;
+
+{ one key for the user: a copy of D6 Studio installed in another folder (or before, in ANOTHER one)
+  signs its packages with the same key, so they install over the app the other one built and keep its
+  data - the device refuses another key's package (INSTALL_FAILED_UPDATE_INCOMPATIBLE) }
+function AndroidDebugKeyFile: string;
+var
+  D, Old: string;
+begin
+  D := GetEnvironmentVariable('LOCALAPPDATA');
+  if D = '' then
+  begin
+    { no %LOCALAPPDATA%: as it was, a key per copy of D6 Studio }
+    Result := SettingsDir + 'android-debug.key';
+    Exit;
+  end;
+  Result := IncludeTrailingPathDelimiter(D) + 'D6Studio\android-debug.key';
+  Old := SettingsDir + 'android-debug.key';
+  { the copy's key of before (if that one is the first made): kept, its packages install over the ones
+    it built; the copy there is what D6 Studio made - a debug key, no secret }
+  if not FileExists(Result) and FileExists(Old) then
+  begin
+    ForceDirectories(ExtractFilePath(Result));
+    WriteFileU(Result, ReadFileU(Old));
+  end;
 end;
 
 { SdDiag.ReportCaughtError's entries of error.log: an exception with the stack where it was raised, a text

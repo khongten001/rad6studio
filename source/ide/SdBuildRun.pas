@@ -1315,7 +1315,7 @@ begin
   finally
     Icon.Free;
   end;
-  O.DebugKey := SettingsDir + 'android-debug.key';
+  O.DebugKey := AndroidDebugKeyFile;
   if Check then O.Keystore := '';
   if O.Keystore <> '' then
   begin
