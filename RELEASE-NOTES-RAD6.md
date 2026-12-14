@@ -7,6 +7,35 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [1.9.8.0] - 2026-12-14
+
+The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). On the 1.9.7.x line still: the C++
+page's Android support is being completed before 2.0.0.0 promises it.
+
+### Changed
+
+- **A new C++ Android project is a C++Builder VCL project**: *File | New | C++ Android Application*
+  writes `<Proj>.bpr`, `<Proj>.cpp` (`int main()` with `Application->Initialize()`,
+  `Application->CreateForm(__classid(TForm1), &Form1)` and `Application->Run()`) and the form unit
+  `Unit1.h`/`Unit1.cpp`/`Unit1.dfm`. The form designer edits `Unit1` - a control dropped is a field in
+  `Unit1.h` and an object in `Unit1.dfm`, and a double click writes its handler into `Unit1.h` and
+  `Unit1.cpp` -, and *Run* builds the project from its files (the unsaved form and code included),
+  installs the package and starts it.
+- **The Android C++ front end compiles that VCL source as written**: a quoted `#include` is followed,
+  `WINAPI`/`PACKAGE`/`HINSTANCE`/`LPSTR` and `USEFORM`/`USERES` are taken, `extern PACKAGE` globals and
+  `__classid(T)` are understood, and `Application->Initialize/CreateForm/Run` become the program's
+  bootstrap on Android (the Activity calls `main()`). Out-of-class `TForm1::...` definitions attach to
+  their class.
+
+### Fixed
+
+- **One Android debug key per user**, `android-debug.key` in `%LOCALAPPDATA%\D6Studio` (as Android's
+  `debug.keystore` is one per user): a package built by a RAD Studio installed in another folder, or by
+  an earlier one, installs over the app on the device instead of failing with
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; a copy's own key of before is taken over.
+- A pure-virtual method (`virtual int area() = 0;`) is kept when the class's other members are
+  prototypes, so the C++ demo's `LShape::area` resolves again.
+
 ## [1.9.7.0] - 2026-12-14
 
 The shared source tree is D6 Studio 1.9.6.0's (d7studio 2.0.0.0). This is the version where the
