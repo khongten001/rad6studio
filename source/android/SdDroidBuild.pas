@@ -59,6 +59,11 @@ function CppMixedBuild(const O: TDroidBuildOptions; const CppSource, CppFileName
 { a C++ Android form project built from its .dfm in one call: the form's C++ source from SdCppFormProjectSource, then
   CppMixedBuild (Package, OutApk, RtlDir, DebugKey and the default Android options). ErrorText says why when False. }
 function BuildCppFormFromDfm(const DfmFile, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
+{ a C++Builder VCL project built: its main .cpp (WinMain with Application->Initialize/CreateForm/Run), the form unit
+  its USEFORM names (Unit1.h class, Unit1.cpp implementation, Unit1.dfm), the form's _DfmLoad generated from the .dfm,
+  all one translation unit, and the entry the Activity calls (main -> WinMain). The unit's .h declares the components
+  and _DfmLoad (the designer's), so the files are compiled as written. }
+function BuildCppVclProject(const ProjCpp, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
 { Android's adb.exe: on the PATH, else in the Android SDK's platform-tools of the user's local data ('' none) }
 function AdbExe: string;
 { the commands that install Apk on the device adb reaches, replacing the package, and start its activity - the running
@@ -376,6 +381,77 @@ begin
   O.Debuggable := True;
   { the whole runtime, so the code a form holds finds its units (ShowMessage is in Dialogs, TLabel in StdCtrls, ...) }
   R := CppMixedBuild(O, CppSrc, ChangeFileExt(ExtractFileName(DfmFile), '.cpp'),
+    'System, SysUtils, Types, Classes, Contnrs, Math, StrUtils, DateUtils, IniFiles, Graphics, Controls, StdCtrls, ' +
+    'ExtCtrls, Menus, Forms, Dialogs', DexSize, ApkSize);
+  Result := R.Ok;
+  if not R.Ok then ErrorText := R.ErrorText;
+end;
+
+{ a C++Builder VCL project built as one translation unit from its files }
+function BuildCppVclProject(const ProjCpp, OutApk, RtlDir, DebugKey, Package: string; out ErrorText: string): Boolean;
+var
+  Dir, ProjSrc, UnitBase, UnitH, UnitCpp, UnitDfm, Ldr, FormClass, Source, Err: string;
+  O: TDroidBuildOptions;
+  R: TDroidBuildResult;
+  DexSize, ApkSize: Integer;
+
+  function ReadText(const Path: string): string;
+  begin
+    if FileExistsU(Path) then Result := ReadFileU(Path) else Result := '';
+  end;
+  { the form unit's .cpp name USEFORM("Unit1.cpp", Form1) gives (without .cpp) }
+  function FindUseForm(const S: string; out Base: string): Boolean;
+  var
+    Q, E: Integer;
+    Nm: string;
+  begin
+    Result := False;
+    Base := '';
+    Q := Pos('USEFORM("', S);
+    if Q = 0 then Exit;
+    Inc(Q, Length('USEFORM("'));
+    E := Q;
+    while (E <= Length(S)) and (S[E] <> '"') do Inc(E);
+    Nm := Copy(S, Q, E - Q);
+    if (Length(Nm) > 4) and SameText(Copy(Nm, Length(Nm) - 3, 4), '.cpp') then
+      Nm := Copy(Nm, 1, Length(Nm) - 4);
+    Base := Nm;
+    Result := Nm <> '';
+  end;
+
+begin
+  Result := False;
+  ErrorText := '';
+  Dir := IncludeTrailingPathDelimiter(ExtractFilePath(ExpandFileName(ProjCpp)));
+  ProjSrc := ReadText(ProjCpp);
+  if ProjSrc = '' then begin ErrorText := 'No project source: ' + ProjCpp; Exit; end;
+  if not FindUseForm(ProjSrc, UnitBase) then UnitBase := 'Unit1';
+  UnitH := ReadText(Dir + UnitBase + '.h');
+  UnitCpp := ReadText(Dir + UnitBase + '.cpp');
+  UnitDfm := ReadText(Dir + UnitBase + '.dfm');
+  if (UnitH = '') or (UnitCpp = '') or (UnitDfm = '') then
+  begin
+    ErrorText := 'A VCL C++ Android project needs ' + UnitBase + '.h, ' + UnitBase + '.cpp and ' + UnitBase +
+      '.dfm beside ' + ExtractFileName(ProjCpp);
+    Exit;
+  end;
+  { the form's components made, from the .dfm, as the unit class's _DfmLoad (the compiler writes it for a .pas form) }
+  Ldr := DfmLoaderTextCpp(UnitDfm, nil, FormClass, Err);
+  if Err <> '' then begin ErrorText := Err; Exit; end;
+  { one translation unit: the class (Unit1.h), its implementation (Unit1.cpp), the generated _DfmLoad, the project
+    source (WinMain), and the entry the Activity calls. The unit's own #include "Unit1.h" resolves (the file is beside
+    the project) and the include guard skips it - the class is already at the top. Passed a full path so #include
+    resolves. }
+  Source := UnitH + #13#10 + UnitCpp + #13#10 + Ldr + #13#10 + ProjSrc + #13#10 +
+    'int main() { return WinMain(0, 0, 0, 0); }'#13#10;
+  DroidDefaults(O);
+  O.Package := Package;
+  O.OutApk := OutApk;
+  O.RtlDir := RtlDir;
+  O.DebugKey := DebugKey;
+  O.AppLabel := FormClass;
+  O.Debuggable := True;
+  R := CppMixedBuild(O, Source, ExpandFileName(ProjCpp),
     'System, SysUtils, Types, Classes, Contnrs, Math, StrUtils, DateUtils, IniFiles, Graphics, Controls, StdCtrls, ' +
     'ExtCtrls, Menus, Forms, Dialogs', DexSize, ApkSize);
   Result := R.Ok;
