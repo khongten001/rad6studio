@@ -382,6 +382,14 @@ Uninstalling takes the packages and library paths out again.
   files beside the `.dfm`.
 - **C++ debugging** - breakpoints, stepping, Local Variables, Call Stack and Program Reset, reading
   the TD32 debug information C++Builder 6 writes.
+- **Android programs** - a project can target Android and is built to a signed `.apk`, installed and
+  started on a device and debugged over JDWP, by RAD Studio's own compiler, packager and debugger -
+  no Android SDK or NDK. The Delphi page builds Android programs from Pascal; the C++ page builds
+  them from C++Builder 6's C++ with its own C++ front end, which stops - at the place, with the
+  reason - at what the runtime does not have (`asm`, exports, the Windows API, templates, multiple
+  inheritance, a class passed by value). *File | New | Other... | C++ Android Application* writes a
+  C++Builder VCL project whose `main()` starts the form `Unit1`; the form designer and the palette
+  work on it as on a Win32 form. A C++ program can also build its UI in code (`Demos\AndroidDemoCpp`).
 - **The RAD Studio IDE** - docked and tabbed views, the Scintilla code editor with code insight,
   Error Insight, quick fixes, refactorings, Find and Replace in Forms, Structural Search and Replace,
   history, code metrics, diagrams, light and dark themes, and the familiar Delphi 6/C++Builder layout.

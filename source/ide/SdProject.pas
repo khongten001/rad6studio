@@ -4757,7 +4757,18 @@ end;
 
 function AndroidRtlDir: string;
 begin
+  { an explicit one (the tests, a tree laid out differently) }
+  Result := GetEnvironmentVariable('D6S_ANDROID_RTL');
+  if (Result <> '') and DirectoryExists(Result) then
+  begin
+    Result := IncludeTrailingPathDelimiter(ExpandFileName(Result));
+    Exit;
+  end;
+  { beside the IDE (Setup installs Source\Android there), the sources of a development build (work\p2\ide ->
+    <repo>\source\android\rtl), and Delphi's own folder }
   Result := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\source\android\rtl');
+  if not DirectoryExists(Result) then
+    Result := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\..\..\source\android\rtl');
   if not DirectoryExists(Result) then
     Result := IncludeTrailingPathDelimiter(DelphiRoot) + 'Source\Android';
   if not DirectoryExists(Result) then Result := '';

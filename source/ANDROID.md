@@ -191,9 +191,15 @@ source, lowers it onto the same runtime the Pascal side uses, and puts it in the
 Pascal units can even share one package. This is a first version: it takes a subset of C++Builder 6's C++ (below), and
 what it does not take it stops at with the reason, at its place.
 
-*File ▸ New ▸ Other... ▸ C++ Android Application* writes a project whose form is designed as any Android form and
-whose program is C++ that loads the form (`_DfmLoad`) and shows it. *Run*, *Compile* and *Build* work as for a Pascal
-program, and *Run* stops at your C++ breakpoints under the debugger.
+*File ▸ New ▸ Other... ▸ C++ Android Application* writes a C++Builder VCL project, as a Win32 one is: the project
+source `<project>.cpp` is `int main()` with `Application->Initialize()`,
+`Application->CreateForm(__classid(TForm1), &Form1)` and `Application->Run()` (`USEFORM("Unit1.cpp", Form1)` names the
+form unit), and the form is the unit `Unit1.h` / `Unit1.cpp` / `Unit1.dfm`, at a phone's design size (360 x 640, no
+AutoScroll). The form designer edits `Unit1`: a control dropped is a field in `Unit1.h` and an object in `Unit1.dfm`,
+and a double click writes its handler into `Unit1.h` and `Unit1.cpp`. *Run*, *Compile* and *Build* work as for a Pascal
+program - the build reads the project's files, the unsaved form and code included -, and *Run* stops at your C++
+breakpoints under the debugger. A C++ program can also be a hand-written source whose `main()` builds its UI in code;
+`Demos\AndroidDemoCpp` is one.
 
 ### The C++ it takes
 
@@ -205,6 +211,9 @@ program, and *Run* stops at your C++ breakpoints under the debugger.
   (the garbage collector frees a constructed object; `delete p` runs `~T()`), `*p` and `&x`;
 - stack objects: `Foo f;` / `Foo f(args);` builds a real object; with a destructor it is destroyed at the end of its
   scope and on `return` (the return value is taken first);
+- **struct and union values**: a `struct`/`union` is copied on a declaration (`P q = p;`), an assignment (`l.b = r;`),
+  a parameter passed by value and a `return`; a struct's struct field is an object of its own, made with the class's
+  constructor. A **class** by value is still a reference, so it is refused - pass a pointer instead;
 - exceptions: `try` / `catch (T *e)` / `throw e`;
 - `String` / `AnsiString` (joined with `+`, compared with `==` / `!=`), `char`, `wchar_t` (a `Char`), `bool`;
 - enums (their names are constants); `const` member functions; fixed member operator overloads (`+ - * / % == != < > <= >=`
@@ -223,10 +232,10 @@ The compiler stops with the message, at the place (the `cppandroidlint` check re
 - `A pointer cannot be turned into an integer on Android` - `reinterpret_cast<int>` and the like;
 - `Templates are not supported on Android yet` - `template <...>`, and so STL;
 - `Message maps are not available on Android` - `BEGIN_MESSAGE_MAP`;
-- multiple inheritance other than from interfaces, and passing a class **by value**;
+- multiple inheritance other than from interfaces, and passing a **class** by value (a struct or a union by value is a
+  copy, so it is taken);
 - `static arrays` (`T a[N]`), `Set<>` and `DynamicArray<>`; bitfields; SEH (`__try` / `__except`);
-- the conditional operator (`a ? b : c`) and `switch`, which are not lowered yet; and a struct or union only as a
-  pointer (not by value).
+- the conditional operator (`a ? b : c`) and `switch`, which are not lowered yet.
 
 ### Unlike C++Builder 6
 

@@ -29,6 +29,7 @@ type
     Fields: TList;         // TSdSym skField, in declaration order
     Methods: TList;        // TSdSym skMethod
     BaseDesc: string;      // the first base class's descriptor ('' -> java/lang/Object)
+    IsValue: Boolean;      // struct/union: its values are copied on assignment, passing and returning
     constructor Create;
     destructor Destroy; override;
     function FindField(const Name: string): TSdSym;
@@ -40,6 +41,9 @@ type
     function FindOperator(const OpSym: string): TSdSym;
     { the destructor (~T -> $dtor), or nil }
     function FindDestructor: TSdSym;
+    { the constructor (<init>), synthesised by the front end when the class has none - nil when the semantic pass
+      has not run yet }
+    function FindCtor: TSdSym;
   end;
 
   TSdCppSem = class
@@ -243,6 +247,15 @@ begin
   Result := nil;
   for I := 0 to Methods.Count - 1 do
     if TSdSym(Methods[I]).JvmName = '$dtor' then begin Result := TSdSym(Methods[I]); Exit; end;
+end;
+
+function TSdCppClass.FindCtor: TSdSym;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Methods.Count - 1 do
+    if TSdSym(Methods[I]).JvmName = '<init>' then begin Result := TSdSym(Methods[I]); Exit; end;
 end;
 
 { TSdCppSem }
@@ -724,6 +737,8 @@ begin
   else if (S = 'char') or (S = 'unsigned char') or (S = 'signed char') or (S = 'wchar_t') then Result := tyChar
   else if S = 'bool' then Result := tyBool
   else if (S = 'double') or (S = 'long double') then Result := tyDouble
+  { the runtime's date/time types are a Double (System.pas: TDateTime = type Double) }
+  else if (S = 'tdatetime') or (S = 'tdate') or (S = 'ttime') then Result := tyDouble
   else if (S = 'float') then Result := tyFloat
   else if (S = '__int64') or (S = 'long long') or (S = 'unsigned __int64') then Result := tyLong
   else if (S = 'void') then Result := tyVoid
@@ -905,6 +920,7 @@ begin
   C := TSdCppClass.Create;
   C.Sym := TSdSym.Create(skClass, Node.Text, ClassDescOf(Node.Text));
   C.BaseDesc := 'Ljava/lang/Object;';
+  C.IsValue := SameText(Node.StrValue, 'struct') or SameText(Node.StrValue, 'union');
   { registered before its members are collected, so a member's own type that names this class (TNode *Next in TNode)
     resolves to the class's descriptor, not to a generic TPtr }
   FClasses.Add(C);

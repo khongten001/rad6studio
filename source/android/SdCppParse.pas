@@ -504,8 +504,22 @@ begin
   HasName := ParseDeclarator(Name);
   if not HasName then
   begin
-    { something we do not model here: skip it }
-    SkipToSemicolon;
+    { a global operator definition ('V operator+(V a, V b)') has no declarator name: it is not supported yet - say so,
+      and skip the function (its params and body) instead of losing what follows it }
+    if (Cur.Kind = tkKeyword) and SameText(Cur.Text, 'operator') then
+    begin
+      Error('a global operator definition is not supported on Android yet (make it a member operator)');
+      Take;                                   { operator }
+      if IsOp('[') or IsOp('(') then SkipBalanced
+      else if Cur.Kind = tkOp then Take;
+      if IsOp('<') then SkipBalanced;
+      if IsOp('(') then SkipBalanced;
+      if IsKw('const') then Take;
+      if IsOp('{') then SkipBalanced
+      else SkipToSemicolon;
+    end
+    else
+      SkipToSemicolon;
     Result := nil;
     Exit;
   end;
@@ -625,14 +639,16 @@ end;
 
 function TSdCppParser.ParseClass: TSdAstNode;
 var
-  Name: string;
+  Name, Kw: string;
   Base, Access: string;
   Depth: Integer;
 begin
+  Kw := Cur.Text; { class, struct or union: a struct's and a union's values are copied, a class's are references }
   Take; { class/struct/union }
   Name := '';
   if Cur.Kind = tkIdent then begin Name := Cur.Text; Take; end;
   Result := TSdAstNode.Create(aClass, Name, Cur.Line, Cur.Col);
+  Result.StrValue := Kw;
   { base list: : [access] [virtual] Name, ... }
   if IsOp(':') then
   begin

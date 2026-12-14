@@ -42,6 +42,23 @@ type
     function StripMember(const Text: string): string;
     function TypeDesc(const Specs: string): string;
     function IsByValueClass(const Specs: string): Boolean;   // Specs names a program class with no * or & (a copy)
+    { a struct or union: its values are copied - on a declaration, an assignment, a by-value parameter and a return }
+    function IsValueDesc(const Desc: string): Boolean;
+    function IsValueSpecs(const Specs: string): Boolean;
+    { the field of the class Desc or of one of its program bases, nil when there is none }
+    function FindClassField(const Desc, Name: string): TSdSym;
+    { 'Sym' or 'Sym.F1.F2...' as a fresh IR access (a new tree each call) }
+    function MakeSymPath(Sym: TSdSym; Path: TList; Line, Col: Integer): TSdIrNode;
+    { the value of an IR access that is a symbol or a field path: its symbol and path; False for anything else }
+    function IrSymPath(Node: TSdIrNode; out Sym: TSdSym; out Path: TList): Boolean;
+    procedure AddCopyPath(Out: TSdIrNode; DestSym, SrcSym: TSdSym; DestPath, SrcPath: TList;
+      Cls: TSdCppClass; Line, Col: Integer);
+    { the class's struct/union fields made ('this.f = new F'), at the start of its constructors }
+    procedure AddFieldInits(Cls: TSdCppClass; ThisSym: TSdSym; Out: TSdIrNode);
+    { a constructor for every class that declares none: the JVM needs one, and a struct/union field is made there }
+    procedure SynthesizeCtors;
+    { a struct/union parameter by value is a copy: the copied object is made at the function's entry }
+    procedure AddParamCopies(Out: TSdIrNode);
     procedure Error(const Msg: string; Node: TSdAstNode);
   public
     constructor Create(Root: TSdAstNode; Sem: TSdCppSem);
@@ -162,8 +179,245 @@ begin
     end;
 end;
 
-procedure TSdCppCompile.DeclareLocal(Sym: TSdSym);
+{ the struct/union the descriptor names, or nil: a struct's and a union's values are copied, a class's are references }
+function TSdCppCompile.IsValueDesc(const Desc: string): Boolean;
+var
+  C: TSdCppClass;
 begin
+  Result := False;
+  if (Desc = '') or not SdIsRef(Desc) or (Desc[1] = '[') then Exit;
+  C := FSem.FindClassByDesc(Desc);
+  Result := (C <> nil) and C.IsValue;
+end;
+
+function TSdCppCompile.IsValueSpecs(const Specs: string): Boolean;
+begin
+  Result := IsValueDesc(TypeDesc(Specs));
+end;
+
+{ a field is the receiver's own - two classes may both have an 'x' - or a program base's }
+function TSdCppCompile.FindClassField(const Desc, Name: string): TSdSym;
+var
+  C: TSdCppClass;
+begin
+  Result := nil;
+  C := FSem.FindClassByDesc(Desc);
+  while C <> nil do
+  begin
+    Result := C.FindField(Name);
+    if Result <> nil then Exit;
+    if (C.BaseDesc <> '') and (C.BaseDesc <> 'Ljava/lang/Object;') then
+      C := FSem.FindClassByDesc(C.BaseDesc)
+    else
+      C := nil;
+  end;
+end;
+
+{ 'Sym' or 'Sym.F1.F2' - a new tree every call, so a copy may name it once per field }
+function TSdCppCompile.MakeSymPath(Sym: TSdSym; Path: TList; Line, Col: Integer): TSdIrNode;
+var
+  I: Integer;
+  F: TSdSym;
+  N: TSdIrNode;
+begin
+  Result := TSdIrNode.Create(ikIdent);
+  Result.Line := Line; Result.Col := Col;
+  Result.Sym := Sym; Result.Text := Sym.Name; Result.Desc := Sym.Desc;
+  if Path = nil then Exit;
+  for I := 0 to Path.Count - 1 do
+  begin
+    F := TSdSym(Path[I]);
+    N := TSdIrNode.Create(ikField);
+    N.Line := Line; N.Col := Col;
+    N.Sym := F; N.Text := F.Name; N.Desc := F.Desc;
+    N.AddNode(Result);
+    Result := N;
+  end;
+end;
+
+function TSdCppCompile.IrSymPath(Node: TSdIrNode; out Sym: TSdSym; out Path: TList): Boolean;
+var
+  P: TList;
+  N: TSdIrNode;
+begin
+  Result := False;
+  Sym := nil;
+  Path := nil;
+  if Node = nil then Exit;
+  P := TList.Create;
+  N := Node;
+  while (N <> nil) and (N.Kind = ikField) do
+  begin
+    P.Insert(0, N.Sym);
+    N := N.Kid(0);
+  end;
+  if (N <> nil) and (N.Kind = ikIdent) and (N.Sym <> nil) then
+  begin
+    Sym := N.Sym;
+    if P.Count > 0 then Path := P else P.Free;
+    Result := True;
+  end
+  else
+    P.Free;
+end;
+
+{ the fields of Cls copied from Src into Dest (a struct/union's value): each field assigned, a struct/union field's own
+  fields copied - so no object is shared between the two }
+procedure TSdCppCompile.AddCopyPath(Out: TSdIrNode; DestSym, SrcSym: TSdSym; DestPath, SrcPath: TList;
+  Cls: TSdCppClass; Line, Col: Integer);
+var
+  I: Integer;
+  F: TSdSym;
+  Sub: TSdCppClass;
+  A: TSdIrNode;
+begin
+  for I := 0 to Cls.Fields.Count - 1 do
+  begin
+    F := TSdSym(Cls.Fields[I]);
+    Sub := FSem.FindClassByDesc(F.Desc);
+    if (Sub <> nil) and Sub.IsValue and not SameText(Sub.Sym.Desc, Cls.Sym.Desc) then
+    begin
+      DestPath.Add(F);
+      SrcPath.Add(F);
+      try
+        AddCopyPath(Out, DestSym, SrcSym, DestPath, SrcPath, Sub, Line, Col);
+      finally
+        DestPath.Delete(DestPath.Count - 1);
+        SrcPath.Delete(SrcPath.Count - 1);
+      end;
+    end
+    else
+    begin
+      DestPath.Add(F);
+      SrcPath.Add(F);
+      try
+        A := TSdIrNode.Create(ikAssign);
+        A.Line := Line; A.Col := Col;
+        A.Text := '=';
+        A.AddNode(MakeSymPath(DestSym, DestPath, Line, Col));
+        A.AddNode(MakeSymPath(SrcSym, SrcPath, Line, Col));
+        Out.AddNode(A);
+      finally
+        DestPath.Delete(DestPath.Count - 1);
+        SrcPath.Delete(SrcPath.Count - 1);
+      end;
+    end;
+  end;
+  { a struct with a base: the base's fields first }
+  if (Cls.BaseDesc <> '') and (Cls.BaseDesc <> 'Ljava/lang/Object;') and (FSem.FindClassByDesc(Cls.BaseDesc) <> nil) and
+     (FSem.FindClassByDesc(Cls.BaseDesc) <> Cls) then
+    AddCopyPath(Out, DestSym, SrcSym, DestPath, SrcPath, FSem.FindClassByDesc(Cls.BaseDesc), Line, Col);
+end;
+
+{ a struct/union field of Cls is an object of its own: made when the class's constructor runs (this.f = new F) }
+procedure TSdCppCompile.AddFieldInits(Cls: TSdCppClass; ThisSym: TSdSym; Out: TSdIrNode);
+var
+  I: Integer;
+  F: TSdSym;
+  Sub: TSdCppClass;
+  Path: TList;
+  A, N: TSdIrNode;
+begin
+  if (Cls = nil) or (ThisSym = nil) then Exit;
+  for I := 0 to Cls.Fields.Count - 1 do
+  begin
+    F := TSdSym(Cls.Fields[I]);
+    Sub := FSem.FindClassByDesc(F.Desc);
+    if (Sub = nil) or not Sub.IsValue then Continue;
+    Path := TList.Create;
+    try
+      Path.Add(F);
+      A := TSdIrNode.Create(ikAssign);
+      A.Line := 0; A.Col := 0;
+      A.Text := '=';
+      A.AddNode(MakeSymPath(ThisSym, Path, 0, 0));
+      N := TSdIrNode.Create(ikNew);
+      N.Text := Sub.Sym.Name;
+      N.Desc := Sub.Sym.Desc;
+      N.Sym := Sub.Sym;
+      A.AddNode(N);
+      Out.AddNode(A);
+    finally
+      Path.Free;
+    end;
+  end;
+end;
+
+{ the JVM wants a constructor: a class that declares none gets '<init>()V' - with its struct/union fields made - and
+  the classes that declare one get those fields made at its start (LowerFunction) }
+procedure TSdCppCompile.SynthesizeCtors;
+var
+  I: Integer;
+  C: TSdCppClass;
+  S: TSdSym;
+  ThisSym: TSdSym;
+  M: TSdIrMethod;
+  Body: TSdIrNode;
+begin
+  for I := 0 to FSem.Classes.Count - 1 do
+  begin
+    C := TSdCppClass(FSem.Classes[I]);
+    if C.FindCtor <> nil then Continue;
+    S := TSdSym.Create(skMethod, C.Sym.Name, 'V');
+    S.JvmName := '<init>';
+    S.Owner := C.Sym.Desc;
+    S.IsStatic := False;
+    S.Proto := '()V';
+    S.Desc := 'V';
+    C.Methods.Add(S);
+    Body := TSdIrNode.Create(ikBlock);
+    M := FProg.AddMethod(S, Body);
+    ThisSym := TSdSym.Create(skParam, 'this', C.Sym.Desc);
+    M.AddParam(ThisSym);
+    AddFieldInits(C, ThisSym, Body);
+  end;
+end;
+
+{ a struct/union parameter by value: the object the function works on is a copy of the caller's, made at the entry }
+procedure TSdCppCompile.AddParamCopies(Out: TSdIrNode);
+var
+  I: Integer;
+  P, Tmp: TSdSym;
+  C: TSdCppClass;
+  N, A: TSdIrNode;
+  DestPath, SrcPath: TList;
+begin
+  if FCurMethod = nil then Exit;
+  for I := 0 to FCurMethod.Params.Count - 1 do
+  begin
+    P := TSdSym(FCurMethod.Params[I]);
+    if not IsValueDesc(P.Desc) then Continue;
+    C := FSem.FindClassByDesc(P.Desc);
+    if C = nil then Continue;
+    Inc(FRetN);
+    Tmp := TSdSym.Create(skLocal, '$parg' + IntToStr(FRetN), P.Desc);
+    DeclareLocal(Tmp);
+    N := TSdIrNode.Create(ikLocal);
+    N.Sym := Tmp; N.Text := Tmp.Name; N.Desc := Tmp.Desc;
+    A := TSdIrNode.Create(ikNew);
+    A.Text := C.Sym.Name;
+    A.Desc := C.Sym.Desc;
+    A.Sym := C.Sym;
+    N.AddNode(A);
+    Out.AddNode(N);
+    DestPath := TList.Create;
+    SrcPath := TList.Create;
+    try
+      AddCopyPath(Out, Tmp, P, DestPath, SrcPath, C, 0, 0);
+    finally
+      DestPath.Free;
+      SrcPath.Free;
+    end;
+    { the parameter itself holds the copy from here on }
+    A := TSdIrNode.Create(ikAssign);
+    A.Text := '=';
+    A.AddNode(MakeSymPath(P, nil, 0, 0));
+    A.AddNode(MakeSymPath(Tmp, nil, 0, 0));
+    Out.AddNode(A);
+  end;
+end;
+
+procedure TSdCppCompile.DeclareLocal(Sym: TSdSym);begin
   if Sym <> nil then FScope.Add(Sym);
 end;
 
@@ -221,10 +475,10 @@ begin
     begin
       P := Params.Kid(I);
       if P.Kind <> aParam then Continue;
-      { a class by value would be a copy: refuse it - but an operator's operand (e.g. 'int operator+(Num o)') is fine,
-        it only reads the operand and returns a basic type (the rewrite passes the reference, no copy is made) }
-      if (Copy(FuncNode.Text, 1, 8) <> 'operator') and IsByValueClass(P.StrValue) then
-        Error('A class cannot be passed by value on Android: use a pointer', P);
+      { a class by value would be a reference, not a copy: refuse it - but an operator's operand (e.g. 'int operator+(Num o)')
+        is fine, it only reads the operand, and a struct/union by value IS a copy (the entry copies it) }
+      if (Copy(FuncNode.Text, 1, 8) <> 'operator') and IsByValueClass(P.StrValue) and not IsValueSpecs(P.StrValue) then
+        Error('A class cannot be passed by value on Android: use a pointer (a struct or a union can)', P);
       Sym := TSdSym.Create(skParam, P.Text, TypeDesc(P.StrValue));
       if Sym.Name = '' then Sym.Name := 'arg' + IntToStr(I);
       FCurMethod.AddParam(Sym);
@@ -239,7 +493,7 @@ var
   Sym: TSdSym;
   Proto, RetDesc: string;
   Body, BlockNode: TSdAstNode;
-  IrBody: TSdIrNode;
+  IrBody, Prefix: TSdIrNode;
   I: Integer;
   ThisSym: TSdSym;
 begin
@@ -270,9 +524,8 @@ begin
     RetDesc := TypeDesc(Node.StrValue);
     if RetDesc = '' then RetDesc := 'V';
   end;
-  { a function returning one of the program's classes by value would return a reference, not a copy - refuse it }
-  if (Sym.JvmName <> '<init>') and (Sym.JvmName <> '$dtor') and IsByValueClass(Node.StrValue) then
-    Error('A class cannot be passed by value on Android: use a pointer', Node);
+  { a function returning one of the program's structs or unions by value returns a copy (made at the return); a class
+    returns its reference }
   FCurMethod := FProg.AddMethod(Sym, nil);
   { an instance method's implicit 'this' is its first argument (v0 at ArgBase) }
   if not Sym.IsStatic then
@@ -296,6 +549,20 @@ begin
     IrBody.Line := Node.Line;
     IrBody.Col := Node.Col;
   end;
+  { the entry: a struct/union parameter's own copy, and a constructor's struct/union fields made }
+  Prefix := TSdIrNode.Create(ikBlock);
+  Prefix.Line := Node.Line;
+  Prefix.Col := Node.Col;
+  if (Owner <> '') and (Sym.JvmName = '<init>') then
+    AddFieldInits(FSem.FindClassByDesc(Owner), ThisSym, Prefix);
+  AddParamCopies(Prefix);
+  if Prefix.Count > 0 then
+  begin
+    Prefix.AddNode(IrBody);
+    IrBody := Prefix;
+  end
+  else
+    Prefix.Free;
   FCurMethod.Body := IrBody;
   FCurMethod := nil;
   FCurOwner := '';
@@ -372,6 +639,7 @@ var
   N, M: TSdAstNode;
   HasBody: Boolean;
 begin
+  SynthesizeCtors;
   for I := 0 to FRoot.Count - 1 do
   begin
     N := FRoot.Kid(I);
@@ -494,6 +762,12 @@ var
   NewNode, ArgNode: TSdIrNode;
   RetNode: TSdIrNode;
   TmpSym: TSdSym;
+  Blk: TSdIrNode;
+  DPath, SPath: TList;
+  AsgSym, RetSym: TSdSym;
+  Desc: string;
+  IsVal: Boolean;
+  Nw: TSdIrNode;
 begin
   Result := nil;
   if Node = nil then Exit;
@@ -540,8 +814,9 @@ begin
         IsPtr := (Pos('*', Node.StrValue) > 0) or (Pos('&', Node.StrValue) > 0);
         Cls := nil;
         if (not IsPtr) and (Local.Desc <> '') and SdIsRef(Local.Desc) then Cls := FSem.FindClassByDesc(Local.Desc);
-        { 'Foo f = expr;' (a single initializer expression, e.g. '= new Foo()') is an assignment, not a construction }
-        if (Cls <> nil) and (Node.Count > 0) and (Node.Kid(0).Kind <> aExprList) then Cls := nil;
+        { 'Foo f = expr;' (a single initializer expression, e.g. '= new Foo()') is an assignment, not a construction -
+          unless Foo is a struct/union: its value is a copy, made here }
+        if (Cls <> nil) and (Node.Count > 0) and (Node.Kid(0).Kind <> aExprList) and not Cls.IsValue then Cls := nil;
         if Cls <> nil then
         begin
           NewNode := TSdIrNode.Create(ikNew);
@@ -552,10 +827,34 @@ begin
             for I := 0 to Node.Kid(0).Count - 1 do
               NewNode.AddNode(LowerExpr(Node.Kid(0).Kid(I)));
           Result.AddNode(NewNode);
+          if (Node.Count > 0) and (Node.Kid(0).Kind <> aExprList) then
+          begin
+            { a struct/union copied from an expression: the value first (a temp), then its fields into the new object }
+            Blk := TSdIrNode.Create(ikBlock);
+            Blk.Line := Node.Line; Blk.Col := Node.Col;
+            Blk.AddNode(Result);
+            Inc(FRetN);
+            TmpSym := TSdSym.Create(skLocal, '$ini' + IntToStr(FRetN), Local.Desc);
+            DeclareLocal(TmpSym);
+            RetNode := TSdIrNode.Create(ikLocal);
+            RetNode.Sym := TmpSym; RetNode.Text := TmpSym.Name; RetNode.Desc := TmpSym.Desc;
+            RetNode.AddNode(LowerExpr(Node.Kid(0)));
+            Blk.AddNode(RetNode);
+            DPath := TList.Create;
+            SPath := TList.Create;
+            try
+              AddCopyPath(Blk, Local, TmpSym, DPath, SPath, Cls, Node.Line, Node.Col);
+            finally
+              DPath.Free;
+              SPath.Free;
+            end;
+            Result := Blk;
+          end;
           if Cls.FindDestructor <> nil then FRaII.Add(Local);
         end
         else if Node.Count > 0 then
           Result.AddNode(LowerExpr(Node.Kid(0)));
+        Exit;
         Exit;
       end;
     aExprStmt:
@@ -647,6 +946,37 @@ begin
             Exit;
           end;
           if Recv <> nil then Recv.Free;   { not a property: fall back to a plain assignment (lowered again below) }
+          { a struct/union assigned from another: its value is copied field by field (an object is not shared) }
+          if (Node.Kid(0).Text = '=') then
+          begin
+            Recv := LowerExpr(Node.Kid(0).Kid(0));
+            if IsValueDesc(Recv.Desc) and IrSymPath(Recv, AsgSym, DPath) then
+            begin
+              Desc := Recv.Desc;
+              Recv.Free;
+              if DPath = nil then DPath := TList.Create;
+              Blk := TSdIrNode.Create(ikBlock);
+              Blk.Line := Node.Line; Blk.Col := Node.Col;
+              Inc(FRetN);
+              TmpSym := TSdSym.Create(skLocal, '$asg' + IntToStr(FRetN), Desc);
+              DeclareLocal(TmpSym);
+              RetNode := TSdIrNode.Create(ikLocal);
+              RetNode.Sym := TmpSym; RetNode.Text := TmpSym.Name; RetNode.Desc := TmpSym.Desc;
+              RetNode.AddNode(LowerExpr(Node.Kid(0).Kid(1)));
+              Blk.AddNode(RetNode);
+              SPath := TList.Create;
+              try
+                AddCopyPath(Blk, AsgSym, TmpSym, DPath, SPath, FSem.FindClassByDesc(Desc), Node.Line, Node.Col);
+              finally
+                SPath.Free;
+                DPath.Free;
+              end;
+              Result := Blk;
+              Exit;
+            end;
+            Recv.Free;
+            Recv := nil;
+          end;
           Result := TSdIrNode.Create(ikAssign);
           Result.Line := Node.Line; Result.Col := Node.Col;
           Result.Text := Node.Kid(0).Text;
@@ -664,10 +994,12 @@ begin
     aReturn:
       begin
         { C++ evaluates the return value first, then destroys the scope's RAII locals, then returns: so capture the
-          value in a temp, run the destructors, and return the temp }
+          value in a temp, run the destructors, and return the temp. A struct/union returned by value is a copy in an
+          object of its own: the value goes to a temp, a new object is made and the value copied into it }
         E := nil;
         if Node.Count > 0 then E := LowerExpr(Node.Kid(0));
-        if FRaII.Count = 0 then
+        IsVal := (E <> nil) and IsValueDesc(E.Desc);
+        if not IsVal and (FRaII.Count = 0) then
         begin
           RetNode := TSdIrNode.Create(ikReturn);
           RetNode.Line := Node.Line; RetNode.Col := Node.Col;
@@ -678,6 +1010,7 @@ begin
         Result := TSdIrNode.Create(ikBlock);
         Result.Line := Node.Line; Result.Col := Node.Col;
         TmpSym := nil;
+        RetSym := nil;
         if E <> nil then
         begin
           Inc(FRetN);
@@ -687,11 +1020,39 @@ begin
           RetNode.Sym := TmpSym; RetNode.Text := TmpSym.Name; RetNode.Desc := TmpSym.Desc;
           RetNode.AddNode(E);
           Result.AddNode(RetNode);
+          if IsVal then
+          begin
+            Inc(FRetN);
+            RetSym := TSdSym.Create(skLocal, '$retv' + IntToStr(FRetN), TmpSym.Desc);
+            DeclareLocal(RetSym);
+            RetNode := TSdIrNode.Create(ikLocal);
+            RetNode.Sym := RetSym; RetNode.Text := RetSym.Name; RetNode.Desc := RetSym.Desc;
+            Nw := TSdIrNode.Create(ikNew);
+            Nw.Text := FSem.FindClassByDesc(RetSym.Desc).Sym.Name;
+            Nw.Desc := RetSym.Desc;
+            Nw.Sym := FSem.FindClassByDesc(RetSym.Desc).Sym;
+            RetNode.AddNode(Nw);
+            Result.AddNode(RetNode);
+            DPath := TList.Create;
+            SPath := TList.Create;
+            try
+              AddCopyPath(Result, RetSym, TmpSym, DPath, SPath, FSem.FindClassByDesc(RetSym.Desc), Node.Line, Node.Col);
+            finally
+              DPath.Free;
+              SPath.Free;
+            end;
+          end;
         end;
         for I := FRaII.Count - 1 downto 0 do Result.AddNode(MakeDtorCall(TSdSym(FRaII[I])));
         RetNode := TSdIrNode.Create(ikReturn);
         RetNode.Line := Node.Line; RetNode.Col := Node.Col;
-        if TmpSym <> nil then
+        if IsVal and (RetSym <> nil) then
+        begin
+          Fld := TSdIrNode.Create(ikIdent);
+          Fld.Sym := RetSym; Fld.Text := RetSym.Name; Fld.Desc := RetSym.Desc;
+          RetNode.AddNode(Fld);
+        end
+        else if TmpSym <> nil then
         begin
           Fld := TSdIrNode.Create(ikIdent);
           Fld.Sym := TmpSym; Fld.Text := TmpSym.Name; Fld.Desc := TmpSym.Desc;
@@ -867,7 +1228,13 @@ begin
         { obj.Prop: a C++ field, or an imported RTL property (a getter call or a field read) }
         Recv := LowerExpr(Node.Kid(0));
         Name := StripMember(Node.Text);
-        Sym := FSem.FindField(Name);
+        { the field of the receiver's own class (or a base of it) - not the first field of that name in the unit: two
+          classes may both have an 'x', and a field of another class would be the wrong one }
+        Sym := nil;
+        if (Recv <> nil) and (Recv.Desc <> '') and (FSem.FindClassByDesc(Recv.Desc) <> nil) then
+          Sym := FindClassField(Recv.Desc, Name)
+        else
+          Sym := FSem.FindField(Name);
         if Sym <> nil then
         begin
           Result := TSdIrNode.Create(ikField);
