@@ -20,7 +20,9 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('cppnewproj_' + [guid]::NewGuid().
 New-Item -ItemType Directory -Force $work | Out-Null
 $bpr = Join-Path $work 'Proj.bpr'
 $cpp = Join-Path $work 'Proj.cpp'
-$dfm = Join-Path $work 'Proj.dfm'
+$uh = Join-Path $work 'Unit1.h'
+$uc = Join-Path $work 'Unit1.cpp'
+$ud = Join-Path $work 'Unit1.dfm'
 $apk = Join-Path $work 'Proj.apk'
 
 Add-Type -TypeDefinition @'
@@ -62,16 +64,20 @@ try {
 
   $r1 = Send-Verb "newcppandroidproj $bpr"
   if ($r1 -ne 1) { throw "newcppandroidproj failed (result $r1): the C++ Android project did not open as an Android C++ project" }
-  foreach ($f in $bpr, $cpp, $dfm) {
-    if (-not (Test-Path -LiteralPath $f)) { throw "the C++ Android project is not complete: $f is missing" }
+  foreach ($f in $bpr, $cpp, $uh, $uc, $ud) {
+    if (-not (Test-Path -LiteralPath $f)) { throw "the C++ Android VCL project is not complete: $f is missing" }
   }
   if (-not (Select-String -LiteralPath $bpr -Pattern 'PLATFORM value="Android"' -Quiet)) {
     throw 'the .bpr does not carry <PLATFORM value="Android"/>'
   }
+  if (-not (Select-String -LiteralPath $cpp -Pattern 'int main\(' -Quiet) -or
+      -not (Select-String -LiteralPath $cpp -Pattern 'Application->CreateForm\(__classid\(TForm1\), &Form1\)' -Quiet)) {
+    throw 'the project source is not int main() with the three Application lines'
+  }
 
-  $r2 = Send-Verb "cppformapp $dfm $apk"
-  if ($r2 -ne 1) { throw "cppformapp failed (result $r2): the created form did not build" }
-  if (-not (Test-Path -LiteralPath $apk)) { throw 'the created form built no .apk' }
+  $r2 = Send-Verb "cppvclapp $bpr $apk"
+  if ($r2 -ne 1) { throw "cppvclapp failed (result $r2): the VCL project did not build" }
+  if (-not (Test-Path -LiteralPath $apk)) { throw 'the VCL project built no .apk' }
 
   Write-Host ("project: {0}; apk {1} bytes" -f (Split-Path $bpr -Leaf), (Get-Item -LiteralPath $apk).Length)
   Write-Host 'CppNewProject gate: OK' -ForegroundColor Green

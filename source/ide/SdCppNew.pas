@@ -50,6 +50,12 @@ procedure WriteCppDllApplication(const Dir, ProjName: string);
   what New Items' C++ Android Application saves }
 procedure WriteCppAndroidProject(const Dir, ProjName: string);
 
+{ a C++ Android VCL project as C++Builder's layout: <Proj>.bpr (CppProjectBpr: main <Proj>.cpp + the form unit
+  <UnitName>), <Proj>.cpp as int main() with the three Application lines (not WinMain - the Activity calls main()I),
+  and the form unit <UnitName>.h/.cpp/.dfm. OpenNewProject(..., spAndroid) sets its Target platform. }
+procedure WriteCppAndroidVclApplication(const Dir, ProjName, UnitName, FormName: string);
+function CppAndroidMainSource(const ProjName, UnitName, FormName: string): string;
+
 { writes <Dir><UnitName>.h/.cpp/.dfm: a data module of an open project (the
   .bpr is added to by TSdProject.AddCppUnit) }
 procedure WriteCppDataModuleUnit(const Dir, UnitName, ModuleName, ClassName: string);
@@ -565,6 +571,41 @@ begin
   ForceDirectories(D);
   WriteText(D + ProjName + '.bpr', CppProjectBpr(ProjName, UnitName));
   WriteText(D + ProjName + '.cpp', CppMainSource(ProjName, UnitName, FormName));
+  WriteText(D + UnitName + '.h', CppUnitHeader(UnitName, FormName, 'T' + FormName));
+  WriteText(D + UnitName + '.cpp', CppUnitSource(UnitName, FormName, 'T' + FormName));
+  WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, 'T' + FormName));
+end;
+
+{ the project source of an Android VCL project: int main() with Application->Initialize/CreateForm/Run (the
+  Activity calls main()I), and USEFORM naming the form unit - not C++Builder's WINAPI WinMain }
+function CppAndroidMainSource(const ProjName, UnitName, FormName: string): string;
+begin
+  Result :=
+    '//---------------------------------------------------------------------------'#13#10 +
+    ''#13#10 +
+    '#include <vcl.h>'#13#10 +
+    '#pragma hdrstop'#13#10 +
+    ''#13#10 +
+    'USERES("' + ProjName + '.res");'#13#10 +
+    'USEFORM("' + UnitName + '.cpp", ' + FormName + ');'#13#10 +
+    '//---------------------------------------------------------------------------'#13#10 +
+    'int main()'#13#10 +
+    '{'#13#10 +
+    '  Application->Initialize();'#13#10 +
+    '  Application->CreateForm(__classid(T' + FormName + '), &' + FormName + ');'#13#10 +
+    '  Application->Run();'#13#10 +
+    '  return 0;'#13#10 +
+    '}'#13#10;
+end;
+
+procedure WriteCppAndroidVclApplication(const Dir, ProjName, UnitName, FormName: string);
+var
+  D: string;
+begin
+  D := IncludeTrailingPathDelimiter(Dir);
+  ForceDirectories(D);
+  WriteText(D + ProjName + '.bpr', CppProjectBpr(ProjName, UnitName));
+  WriteText(D + ProjName + '.cpp', CppAndroidMainSource(ProjName, UnitName, FormName));
   WriteText(D + UnitName + '.h', CppUnitHeader(UnitName, FormName, 'T' + FormName));
   WriteText(D + UnitName + '.cpp', CppUnitSource(UnitName, FormName, 'T' + FormName));
   WriteText(D + UnitName + '.dfm', CppFormDfm(FormName, 'T' + FormName));

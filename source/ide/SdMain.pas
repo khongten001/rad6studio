@@ -7781,6 +7781,12 @@ begin
       'org.rad6studio.cppform', BuildErr) then
       FTestResult := 5;
   end
+  else if Verb = 'cppvclapp' then // cppvclapp <bpr> <apk>: build a C++Builder VCL Android project (its main .cpp + the
+  begin // form unit its USEFORM names) into <apk>
+    if not BuildCppVclProject(ChangeFileExt(ExpandFileName(A1), '.cpp'), A2, AndroidRtlDir,
+      SettingsDir + 'android-debug.key', 'org.rad6studio.cppvcl', BuildErr) then
+      FTestResult := 5;
+  end
   else if Verb = 'cppandroidrun' then // cppandroidrun <dfm> <apk>: build, install and start a C++ Android app (an
     CppAndroidRun(False)              // Android Run's build+deploy steps)
   else if Verb = 'cppandroiddebug' then // cppandroiddebug <dfm> <apk>: the same, the app waiting for a debugger
@@ -16752,6 +16758,8 @@ var
   Sink: TCpp64IdeSink;
   MakeOk: Boolean;
   Dfm, Err, FormSrc: string;
+  MainCpp, Dir, ProjText, UnitBase: string;
+  UPos, UEnd: Integer;
   Fp: TEditorPage;
 begin
   Result := False;
@@ -16764,6 +16772,53 @@ begin
     if EnvOptions.AutosaveEditor then SaveAllPages;
     StatusBar.Panels[spMessage].Text := 'Building ' + ExtractFileName(P.FileName) + ' [Android]...';
     StatusBar.Update;
+    { a C++Builder VCL project: its main source has USEFORM and the form is a unit (Unit1) - flush that unit's
+      designer and source, then build from the project files (BuildCppVclProject). The single-source C++ form project
+      (no USEFORM, built from <Proj>.dfm) keeps the path below. }
+    MainCpp := ChangeFileExt(P.FileName, '.cpp');
+    Dir := ExtractFilePath(ExpandFileName(P.FileName));
+    ProjText := '';
+    if FileExistsU(MainCpp) then ProjText := ReadFileU(MainCpp);
+    if Pos('USEFORM(', ProjText) > 0 then
+    begin
+      UnitBase := 'Unit1';
+      UPos := Pos('USEFORM("', ProjText);
+      if UPos > 0 then
+      begin
+        Inc(UPos, Length('USEFORM("'));
+        UEnd := UPos;
+        while (UEnd <= Length(ProjText)) and (ProjText[UEnd] <> '"') do Inc(UEnd);
+        UnitBase := Copy(ProjText, UPos, UEnd - UPos);
+        if (Length(UnitBase) > 4) and SameText(Copy(UnitBase, Length(UnitBase) - 3, 4), '.cpp') then
+          UnitBase := Copy(UnitBase, 1, Length(UnitBase) - 4);
+      end;
+      { the form unit's designer (Unit1.dfm) and its code, as the editor has them now }
+      Fp := FindPage(Dir + UnitBase + '.cpp');
+      if Fp = nil then Fp := FindPage(Dir + UnitBase + '.dfm');
+      if Fp <> nil then
+      begin
+        FormSrc := Fp.CurrentDfm;
+        if FormSrc <> '' then WriteFileU(Dir + UnitBase + '.dfm', FormSrc);
+        if SameText(ExtractFileExt(Fp.FileName), '.cpp') and Fp.SourceModified then
+          WriteFileU(Dir + UnitBase + '.cpp', Fp.Editor.FileBytes);
+      end;
+      Fp := FindPage(MainCpp);
+      if (Fp <> nil) and Fp.SourceModified then WriteFileU(MainCpp, Fp.Editor.FileBytes);
+      if BuildCppVclProject(MainCpp, P.ExeName, AndroidRtlDir, SettingsDir + 'android-debug.key',
+        AndroidPackage(P), Err) then
+      begin
+        AddMessage('Built ' + ExtractFileName(P.ExeName), nil);
+        Result := True;
+      end
+      else
+        AddMessage('[Error] ' + Err, nil);
+      if Result and (FDeployProject = P) then
+        Result := DeployToDevice;
+      if Result then StatusBar.Panels[spMessage].Text := 'Build succeeded: ' + ExtractFileName(P.ExeName)
+      else StatusBar.Panels[spMessage].Text := 'Build failed.';
+      ShowBottom(BT_MESSAGES);
+      Exit;
+    end;
     Dfm := ChangeFileExt(P.FileName, '.dfm');
     { the form as the designer has it now: a control just dropped is not on disk until a save, and the .apk is built
       from the .dfm file - write the current form text, so a control added and not saved reaches the build }
@@ -19531,19 +19586,27 @@ end;
   project is opened, so Build and Run build the .apk from its form (CompileCppProject's Android path). }
 function TAppBuilder.NewCppAndroidProject(const BprFileName: string; out Err: string): Boolean;
 var
-  Bpr, Dir, ProjName: string;
+  Bpr, Dir, ProjName, UnitName, FormName: string;
+  U: TProjectUnit;
 begin
   Result := False;
   Err := '';
   Bpr := ChangeFileExt(ExpandFileName(BprFileName), '.bpr');
   Dir := ExtractFilePath(Bpr);
   ProjName := ChangeFileExt(ExtractFileName(Bpr), '');
-  { the C++ form program (<Proj>.cpp) and the blank form (<Proj>.dfm) }
-  if not NewCppAndroidFormProject(Bpr, Err) then Exit;
-  { the project file that holds them: the main source is <Proj>.cpp and the form <Proj>.dfm }
-  WriteCppAndroidProject(Dir, ProjName);
+  UnitName := 'Unit1';
+  FormName := 'Form1';
+  { a C++Builder VCL project: the .bpr, the project source <Proj>.cpp (int main with the three Application lines), and
+    the form unit Unit1.h/.cpp/.dfm - as a Win32 C++Builder form project, its form edited in Unit1 }
+  WriteCppAndroidVclApplication(Dir, ProjName, UnitName, FormName);
   NewCppProjectRes(Bpr);
   OpenNewProject(Bpr, spAndroid);
+  { the form unit open, so its designer is there to work on }
+  if FProject <> nil then
+  begin
+    U := FProject.FindUnit(Dir + UnitName + '.cpp');
+    if U <> nil then OpenProjectUnit(U);
+  end;
   Result := True;
 end;
 {$ENDIF}
