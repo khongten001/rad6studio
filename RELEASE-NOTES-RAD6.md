@@ -7,6 +7,25 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.2.2.1] - 2026-12-15
+
+A fix release: Devart's UniDAC design package loads again, and *Help | Create Bug Report* works.
+
+### Fixed
+
+- **A design package that is built on another package talking to the IDE** - Devart's `dclunidac60.bpl`, whose
+  required `dcldac60.bpl` builds a menu item while the package initialises (`TDAMenu` asks the Open Tools API for the
+  main menu) - loaded before the main window and failed with an access violation in `vcl60.bpl`'s
+  `Menus.TMenuItem.Insert`: the UniDAC components were gone from the palette (issue #3). The check that defers the
+  IDE experts to after the main window now reads the package's import table and follows the packages it requires
+  (`designide` itself aside), so such a package is deferred with them. Reproduced and verified with UniDAC 12.2 for
+  C++Builder 6.
+- **Help | Create Bug Report** said `bugreport.exe` was missing: Setup built and installed no such tool. It is now
+  built by `tools\port\Build-BugReport.ps1`, installed into C++Builder 6's `Bin`, and writes a RAD Studio report
+  (RAD Studio's and C++Builder 6's names, `RAD6Studio.exe`, RAD Studio's patch manifest).
+- The message for a missing document names RAD Studio, not D6 Studio, and the DEP line of the bug report follows the
+  product too.
+
 ## [2.2.2.0] - 2026-12-15
 
 The shared source tree is D6 Studio 2.2.2.0's (d7studio 2.2.2.0): the Android runtime's second round - databases
