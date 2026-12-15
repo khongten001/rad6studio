@@ -56,8 +56,18 @@ page builds all of it too, and Setup installs the Material packages, their units
 
 ### Fixed
 
-- A form's inline frame in a C++ Android project now stops the build with the reason (the C++ front end does not
-  take frames yet) instead of being left out of the form without a word.
+- A form's inline frame in a C++ Android project now stops the build with the reason instead of being left out of the
+  form without a word (see *Known limitations*).
+
+### Known limitations
+
+- **A frame inline in a C++ Android form** is not taken yet. A frame's class is Pascal - its components are made by
+  the frame's own `_DfmLoad`, and the form's `inline` block only overrides properties on them - while a C++ form
+  names the frame's class in the C++ it generates, and the C++ front end has no declaration of that class: the
+  runtime's units' headers are generated (`Include\Android`), a project's own Pascal units get none, and the build's
+  seeds add the runtime units only. Taking frames needs a header per frame unit, the frame created in the form's
+  `_DfmLoad` with the overrides through it, and the frame's unit compiled with the project. Until then such a form
+  stops the build with that reason; forms in Pascal take frames, inline and twice on one form.
 
 ## [2.1.0.0] - 2026-12-14
 
