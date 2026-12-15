@@ -413,6 +413,133 @@ begin
   end;
 end;
 
+type
+  { an import table's descriptor (IMAGE_IMPORT_DESCRIPTOR; Windows.pas declares no type for it) }
+  TImportDescriptor = packed record
+    Characteristics: DWORD;
+    TimeDateStamp: DWORD;
+    ForwarderChain: DWORD;
+    Name: DWORD;
+    FirstThunk: DWORD;
+  end;
+
+{ the DLLs a module imports, from its PE import table: a package's required packages among them (rtl60.bpl,
+  designide60.bpl, dcldac60.bpl ...). Empty for a file that is no module, or when it cannot be read. }
+function ModuleImports(const FileName: string): TStrings;
+var
+  FS: TFileStream;
+  S: string;
+  Base: PChar;
+  Dos: PImageDosHeader;
+  Nt: PImageNtHeaders;
+  Sections: PImageSectionHeader;
+  Desc: ^TImportDescriptor;
+  Count, I, Off, NameOff, EndPos, ImpRva: Integer;
+  Name: string;
+
+  function RvaToOffset(Rva: DWORD): Integer;
+  var
+    J: Integer;
+    SH: PImageSectionHeader;
+  begin
+    Result := -1;
+    SH := Sections;
+    for J := 0 to Count - 1 do
+    begin
+      if (Rva >= SH.VirtualAddress) and (Rva < SH.VirtualAddress + SH.Misc.VirtualSize) then
+      begin
+        Result := SH.PointerToRawData + Integer(Rva - SH.VirtualAddress);
+        Exit;
+      end;
+      Inc(SH);
+    end;
+  end;
+
+begin
+  Result := TStringList.Create;
+  TStringList(Result).CaseSensitive := False;
+  try
+    try
+      FS := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+      try
+        SetLength(S, FS.Size);
+        if FS.Size > 0 then FS.ReadBuffer(S[1], FS.Size);
+      finally
+        FS.Free;
+      end;
+    except
+      Exit;
+    end;
+    if Length(S) < SizeOf(TImageDosHeader) then Exit;
+    Base := PChar(S);
+    Dos := PImageDosHeader(Base);
+    if (Dos.e_magic <> IMAGE_DOS_SIGNATURE) or (Dos._lfanew <= 0) or
+      (Dos._lfanew + SizeOf(TImageNtHeaders) > Length(S)) then Exit;
+    Nt := PImageNtHeaders(Base + Dos._lfanew);
+    if Nt.Signature <> IMAGE_NT_SIGNATURE then Exit;
+    Count := Nt.FileHeader.NumberOfSections;
+    { the section table follows the NT headers: the signature, the file header and the optional header the file
+      header's SizeOfOptionalHeader gives (not SizeOf(TImageOptionalHeader), a PE32 one) }
+    Sections := PImageSectionHeader(PChar(Nt) + SizeOf(DWORD) + SizeOf(TImageFileHeader) +
+      Nt.FileHeader.SizeOfOptionalHeader);
+    if (Count <= 0) or (Integer(Sections) + Count * SizeOf(TImageSectionHeader) >
+      Integer(Base) + Length(S)) then Exit;
+    ImpRva := Integer(Nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    if ImpRva = 0 then Exit;
+    Off := RvaToOffset(ImpRva);
+    while Off >= 0 do
+    begin
+      if Off + SizeOf(TImportDescriptor) > Length(S) then Break;
+      Desc := Pointer(Base + Off);
+      if Desc.Name = 0 then Break;
+      NameOff := RvaToOffset(Desc.Name);
+      if NameOff < 0 then Break;
+      EndPos := NameOff;
+      while (EndPos < Length(S)) and (Base[EndPos] <> #0) do Inc(EndPos);
+      Name := Copy(S, NameOff + 1, EndPos - NameOff);
+      if (Name <> '') and (Result.IndexOf(Name) < 0) then Result.Add(Name);
+      Inc(Off, SizeOf(TImportDescriptor));
+    end;
+  except
+  end;
+end;
+
+{ True when the package FileName is built on one that is an IDE expert: its import table names the packages it
+  requires, and one of those - or one of theirs, in turn - imports the IDE's services. Such a package runs that
+  package's code while it initialises (Devart's TDAMenu builds its menu item then, in dcldac60.bpl), so it has to
+  load with the main window just as the expert does, although FileIdeImports finds nothing in the package itself.
+  The IDE's own design packages (designide) import the services by nature and are not such a dependency. }
+function NeedsIdeExpert(const FileName: string; Seen: TStrings): Boolean;
+var
+  Imports: TStrings;
+  I: Integer;
+  Name, Path: string;
+begin
+  Result := False;
+  if Seen.IndexOf(ExpandFileName(FileName)) >= 0 then Exit;
+  Seen.Add(ExpandFileName(FileName));
+  Imports := ModuleImports(FileName);
+  try
+    for I := 0 to Imports.Count - 1 do
+    begin
+      Name := Imports[I];
+      if not SameText(ExtractFileExt(Name), '.bpl') or
+        (Pos('designide', LowerCase(Name)) = 1) then Continue;
+      Path := ExtractFilePath(FileName) + Name;
+      if not FileExists(Path) then Path := DelphiBin + Name;
+      if not FileExists(Path) then Continue;
+      if (FileIdeImports(Path) <> iiNone) or NeedsIdeExpert(Path, Seen) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  finally
+    Imports.Free;
+  end;
+end;
+
+
 function ComponentDisplayName(const ClassName: string): string;
 begin
   Result := ClassName;
@@ -1525,6 +1652,8 @@ end;
 function TDesignHost.LoadEntry(E: TPackageEntry): Boolean;
 var
   Base, FileName: string;
+  Deferred: Boolean;
+  Seen: TStringList;
 begin
   Result := False;
   FileName := E.FileName;
@@ -1548,11 +1677,28 @@ begin
     there (a vendor's menu built in a unit's initialization). The file is read for its imports only
     while the main window is not there. }
   E.Deferred := False;
-  if not FIdeReady and (FileIdeImports(FileName) <> iiNone) then
+  if not FIdeReady then
   begin
-    E.Deferred := True;
-    Log(Base + ': IDE expert - loaded with the main window');
-    Exit;
+    Deferred := FileIdeImports(FileName) <> iiNone;
+    if Deferred then
+      Log(Base + ': IDE expert - loaded with the main window')
+    else
+    begin
+      Seen := TStringList.Create;
+      try
+        Seen.CaseSensitive := False;
+        Deferred := NeedsIdeExpert(FileName, Seen);
+      finally
+        Seen.Free;
+      end;
+      if Deferred then
+        Log(Base + ': it requires an IDE expert - loaded with the main window');
+    end;
+    if Deferred then
+    begin
+      E.Deferred := True;
+      Exit;
+    end;
   end;
   try
     HookDialogs;
