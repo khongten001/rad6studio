@@ -15,16 +15,20 @@ unit IdIOHandlerSocket;
 interface
 
 uses
-  Classes, IdComponent, IdSocketHandle;
+  Classes, IdComponent, IdIOHandler, IdSocketHandle, AndroidNet;
 
 type
-  TIdIOHandlerSocket = class(TIdComponent)
+  TIdIOHandlerSocket = class(TIdIOHandler)
   private
     FBinding: TIdSocketHandles;
     function GetBinding: TIdSocketHandle;
+  protected
+    FNet: TNetSocket;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    { the connection's socket from now on, a client's to AHost (a server's accepted one: '') }
+    procedure Opened(ANet: TNetSocket; const AHost: string); virtual;
     property Binding: TIdSocketHandle read GetBinding;
   end;
 
@@ -41,6 +45,11 @@ destructor TIdIOHandlerSocket.Destroy;
 begin
   FBinding.Free;
   inherited Destroy;
+end;
+
+procedure TIdIOHandlerSocket.Opened(ANet: TNetSocket; const AHost: string);
+begin
+  FNet := ANet;
 end;
 
 function TIdIOHandlerSocket.GetBinding: TIdSocketHandle;

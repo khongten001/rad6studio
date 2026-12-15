@@ -27,9 +27,10 @@ type
 
 const
   DroidRefusalMsgs: array[TDroidRefusal] of string = ('',
-    'asm is not supported on Android', 'exports is not supported on Android');
+    'asm is not supported on Android', 'exports is supported on Android only in a library');
 
-{ what the compiler refuses of node N of T's tree, arNone: nothing }
+{ what the compiler refuses of node N of T's tree, arNone: nothing - exports only outside a library, whose exports are
+  its Java class's methods }
 function DroidRefusalOf(T: TPasCheck; N: Integer): TDroidRefusal;
 { every refusal of T's tree (Parse's), in the text's order: OnFound at the first token of each }
 procedure FindDroidRefusals(T: TPasCheck; OnFound: TDroidRefusalEvent);
@@ -56,12 +57,18 @@ begin
   Result := (T.Nodes[N].Parent >= 0) and (T.Nodes[T.Nodes[N].Parent].Kind = pnRoutine);
 end;
 
+{ T's source is a library (library X; ...) }
+function IsLibrary(T: TPasCheck): Boolean;
+begin
+  Result := (T.TokenCount > 0) and (T.Token(0).Kind = tkKeyword) and (T.Token(0).Keyword = kwLibrary);
+end;
+
 function DroidRefusalOf(T: TPasCheck; N: Integer): TDroidRefusal;
 begin
   Result := arNone;
   case T.Nodes[N].Kind of
     pnAsm: Result := arAsm;
-    pnExports: Result := arExports;
+    pnExports: if not IsLibrary(T) then Result := arExports;
   end;
 end;
 

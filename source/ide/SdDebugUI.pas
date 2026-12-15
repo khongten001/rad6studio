@@ -549,14 +549,18 @@ begin
 end;
 
 function TDebugController.ShowThread(ThreadId: Cardinal): Boolean;
+var
+  I: Integer;
 begin
-  Result := Paused and FDbg.SelectThread(ThreadId);
+  Result := Paused and Session.SelectThread(ThreadId);
   if not Result then Exit;
   RefreshViews;          // FFrames: the call stack of the thread
-  if (Length(FFrames) > 0) and (FFrames[0].Line > 0) and Assigned(FOnLocation) then
+  { its place: the frame the session chose (an Android thread's top frames may be Java's own, without a source) }
+  I := Session.FrameIndex;
+  if (I >= 0) and (I <= High(FFrames)) and (FFrames[I].Line > 0) and Assigned(FOnLocation) then
   begin
-    FExecFile := FFrames[0].FileName;
-    FExecLine := FFrames[0].Line;
+    FExecFile := FFrames[I].FileName;
+    FExecLine := FFrames[I].Line;
     FOnLocation(FExecFile, FExecLine);
   end;
 end;
@@ -1527,7 +1531,7 @@ procedure TDebugController.RefreshMachine(I: Integer);
 begin
   FMachineStale[I] := False;
   case I of
-    0: FillThreads(FDbg, FThreads, FStopStatus);
+    0: FillThreads(Session, FThreads, FStopStatus);
     1: FillModules(FDbg, FModules);
     2: FCpu.Refresh(FDbg);
     3: FillFpu(FDbg, FFpu);
@@ -1882,7 +1886,8 @@ var
   BP: TDbgBreakpoint;
 begin
   BP := DataWatch(W.Expr);
-  Result := (W.Address <> 0) and (BP <> nil) and BP.Enabled;
+  { an Android program's watch has no address: its data breakpoint watches the field }
+  Result := ((W.Address <> 0) or DroidActive) and (BP <> nil) and BP.Enabled;
 end;
 
 { Break When Changed: a data breakpoint at the selected watch's value (its address and size at the
@@ -1901,7 +1906,8 @@ begin
     RemoveDataWatches(W.Expr)
   else
   begin
-    if (W.Address = 0) or (W.Address = $FFFFFFFF) then Err := Format('Unable to get address of ''%s''', [W.Expr])
+    if DroidActive then FDroid.CanWatch(W.Expr, Err)
+    else if (W.Address = 0) or (W.Address = $FFFFFFFF) then Err := Format('Unable to get address of ''%s''', [W.Expr])
     else if W.Size = 0 then Err := Format('Unable to determine size of ''%s''', [W.Expr])
     else Err := DataBreakpointError(W.Address, W.Size);
     if Err <> '' then
@@ -2055,7 +2061,9 @@ begin
   Groups := TStringList.Create;
   try
     GetGroups(Groups);
-    Result := SdDialogs.BreakpointDialog(FOwner, ACaption, BP, Groups, FAddressFunc, KeyChanges);
+    { an Android program's data breakpoint names its variable: the JVM has no addresses }
+  Result := SdDialogs.BreakpointDialog(FOwner, ACaption, BP, Groups, FAddressFunc, KeyChanges,
+    (BP.Kind = bkData) and (DroidActive or ((BP.Address = 0) and (BP.Watch <> ''))));
   finally
     Groups.Free;
   end;
@@ -2327,6 +2335,9 @@ begin
           end;
         bkAddress: It.Caption := Format('$%.8x', [BP.Address]);
         bkData:
+          if (BP.Address = 0) and (BP.Watch <> '') then
+            It.Caption := BP.Watch      // an Android program's: the watched variable
+          else
           begin
             It.Caption := Format('$%.8x', [BP.Address]);
             S := IntToStr(BP.DataLength);

@@ -1,16 +1,17 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
+
 unit DeviceMain;
 
 { The device's features from Delphi 6 Pascal: the clipboard (Clipbrd), a web page opened (ShellAPI's ShellExecute), a
-  text shared, a vibration, a notification (AndroidDevice, AndroidNotify), the motion, orientation and light sensors
+  text shared, a vibration, a notification (AndroidDevice, AndroidNotify), the text spoken (AndroidSpeech), work going on in the background (AndroidService), the paired Bluetooth devices (AndroidBluetooth) and NFC tags read (AndroidNfc), the motion, orientation and light sensors
   and the location (AndroidSensors, AndroidLocation), a photo taken or picked (AndroidCamera). Android asks the user
   for the permissions the first time they are needed; the program waits for the answer. }
 
@@ -18,7 +19,8 @@ interface
 
 uses
   Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs, StdCtrls, ExtCtrls, ComCtrls, Clipbrd,
-  ShellAPI, AndroidDevice, AndroidNotify, AndroidLocation, AndroidSensors, AndroidCamera;
+  ShellAPI, AndroidDevice, AndroidNotify, AndroidLocation, AndroidSensors, AndroidCamera, AndroidSpeech,
+  AndroidService, AndroidBluetooth, AndroidNfc;
 
 type
   TDeviceForm = class(TForm)
@@ -34,6 +36,17 @@ type
     ButtonShare: TButton;
     ButtonVibrate: TButton;
     ButtonNotify: TButton;
+    ButtonSpeak: TButton;
+    ButtonBackground: TButton;
+    LabelWork: TLabel;
+    TimerWork: TTimer;
+    SheetConnect: TTabSheet;
+    LabelBluetooth: TLabel;
+    ButtonPaired: TButton;
+    ListDevices: TListBox;
+    ButtonNfc: TButton;
+    LabelTag: TLabel;
+    MemoTag: TMemo;
     LabelDevice: TLabel;
     ButtonSensors: TButton;
     LabelMotion: TLabel;
@@ -52,6 +65,11 @@ type
     procedure ButtonShareClick(Sender: TObject);
     procedure ButtonVibrateClick(Sender: TObject);
     procedure ButtonNotifyClick(Sender: TObject);
+    procedure ButtonSpeakClick(Sender: TObject);
+    procedure ButtonBackgroundClick(Sender: TObject);
+    procedure TimerWorkTimer(Sender: TObject);
+    procedure ButtonPairedClick(Sender: TObject);
+    procedure ButtonNfcClick(Sender: TObject);
     procedure ButtonSensorsClick(Sender: TObject);
     procedure ButtonLocationClick(Sender: TObject);
     procedure ButtonTakeClick(Sender: TObject);
@@ -61,10 +79,13 @@ type
     FCompass: TOrientationSensor;
     FLight: TLightSensor;
     FLocation: TLocationSensor;
-    FNotes: Integer;
+    FSpeech: TTextToSpeech;
+    FNfc: TNfcReader;
+    FNotes, FSeconds: Integer;
     procedure SensorData(Sender: TObject);
     procedure LocationChanged(Sender: TObject; const OldLocation, NewLocation: TLocationCoord2D);
     procedure ShowPhoto(B: TBitmap);
+    procedure NfcTag(Sender: TObject; const TagId: string; Records: TStrings);
   end;
 
 var
@@ -85,6 +106,9 @@ begin
   FLight.OnDataChanged := SensorData;
   FLocation := TLocationSensor.Create(Self);
   FLocation.OnLocationChanged := LocationChanged;
+  FSpeech := TTextToSpeech.Create(Self);
+  FNfc := TNfcReader.Create(Self);
+  FNfc.OnTag := NfcTag;
 end;
 
 { ---- the device ---- }
@@ -102,7 +126,7 @@ end;
 
 procedure TDeviceForm.ButtonOpenClick(Sender: TObject);
 begin
-  if ShellExecute(Handle, 'open', 'https://github.com/iznoguuud/d6studio', nil, nil, SW_SHOWNORMAL) <= 32 then
+  if ShellExecute(Handle, 'open', 'https://github.com/tony2u/rad6studio', nil, nil, SW_SHOWNORMAL) <= 32 then
     ShowMessage('No app opens web pages.');
 end;
 
@@ -121,6 +145,37 @@ begin
   Inc(FNotes);
   if not ShowNotification(FNotes, 'Device Demo', 'Notification ' + IntToStr(FNotes) + ': ' + EditText.Text) then
     ShowMessage('Notifications are not allowed.');
+end;
+
+procedure TDeviceForm.ButtonSpeakClick(Sender: TObject);
+begin
+  if FSpeech.Failed then ShowMessage('The device has no speech engine.')
+  else FSpeech.Speak(EditText.Text);
+end;
+
+{ the work: a timer counting the seconds, which goes on while the program is in the background; its count in the
+  label and the notification }
+procedure TDeviceForm.ButtonBackgroundClick(Sender: TObject);
+begin
+  if BackgroundWorkRunning then
+  begin
+    TimerWork.Enabled := False;
+    StopBackgroundWork;
+    ButtonBackground.Caption := 'Work in the background';
+    LabelWork.Caption := Format('Stopped after %d seconds.', [FSeconds]);
+    Exit;
+  end;
+  FSeconds := 0;
+  StartBackgroundWork('Device Demo', 'Counting the seconds');
+  TimerWork.Enabled := True;
+  ButtonBackground.Caption := 'Stop the work';
+end;
+
+procedure TDeviceForm.TimerWorkTimer(Sender: TObject);
+begin
+  Inc(FSeconds);
+  LabelWork.Caption := Format('Working for %d seconds.', [FSeconds]);
+  UpdateBackgroundWork(Format('Working for %d seconds', [FSeconds]));
 end;
 
 { ---- the sensors ---- }
@@ -205,6 +260,44 @@ begin
   finally
     B.Free;
   end;
+end;
+
+{ ---- Bluetooth and NFC ---- }
+
+procedure TDeviceForm.ButtonPairedClick(Sender: TObject);
+begin
+  ListDevices.Items.Clear;
+  if not BluetoothAvailable then LabelBluetooth.Caption := 'Bluetooth: this device has none.'
+  else if not EnableBluetooth then LabelBluetooth.Caption := 'Bluetooth: switched off.'
+  else
+    LabelBluetooth.Caption := Format('Bluetooth: %d paired devices.', [PairedDevices(ListDevices.Items)]);
+end;
+
+procedure TDeviceForm.ButtonNfcClick(Sender: TObject);
+begin
+  if not FNfc.Available then LabelTag.Caption := 'NFC: this device has none.'
+  else if not FNfc.Enabled then LabelTag.Caption := 'NFC: switched off in the settings.'
+  else
+  begin
+    FNfc.Active := not FNfc.Active;
+    if FNfc.Active then
+    begin
+      ButtonNfc.Caption := 'Stop reading';
+      LabelTag.Caption := 'NFC: hold a tag to the phone.';
+    end
+    else
+    begin
+      ButtonNfc.Caption := 'Read NFC tags';
+      LabelTag.Caption := 'NFC:';
+    end;
+  end;
+end;
+
+procedure TDeviceForm.NfcTag(Sender: TObject; const TagId: string; Records: TStrings);
+begin
+  LabelTag.Caption := 'NFC: tag ' + TagId;
+  if Records.Count = 0 then MemoTag.Text := '(no records)' else MemoTag.Lines.Assign(Records);
+  Vibrate(100);
 end;
 
 end.

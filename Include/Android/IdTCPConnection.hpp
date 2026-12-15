@@ -31,14 +31,16 @@ class TIdTCPConnection : public TIdComponent
   bool FClosedGracefully, FReadLnSplit, FReadLnTimedOut, FASCIIFilter;
   TIdManagedBuffer FInputBuffer;
   TIdIOHandlerSocket FSocket;
+  TIdIOHandler FIOHandler;
   TIdMaxLineAction FMaxLineAction;
   int FMaxLineLength, FReadTimeout, FRecvBufferSize, FSendBufferSize;
   TNotifyEvent FOnDisconnected;
+  TIdIOHandlerSocket GetSocket();
   TBytes TakeBytes(int Count);
   void SendBytes(const TBytes &B);
   int Buffered();
   protected:
-  void AttachSocket(TNetSocket ANet);
+  void AttachSocket(TNetSocket ANet, const String &AHost);
   virtual void DoOnDisconnected();
   public:
   virtual TIdTCPConnection(TComponent AOwner);
@@ -78,6 +80,7 @@ class TIdTCPConnection : public TIdComponent
   __property bool ReadLnSplit;
   __property bool ReadLnTimedOut;
   __property TIdIOHandlerSocket Socket;
+  __property TIdIOHandler IOHandler;
   __property bool ASCIIFilter;
   __property int MaxLineLength;
   __property TIdMaxLineAction MaxLineAction;

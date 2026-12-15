@@ -1,0 +1,9 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.web
+Label=Web Demo
+
+[FileVersion]
+Version=6.0

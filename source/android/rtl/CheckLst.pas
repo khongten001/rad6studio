@@ -17,7 +17,7 @@ unit CheckLst;
 interface
 
 uses
-  Classes, Graphics, Controls, StdCtrls, AndroidApi;
+  Classes, Graphics, Controls, StdCtrls, AndroidApi, MaterialRoles;
 
 type
   TCheckListBox = class(TListBox)

@@ -38,7 +38,7 @@ object FormsMainForm: TFormsMainForm
   end
   object LabelLog: TLabel
     Left = 8
-    Top = 220
+    Top = 304
     Width = 68
     Height = 13
     Caption = 'What happened'
@@ -115,11 +115,29 @@ object FormsMainForm: TFormsMainForm
   end
   object ListLog: TListBox
     Left = 8
-    Top = 240
+    Top = 324
     Width = 344
-    Height = 388
+    Height = 304
     ItemHeight = 13
     TabOrder = 2
+  end
+  inline FrameApples: TCounterFrame
+    Left = 8
+    Top = 216
+    Width = 344
+    Height = 40
+    TabOrder = 3
+  end
+  inline FramePears: TCounterFrame
+    Left = 8
+    Top = 256
+    Width = 344
+    Height = 40
+    TabOrder = 4
+    inherited LabelTitle: TLabel
+      Width = 28
+      Caption = 'Pears'
+    end
   end
   object ApplicationEvents1: TApplicationEvents
     OnActivate = ApplicationEvents1Activate

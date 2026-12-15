@@ -26,17 +26,17 @@ function NotificationsAllowed: Boolean;
 function ShowNotification(Id: Integer; const Title, Text: string): Boolean;
 procedure CancelNotification(Id: Integer);
 procedure CancelAllNotifications;
+{ a notification of the program (Ongoing: one the user cannot swipe away - a foreground service's), shown by
+  PostNotification as notification Id (again: changed) }
+function BuildNotification(const Title, Text: string; Ongoing: Boolean): JNotification;
+procedure PostNotification(Id: Integer; N: JNotification);
 
 implementation
 
 uses
-  AndroidDevice;
+  Forms, AndroidDevice;
 
 type
-  {$JAVA 'android/app/Notification'}
-  JNotification = class(JObject)
-  end;
-
   {$JAVA 'android/app/PendingIntent'}
   JPendingIntent = class(JObject)
   public
@@ -51,6 +51,7 @@ type
     function setContentTitle(Title: JCharSequence): JNotificationBuilder;
     function setContentText(Text: JCharSequence): JNotificationBuilder;
     function setAutoCancel(AutoCancel: Boolean): JNotificationBuilder;
+    function setOngoing(Ongoing: Boolean): JNotificationBuilder;
     function setContentIntent(Intent: JPendingIntent): JNotificationBuilder;
     function build: JNotification;
   end;
@@ -93,13 +94,11 @@ begin
   else Result := Manager.areNotificationsEnabled;
 end;
 
-function ShowNotification(Id: Integer; const Title, Text: string): Boolean;
+function BuildNotification(const Title, Text: string; Ongoing: Boolean): JNotification;
 var
   B: JNotificationBuilder;
   Launch: JIntent;
 begin
-  Result := NotificationsAllowed;
-  if not Result then Exit;
   if not ChannelMade then
   begin
     Manager.createNotificationChannel(JNotificationChannel.Create(ChannelId, 'Notifications', ImportanceDefault));
@@ -109,10 +108,22 @@ begin
   B.setSmallIcon(InfoIcon);
   B.setContentTitle(Title);
   B.setContentText(Text);
-  B.setAutoCancel(True);
+  B.setAutoCancel(not Ongoing);
+  B.setOngoing(Ongoing);
   Launch := AndroidActivity.getPackageManager.getLaunchIntentForPackage(AndroidActivity.getPackageName);
   if Launch <> nil then B.setContentIntent(JPendingIntent.getActivity(AndroidActivity, 0, Launch, PendingFlags));
-  Manager.notify(Id, B.build);
+  Result := B.build;
+end;
+
+procedure PostNotification(Id: Integer; N: JNotification);
+begin
+  Manager.notify(Id, N);
+end;
+
+function ShowNotification(Id: Integer; const Title, Text: string): Boolean;
+begin
+  Result := NotificationsAllowed;
+  if Result then PostNotification(Id, BuildNotification(Title, Text, False));
 end;
 
 procedure CancelNotification(Id: Integer);

@@ -12,14 +12,15 @@ unit SdRunTools;
 
 { D6 Studio - the program the IDE runs, watched, for the main window: Run | Profile (SdProfSampler's sampling, the
   Profiler view, the profiles' heat in the editor), the Diagnostic Tools (the program's processor and memory, the
-  debugger's events on its lane), FastMM4's leak reports of the programs debugged (the Memory Leaks view) and the
-  snapshots of their heap (the Heap Snapshots view). The main form (SdMain's TAppBuilder) owns one TSdRunTools. }
+  debugger's events on its lane), FastMM4's leak reports of the programs debugged (the Memory Leaks view), the
+  snapshots of their heap (the Heap Snapshots view) and the exception reports of the programs built with them (the
+  Crash Reports view). The main form (SdMain's TAppBuilder) owns one TSdRunTools. }
 
 interface
 
 uses
   Windows, Classes, Forms, SdDock, SdEditorPage, SdDbgEngine, SdDbgLeaks, SdDbgHeap, SdProfSampler, SdProfile,
-  SdProfilerView, SdLeaksView, SdHeapView, SdDiagView, SdProject;
+  SdProfilerView, SdLeaksView, SdHeapView, SdDiagView, SdCrashView, SdProject;
 
 type
   TSdRunTools = class
@@ -32,6 +33,8 @@ type
     FHeapView: THeapView;            // the snapshots of the heap of the programs debugged
     FHeapPanel: TSdDockPanel;        // ... its view of the dock
     FHeapDirProject: string;         // the project the view's SnapshotDir is of
+    FCrashView: TCrashReportsView;   // the exception reports of the programs built with them
+    FCrashPanel: TSdDockPanel;       // ... its view of the dock
     FDiagView: TDiagToolsView;       // the processor and memory of the program the IDE runs
     FDiagPanel: TSdDockPanel;        // ... its view of the dock
     FDiagPid: Cardinal;              // ... the process it follows (0: none)
@@ -49,13 +52,16 @@ type
     procedure ProfileShow(P: TSdProfile);
     procedure LeaksChanged(Sender: TObject);
     procedure LeaksRecordStacks(Sender: TObject);
+    procedure CrashChanged(Sender: TObject);
+    function CrashProgram: string;
+    function CrashFindSource(const Name: string): string;
     procedure HeapTake(Sender: TObject);
     procedure HeapChanged(Sender: TObject);
     procedure DiagTick(Sender: TObject);
   public
     constructor Create(Main: TForm);
-    { the Profiler, Memory Leaks and Heap Snapshots views as tabs of Bottom's group in Dock, the Diagnostic Tools in
-      RightFull: hidden }
+    { the Profiler, Memory Leaks, Heap Snapshots and Crash Reports views as tabs of Bottom's group in Dock, the
+      Diagnostic Tools in RightFull: hidden }
     procedure MakeViews(Dock: TSdDock; Bottom: TSdDockPanel; RightFull: TSdDockArea);
     { the main form closes: the sampling ends, the program runs on }
     procedure EndRuns;
@@ -83,6 +89,8 @@ type
     property LeaksPanel: TSdDockPanel read FLeaksPanel;
     property HeapView: THeapView read FHeapView;
     property HeapPanel: TSdDockPanel read FHeapPanel;
+    property CrashView: TCrashReportsView read FCrashView;
+    property CrashPanel: TSdDockPanel read FCrashPanel;
     property DiagView: TDiagToolsView read FDiagView;
     property DiagPanel: TSdDockPanel read FDiagPanel;
   end;
@@ -132,6 +140,19 @@ begin
   FLeaksPanel.StatusAction := FLeaksView.aLeakStacks;
   FLeaksPanel.ShowStatus := True;
   Dock.HidePanel(FLeaksPanel);
+  { the exception reports of the programs built with them: the active project's, files opened }
+  FCrashView := TCrashReportsView.Create(App);
+  FCrashView.OnMenuPopup := App.PaneMenuPopup;
+  FCrashView.OnOpen := App.SearchOpen;
+  FCrashView.OnProgram := CrashProgram;
+  FCrashView.OnFindSource := CrashFindSource;
+  FCrashView.OnChanged := CrashChanged;
+  FCrashPanel := Dock.AddTab(FCrashView, 'CrashReports', 'Crash Reports', Bottom);
+  FCrashPanel.ToolBar := FCrashView.Bar;
+  FCrashPanel.FocusControl := FCrashView.CrashList;
+  FCrashPanel.PopupMenu := FCrashView.CrashPopup;
+  FCrashPanel.ShowStatus := True;
+  Dock.HidePanel(FCrashPanel);
   { the snapshots of the heap of the programs run under the debugger }
   FHeapView := THeapView.Create(App);
   FHeapView.OnMenuPopup := App.PaneMenuPopup;
@@ -263,6 +284,43 @@ begin
     FLeaksPanel.StatusText := FLeaksView.Summary + ' - no stacks: click here to record them'
   else
     FLeaksPanel.StatusText := FLeaksView.Summary;
+end;
+
+procedure TSdRunTools.CrashChanged(Sender: TObject);
+begin
+  if (FCrashPanel = nil) or TAppBuilder(FMain).IsClosing then Exit;
+  if FCrashView.Summary <> '' then FCrashPanel.TabTextColor := UIErrorTabText else FCrashPanel.TabTextColor := clNone;
+  FCrashPanel.StatusText := FCrashView.Summary;
+end;
+
+{ the program of the active project, whose reports the view reads ('' none) }
+function TSdRunTools.CrashProgram: string;
+begin
+  if TAppBuilder(FMain).CurrentProject = nil then Result := ''
+  else Result := TAppBuilder(FMain).CurrentProject.ExeName;
+end;
+
+{ a source file a report names without its folder: in the active project's folders and search path, as the debugger
+  finds its sources; Name itself when none has it }
+function TSdRunTools.CrashFindSource(const Name: string): string;
+var
+  Dirs: TStringList;
+  I: Integer;
+begin
+  Result := Name;
+  if (Name = '') or FileExistsU(Name) then Exit;
+  Dirs := TStringList.Create;
+  try
+    TAppBuilder(FMain).DebugSourceDirs(Dirs);
+    for I := 0 to Dirs.Count - 1 do
+      if FileExistsU(IncludeTrailingPathDelimiter(Dirs[I]) + ExtractFileName(Name)) then
+      begin
+        Result := IncludeTrailingPathDelimiter(Dirs[I]) + ExtractFileName(Name);
+        Exit;
+      end;
+  finally
+    Dirs.Free;
+  end;
 end;
 
 { the Diagnostic Tools follow the program Pid the IDE started on this machine (Name: its file's name) - with the

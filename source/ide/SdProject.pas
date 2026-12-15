@@ -378,6 +378,7 @@ type
     FFinishRoom: Boolean;          // ... the room for Edit and Continue added
     FFinishRunMap: string;         // ... the detailed map kept as its DebugMapFile ('' none) ...
     FFinishDropMap: Boolean;       // ... and taken from beside it
+    FFinishArchive: string;        // ... the detailed map the build archive keeps ('' none)
     FEventCommands: array[TSdBuildEvent] of string;   // CommandsNextRun: each build event's commands, a line each ...
     FEventDir: string;                 // ... and their folder
     FJob: THandle;                 // the job of the command RunCommands runs (0 none)
@@ -396,9 +397,10 @@ type
     { without -Q in Args dcc32 reports its position continuously (OnProgress) }
     function Run(const Dcc32, Args, WorkDir, SearchPath: string): Boolean;
     { the next Run only: when it succeeds, FinishProgram(Exe, Major, Minor, MoveDebug, SymbolMap, Room, RunMap,
-      DropMap) before it returns - part of the compile, so the progress dialog stays until the program is finished }
+      DropMap, ArchiveMap) before it returns - part of the compile, so the progress dialog stays until the program is
+      finished }
     procedure FinishNextRun(const Exe: string; Major, Minor: Word; MoveDebug: Boolean; const SymbolMap: string;
-      Room: Boolean = False; const RunMap: string = ''; DropMap: Boolean = False);
+      Room: Boolean = False; const RunMap: string = ''; DropMap: Boolean = False; const ArchiveMap: string = '');
     { what D6 Studio found about the sources it gives dcc32: Lines (as dcc32 writes its
       messages, with full file names) are the first messages of the next Run }
     procedure Note(Lines: TStrings);
@@ -799,10 +801,13 @@ function CutDebugInfo(const ExeName: string; var B: string): Boolean;
   and what changed at its end written back): its header modernized (ModernizeHeader with Major.Minor;
   Major 0: not), the symbol table of the detailed map SymbolMap added as a section ('' none: exception
   reports, SdDiag.ModuleSymbol), the room for Edit and Continue added (Room: SdDbgPatch.PatchRoomName), Run's
-  debug information moved out (MoveDebug), and the detailed map RunMap kept as the program's DebugMapFile ('' none;
-  DropMap: taken from beside the program, which was not asked to have one) }
+  debug information moved out (MoveDebug), the detailed map RunMap kept as the program's DebugMapFile ('' none;
+  DropMap: taken from beside the program, which was not asked to have one), and the detailed map ArchiveMap kept in
+  the build archive under the program's checksum - set when the linker wrote none - and image size, with its headers
+  (SdCrashReports.ArchiveBuild; '' none) }
 function FinishProgram(const ExeName: string; Major, Minor: Word; MoveDebug: Boolean;
-  const SymbolMap: string; Room: Boolean = False; const RunMap: string = ''; DropMap: Boolean = False): Boolean;
+  const SymbolMap: string; Room: Boolean = False; const RunMap: string = ''; DropMap: Boolean = False;
+  const ArchiveMap: string = ''): Boolean;
 { Project Options | Application | Icon: the icon group MAINICON of a project's .res, replaced
   by the images of an .ico stream (other resources stay) / written to Ico as an .ico file }
 function SetProjectIcon(const ResFile: string; Ico: TStream): Boolean;
@@ -873,6 +878,9 @@ function ExpandRadMacros(const S: string): string;
 { the .dof's section of an Android project's options (SdBuildRun.ReadAndroidOptions) }
 const
   AndroidSection = 'Android';
+  { the keys of AndroidSection that name one program: never in the default options }
+  AndroidPackageKey = 'Package';
+  AndroidLabelKey = 'Label';
 
 { P is an Android project (nil: no project) }
 function IsAndroid(P: TSdProject): Boolean;
@@ -895,9 +903,9 @@ type
   TSdPathExpander = function(const S: string): string;
 
 const
-  { the project options of D6 Studio in the .dof (not Delphi 6 keys: a section of their own):
+  { the project options of RAD Studio in the .dof (not Delphi 6 keys: a section of their own):
     "Enable runtime themes", the DPI awareness and the target platform }
-  ThemeSection = 'D6 Studio';
+  ThemeSection = 'RAD Studio';
   ThemeKey = 'ThemeManifest';
   { Target Windows (TSdProject.TargetWindows): Utf8CodePage=1 Windows 10 1903 or later (the
     default), WindowsXP=1 Windows XP or later, neither Windows Vista or later }
@@ -1002,7 +1010,8 @@ implementation
 
 uses
   Registry, StrUtils, SdFormSrc, SdDelphiDir, SdSettings, SdEnvOptions,
-  SdDebuggerOptions, SdPasLex, SdPEHeader, SdResImage, SdCppNew, SdCppSrc, SdDbgTD32, SdDbgPatch, SdDiag;
+  SdDebuggerOptions, SdPasLex, SdPEHeader, SdResImage, SdCppNew, SdCppSrc, SdDbgTD32, SdDbgPatch, SdDiag,
+  SdCrashReports;
 
 const
   CRLF = #13#10;
@@ -2147,7 +2156,7 @@ begin
 end;
 
 function FinishProgram(const ExeName: string; Major, Minor: Word; MoveDebug: Boolean;
-  const SymbolMap: string; Room: Boolean; const RunMap: string; DropMap: Boolean): Boolean;
+  const SymbolMap: string; Room: Boolean; const RunMap: string; DropMap: Boolean; const ArchiveMap: string): Boolean;
 var
   H: THandle;
   B, Symbols: string;
@@ -2170,8 +2179,10 @@ begin
         if At < Changed then Changed := At;
         Result := True;
       end;
+      { a build the archive keeps tells its reports' builds apart by its checksum: one the linker left 0 is set }
+      if (ArchiveMap <> '') and (PEDWord(B, PE + 24 + 64) = 0) then Result := True;
       { a modern header's checksum, or one the linker wrote, right for the bytes as they are }
-      if Header or (Result and (PEDWord(B, PE + 24 + 64) <> 0)) then
+      if Header or (Result and ((PEDWord(B, PE + 24 + 64) <> 0) or (ArchiveMap <> ''))) then
       begin
         SetPEChecksum(B, PE);
         Result := True;
@@ -2183,6 +2194,8 @@ begin
       CloseHandle(H);
     end;
     if RunMap <> '' then KeepDebugMap(ExeName, B, RunMap, DropMap);
+    if ArchiveMap <> '' then
+      ArchiveBuild(ExtractFileName(ExeName), ArchiveMap, Copy(B, 1, 4096), PEDWord(B, PE + 24 + 64), PEDWord(B, PE + 80));
   except
     Result := False;
   end;
@@ -2832,6 +2845,9 @@ end;
 procedure TSdProject.ReadOptions;
 var
   New: Boolean;
+  Keys, Values: TStringList;
+  I, P: Integer;
+  S: string;
 begin
   FreeAndNil(FDof);
   FOptionsModified := False;
@@ -2854,6 +2870,32 @@ begin
   FDof := OpenSystemIniFile(ChangeFileExt(FFileName, '.dof'));
   { a project without options starts with the default ones (Project Options | Default) }
   if New then CopyOptions(DefaultOptions, FDof);
+  { RAD Studio 2.1 and earlier kept the options in [D6 Studio] (the port's first name): they are read from
+    [RAD Studio] now, so a project of those is moved over - the platform, the DPI awareness and the rest read
+    from the new section, which then also saves them }
+  if not New then
+  begin
+    Keys := TStringList.Create;
+    Values := TStringList.Create;
+    try
+      FDof.ReadSection(ThemeSection, Keys);
+      if Keys.Count = 0 then
+      begin
+        FDof.ReadSectionValues('D6 Studio', Values);
+        for I := 0 to Values.Count - 1 do
+        begin
+          S := Values[I];
+          P := Pos('=', S);
+          if P <= 1 then Continue;
+          FDof.WriteString(ThemeSection, Copy(S, 1, P - 1), Copy(S, P + 1, Length(S)));
+        end;
+        if Values.Count > 0 then FDof.EraseSection('D6 Studio');
+      end;
+    finally
+      Values.Free;
+      Keys.Free;
+    end;
+  end;
 end;
 
 procedure TSdProject.Load(const AFileName: string);
@@ -2901,8 +2943,10 @@ begin
   try
     D.Clear;
     CopyOptions(FDof, D);
-    { the run parameters belong to one program }
+    { the run parameters belong to one program, and so do an Android program's package name and label }
     D.EraseSection('Parameters');
+    D.DeleteKey(AndroidSection, AndroidPackageKey);
+    D.DeleteKey(AndroidSection, AndroidLabelKey);
     ForceDirectories(ExtractFilePath(DefaultOptionsFile));
     WriteSystemIniFile(D);
   finally
@@ -3611,6 +3655,8 @@ begin
   Result := False;
 end;
 
+{ a package builds for Windows only: never Android, also when the default options (a package without a .dof of its own)
+  say Android }
 function TSdProject.Platform: TSdPlatform;
 begin
   if FCpp then
@@ -3619,6 +3665,7 @@ begin
     Exit;
   end;
   PlatformByName(OptStr(ThemeSection, PlatformKey, ''), Result);
+  if (Result = spAndroid) and IsPackage then Result := spWin32;
 end;
 
 procedure TSdProject.SetPlatform(Value: TSdPlatform);
@@ -3875,7 +3922,7 @@ begin
 end;
 
 { the extension of the program or library the compiler writes: Application | Target file
-  extension (dcc32's -TX), else exe or dll; an Android program's package is an apk }
+  extension (dcc32's -TX), else exe or dll; an Android program's package is an apk, an Android library's an aar }
 function TSdProject.TargetExt: string;
 begin
   if FCpp then
@@ -3885,7 +3932,7 @@ begin
   end;
   if Platform = spAndroid then
   begin
-    Result := 'apk';
+    if IsLibrary then Result := 'aar' else Result := 'apk';
     Exit;
   end;
   Result := Trim(OptStr(ThemeSection, 'TargetExt', ''));
@@ -4856,7 +4903,7 @@ begin
   for I := 1 to Length(Name) do
     if Name[I] in ['a'..'z', 'A'..'Z', '0'..'9'] then Result := Result + LowerCase(Name[I]);
   if (Result = '') or (Result[1] in ['0'..'9']) then Result := 'app' + Result;
-  Result := P.OptStr(AndroidSection, 'Package', 'org.d6studio.' + Result);
+  Result := P.OptStr(AndroidSection, AndroidPackageKey, 'org.d6studio.' + Result);
 end;
 
 function PlatformDefines(Platform: TSdPlatform): string;
@@ -5522,7 +5569,7 @@ begin
 end;
 
 procedure TSdCompiler.FinishNextRun(const Exe: string; Major, Minor: Word; MoveDebug: Boolean;
-  const SymbolMap: string; Room: Boolean; const RunMap: string; DropMap: Boolean);
+  const SymbolMap: string; Room: Boolean; const RunMap: string; DropMap: Boolean; const ArchiveMap: string);
 begin
   FFinishExe := Exe;
   FFinishMajor := Major;
@@ -5532,6 +5579,7 @@ begin
   FFinishRoom := Room;
   FFinishRunMap := RunMap;
   FFinishDropMap := DropMap;
+  FFinishArchive := ArchiveMap;
 end;
 
 function TSdCompiler.Run(const Dcc32, Args, WorkDir, SearchPath: string): Boolean;
@@ -5639,9 +5687,9 @@ begin
   if P > 1 then FTotalLines := StrToIntDef(Trim(Copy(FSummary, 1, P - 1)), FTotalLines);
   Result := (FExitCode = 0) and (FErrors = 0) and not FCancelled;
   if Result and (Exe <> '') and ((FFinishMajor <> 0) or FFinishMoveDebug or (FFinishMap <> '') or FFinishRoom or
-    (FFinishRunMap <> '')) then
+    (FFinishRunMap <> '') or (FFinishArchive <> '')) then
     FinishProgram(Exe, FFinishMajor, FFinishMinor, FFinishMoveDebug, FFinishMap, FFinishRoom, FFinishRunMap,
-      FFinishDropMap);
+      FFinishDropMap, FFinishArchive);
   { the post-build commands: on the finished program, their lines after the compiler's messages }
   if Result then Result := RunEvent(bePostBuild, After, SearchPath);
 end;

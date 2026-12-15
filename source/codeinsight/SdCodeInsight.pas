@@ -2896,8 +2896,10 @@ begin
   begin
     if (Depth > 64) or D.IsForward or not (D.Kind in StructKinds) then Exit;
     Named := (D.Ancestors <> nil) and (D.Ancestors.Count > 0);
+    { TObject and IInterface, and a Java type that names no ancestor (Java's roots: the engine's AncestorOf) }
     Root := (D.Sym <> nil) and ((D.Kind = tyClass) and SameText(D.Sym.Name, 'TObject') or
-      (D.Kind = tyInterface) and (SameText(D.Sym.Name, 'IInterface') or SameText(D.Sym.Name, 'IUnknown')));
+      (D.Kind = tyInterface) and (SameText(D.Sym.Name, 'IInterface') or SameText(D.Sym.Name, 'IUnknown'))) or
+      D.IsJava and not Named;
     if D.Kind = tyRecord then Anc := nil else Anc := Eng.AncestorOf(D);
     if (Anc = nil) and (Named or (D.Kind in [tyClass, tyInterface]) and not Root) then Exit;
     D := Anc;
@@ -2922,7 +2924,8 @@ begin
     if U.IntfUnits[I] = nil then Exit;
   for I := 0 to High(U.ImplUnits) do
     if U.ImplUnits[I] = nil then Exit;
-  if (Eng.SystemUnit = nil) or (Eng.SysInitUnit = nil) then Exit;
+  { System, and SysInit where the compiler has one: Delphi's do, the Android compiler (its symbol ANDROID) has none }
+  if (Eng.SystemUnit = nil) or (Eng.SysInitUnit = nil) and (Eng.Defines.IndexOf('ANDROID') < 0) then Exit;
   R := Routine;
   while R <> nil do
   begin

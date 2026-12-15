@@ -5,3 +5,5 @@ bool NotificationsAllowed();
 bool ShowNotification(int Id, const String &Title, const String &Text);
 void CancelNotification(int Id);
 void CancelAllNotifications();
+JNotification BuildNotification(const String &Title, const String &Text, bool Ongoing);
+void PostNotification(int Id, JNotification N);

@@ -28,6 +28,8 @@ const
   jeThreadStart = 6;
   jeThreadDeath = 7;
   jeClassPrepare = 8;
+  { a field written (a data breakpoint's; 20 is a field read) }
+  jeFieldModification = 21;
   jeVmStart = 90;
   jeVmDeath = 99;
   { suspend policies }
@@ -65,6 +67,8 @@ type
     Signature: string;             // ... its signature
     Exception: TJdwpValue;         // an exception thrown
     Caught: Boolean;               // ... and caught somewhere
+    Field: TJdwpId;                // a field written: the field
+    NewValue: TJdwpValue;          // ... the value it is given
   end;
   TJdwpEvents = array of TJdwpEvent;
   TJdwpMember = record
@@ -175,12 +179,17 @@ type
     function ModClassMatch(const Pattern: string): string;
     function ModClassExclude(const Pattern: string): string;
     function ModLocation(const L: TJdwpLocation): string;
+    { a field's events only (FieldOnly: the class that declares it), an object's only (InstanceOnly) }
+    function ModField(RefType, Field: TJdwpId): string;
+    function ModInstance(Obj: TJdwpId): string;
     function ModException(RefType: TJdwpId; Caught, Uncaught: Boolean): string;
     function ModStep(Thread: TJdwpId; Size, Depth: Integer): string;
     { threads and their frames }
     function AllThreads: TJdwpValues;              // their IDs in Obj
     function Frames(Thread: TJdwpId): TJdwpFrames;
     function ThreadName(Thread: TJdwpId): string;
+    { ThreadReference.Status: 0 zombie, 1 running, 2 sleeping, 3 waiting for a monitor, 4 waiting }
+    function ThreadStatus(Thread: TJdwpId): Integer;
     function FrameValues(Thread, Frame: TJdwpId; const Slots: array of Integer; const Tags: string): TJdwpValues;
     function ThisObject(Thread, Frame: TJdwpId): TJdwpValue;
     { objects, strings, arrays }
@@ -476,6 +485,16 @@ begin
             E.Signature := R.Str;
             R.I32;
           end;
+        jeFieldModification:
+          begin
+            E.Thread := R.Id(ikObject);
+            E.Loc := R.Loc;
+            R.U8;
+            E.RefType := R.Id(ikRefType);
+            E.Field := R.Id(ikField);
+            R.Value;                       // the object (null: a static field)
+            E.NewValue := R.Value;
+          end;
         9: E.Signature := R.Str;           // a class unloaded
         jeVmDeath: ;
       else
@@ -754,6 +773,16 @@ begin
   Result := #6 + BEStr(Pattern);
 end;
 
+function TJdwpClient.ModField(RefType, Field: TJdwpId): string;
+begin
+  Result := #9 + Id(ikRefType, RefType) + Id(ikField, Field);
+end;
+
+function TJdwpClient.ModInstance(Obj: TJdwpId): string;
+begin
+  Result := #11 + Id(ikObject, Obj);
+end;
+
 function TJdwpClient.ModLocation(const L: TJdwpLocation): string;
 begin
   Result := #7 + LocBytes(L);
@@ -804,6 +833,18 @@ end;
 function TJdwpClient.ThreadName(Thread: TJdwpId): string;
 begin
   Result := RequestStr(11, 1, Id(ikObject, Thread));
+end;
+
+function TJdwpClient.ThreadStatus(Thread: TJdwpId): Integer;
+var
+  R: TJdwpReader;
+begin
+  R := Request(11, 4, Id(ikObject, Thread));
+  try
+    Result := R.I32;
+  finally
+    R.Free;
+  end;
 end;
 
 function TJdwpClient.FrameValues(Thread, Frame: TJdwpId; const Slots: array of Integer; const Tags: string): TJdwpValues;

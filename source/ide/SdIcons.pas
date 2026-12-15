@@ -158,7 +158,11 @@ type
     { the desktops' menu: Save Desktop, Delete (a desktop) }
     iiDesktopSave, iiDesktopDelete,
     { Run | Apply Code Changes (Edit and Continue), Run | Restart Routine }
-    iiApplyCodeChanges, iiRestartRoutine);
+    iiApplyCodeChanges, iiRestartRoutine,
+    { File | New | Android Application }
+    iiAndroid,
+    { Run | Apply Form Changes }
+    iiApplyFormChanges);
 
 const
   { the icons that also come at 32 x 32 (ICONS32, in this order): File | New | Other's items, and the

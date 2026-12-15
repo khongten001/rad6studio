@@ -119,4 +119,9 @@ type
     { the folder of the runtime's units every Android program is compiled with: System, SysUtils, Classes, Forms and
       the VCL's other names on Android's views ('' not installed) }
     function AndroidRuntime: string;
+    { the developers' guide to Android programs, ANDROID.md beside the IDE ('' not installed) }
+    function AndroidGuide: string;
+    { the log of the device a Run goes to, as adb's logcat has it now: its last MaxLines lines, with ProgramOnly only the
+      active project's process'; False with the reason in Error when there is no adb, device or running program }
+    function AndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean; out Error: string): Boolean;
   end;

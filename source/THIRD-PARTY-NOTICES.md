@@ -410,3 +410,17 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Roboto
+
+Roboto ([roboto-3-classic](https://github.com/googlefonts/roboto-3-classic) 3.016, its faces hinted for Windows) is Android's
+typeface, in which the Material controls draw their texts on Windows - in the form designer and in Win32 programs - as
+the phone draws them; D6 Studio's setup installs five of its TrueType faces (Regular, Medium, Bold, Italic, Bold Italic)
+unchanged with the Material controls. It is licensed under the SIL Open Font License, Version 1.1 - its text is the one
+under JetBrains Mono above:
+
+```
+Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+```

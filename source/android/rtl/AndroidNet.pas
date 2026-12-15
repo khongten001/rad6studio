@@ -60,11 +60,12 @@ type
     FEnded: Boolean;               // the connection is over: closed by either side, or an error (FError)
     FError: Integer;
     { the arguments and the result of the calls run aside }
-    FHost, FBoundIP: string;
+    FHost, FBoundIP, FErrorText: string;
     FPort, FBoundPort, FTimeout, FResult: Integer;
     procedure Attach(S: JSocket);
     procedure Append(const B: TBytes; Count: Integer);
     procedure DoConnect;
+    procedure DoStartTls;
     procedure DoFill;
     procedure Fail(E: JObject);
   public
@@ -75,6 +76,9 @@ type
     { Host's Port, within Timeout milliseconds (0: the system's limit), from BoundIP's BoundPort ('' and 0: any);
       0 connected, else the error }
     function Connect(const Host: string; Port, Timeout: Integer; const BoundIP: string; BoundPort: Integer): Integer;
+    { TLS from now on over the connection to Host, its certificate checked against Host's name: 0, else the error
+      (ErrorText Java's words) }
+    function StartTls(const Host: string): Integer;
     { waits up to Timeout milliseconds (NetForever: until bytes come) for bytes and keeps them: how many came, 0 none
       in time, -1 the connection is over (Error: 0 the peer closed it, else why) }
     function Fill(Timeout: Integer): Integer;
@@ -99,6 +103,7 @@ type
     property Count: Integer read FCount;
     property Ended: Boolean read FEnded;
     property Error: Integer read FError;
+    property ErrorText: string read FErrorText;
   end;
 
   { a socket that listens for connections }
@@ -143,6 +148,44 @@ type
     function Active: Boolean;
     function LocalPort: Integer;
     property Error: Integer read FError;
+  end;
+
+  { an HTTP or HTTPS request on Android's own client - its TLS and certificates, chunked and compressed bodies -: Execute
+    sends it and takes the response's status and headers, Read its body part by part; each wait on the network runs
+    aside. Redirects are the caller's. }
+  TNetHttp = class
+  private
+    FConn: JHttpURLConnection;
+    FIn: JInputStream;
+    FMethod, FURL, FStatus, FErrorText: string;
+    FHeaders: TStrings;
+    FBody, FChunk: TBytes;
+    FHasBody: Boolean;
+    FCode, FError, FChunkLen: Integer;
+    FResponseHeaders: TStringList;
+    procedure DoExecute;
+    procedure DoRead;
+    procedure Fail(E: JThrowable);
+  public
+    ConnectTimeout: Integer;       // milliseconds, 0: the system's limit
+    ReadTimeout: Integer;
+    ProxyHost: string;             // '' none
+    ProxyPort: Integer;
+    constructor Create;
+    destructor Destroy; override;
+    { Method to URL with Headers ('Name: Value' lines) and, when HasBody, Body: 0 when a response came (Code), else
+      WinSock's error (ErrorText Java's words) }
+    function Execute(const Method, URL: string; Headers: TStrings; const Body: TBytes; HasBody: Boolean): Integer;
+    { the next part of the response's body, waiting for it: its length (0: the body ended), -1 an error (Error) }
+    function Read(out Data: TBytes): Integer;
+    procedure Close;
+    property Code: Integer read FCode;
+    { the status line: HTTP/1.1 200 OK }
+    property Status: string read FStatus;
+    { the response's headers, 'Name: Value' each, in the server's order }
+    property ResponseHeaders: TStringList read FResponseHeaders;
+    property Error: Integer read FError;
+    property ErrorText: string read FErrorText;
   end;
 
 { the device's IPv4 addresses, those of its interfaces that are up but not the loopback }
@@ -305,6 +348,36 @@ begin
   FBoundPort := BoundPort;
   FCount := 0;
   RunAside(DoConnect);
+  Result := FResult;
+end;
+
+procedure TNetSocket.DoStartTls;
+var
+  S: JSSLSocket;
+  P: JSSLParameters;
+begin
+  try
+    S := JSSLSocket(JSSLSocketFactory(JSSLSocketFactory.getDefault).createSocket(FSocket, FHost, FSocket.getPort, True));
+    P := S.getSSLParameters;
+    P.setEndpointIdentificationAlgorithm('HTTPS');
+    S.setSSLParameters(P);
+    S.startHandshake;
+    Attach(S);
+    FResult := 0;
+  except
+    on E: JThrowable do
+    begin
+      FResult := NetErrorOf(E);
+      FErrorText := 'SSL negotiation failed: ' + E.getMessage;
+    end;
+  end;
+end;
+
+function TNetSocket.StartTls(const Host: string): Integer;
+begin
+  FHost := Host;
+  FErrorText := '';
+  RunAside(DoStartTls);
   Result := FResult;
 end;
 
@@ -797,6 +870,146 @@ begin
       Result := Ports[I];
       Exit;
     end;
+end;
+
+{ ---- TNetHttp ---- }
+
+const
+  { what one part of a body holds at most }
+  HttpPartSize = 65536;
+
+constructor TNetHttp.Create;
+begin
+  inherited Create;
+  FResponseHeaders := TStringList.Create;
+end;
+
+destructor TNetHttp.Destroy;
+begin
+  Close;
+  FResponseHeaders.Free;
+  inherited Destroy;
+end;
+
+procedure TNetHttp.Fail(E: JThrowable);
+begin
+  FError := NetErrorOf(E);
+  FErrorText := E.getMessage;
+  if E is JSSLException then FErrorText := 'SSL negotiation failed: ' + FErrorText;
+  if FErrorText = '' then FErrorText := NetErrorText(FError);
+end;
+
+procedure TNetHttp.DoExecute;
+var
+  Dest: JOutputStream;
+  I, P: Integer;
+  K, V, Protocol: string;
+begin
+  try
+    if ProxyHost <> '' then
+      FConn := JHttpURLConnection(JURL.Create(FURL).openConnection(JProxy.Create(JProxyType.valueOf('HTTP'),
+        JInetSocketAddress.Create(ProxyHost, ProxyPort))))
+    else
+      FConn := JHttpURLConnection(JURL.Create(FURL).openConnection);
+    FConn.setInstanceFollowRedirects(False);
+    FConn.setUseCaches(False);
+    FConn.setConnectTimeout(ConnectTimeout);
+    FConn.setReadTimeout(ReadTimeout);
+    FConn.setRequestMethod(FMethod);
+    if FHeaders <> nil then
+      for I := 0 to FHeaders.Count - 1 do
+      begin
+        P := Pos(':', FHeaders[I]);
+        if P > 1 then
+          FConn.setRequestProperty(Trim(Copy(FHeaders[I], 1, P - 1)), Trim(Copy(FHeaders[I], P + 1, MaxInt)));
+      end;
+    if FHasBody then
+    begin
+      FConn.setDoOutput(True);
+      FConn.setFixedLengthStreamingMode(Length(FBody));
+      Dest := FConn.getOutputStream;
+      Dest.write(FBody, 0, Length(FBody));
+      Dest.close;
+    end;
+    FCode := FConn.getResponseCode;
+    { Android's client numbers the headers from 0, the status line not among them, and adds its own (X-Android-...) }
+    Protocol := 'HTTP/1.1';
+    I := 0;
+    repeat
+      K := FConn.getHeaderFieldKey(I);
+      V := FConn.getHeaderField(I);
+      if (K = '') and (V = '') then Break;
+      if SameText(K, 'X-Android-Selected-Protocol') and SameText(V, 'http/1.0') then Protocol := 'HTTP/1.0';
+      if (K <> '') and (Pos('X-ANDROID-', UpperCase(K)) <> 1) then FResponseHeaders.Add(K + ': ' + V);
+      Inc(I);
+    until False;
+    FStatus := Format('%s %d %s', [Protocol, FCode, FConn.getResponseMessage]);
+    { an error's body comes on the error stream; a response without a body has none }
+    if FCode >= 400 then FIn := FConn.getErrorStream
+    else
+      try
+        FIn := FConn.getInputStream;
+      except
+        on E: JIOException do FIn := nil;
+      end;
+  except
+    on E: JThrowable do Fail(E);
+  end;
+end;
+
+function TNetHttp.Execute(const Method, URL: string; Headers: TStrings; const Body: TBytes; HasBody: Boolean): Integer;
+begin
+  Close;
+  FMethod := Method;
+  FURL := URL;
+  FHeaders := Headers;
+  FBody := Body;
+  FHasBody := HasBody;
+  FCode := 0;
+  FStatus := '';
+  FError := 0;
+  FErrorText := '';
+  FResponseHeaders.Clear;
+  RunAside(DoExecute);
+  FHeaders := nil;
+  Result := FError;
+end;
+
+procedure TNetHttp.DoRead;
+begin
+  try
+    FChunkLen := FIn.read(FChunk, 0, Length(FChunk));
+    if FChunkLen < 0 then FChunkLen := 0;
+  except
+    on E: JThrowable do
+    begin
+      Fail(E);
+      FChunkLen := -1;
+    end;
+  end;
+end;
+
+function TNetHttp.Read(out Data: TBytes): Integer;
+var
+  I: Integer;
+begin
+  SetLength(Data, 0);
+  Result := 0;
+  if FIn = nil then Exit;
+  if Length(FChunk) = 0 then SetLength(FChunk, HttpPartSize);
+  RunAside(DoRead);
+  Result := FChunkLen;
+  if Result <= 0 then Exit;
+  SetLength(Data, Result);
+  for I := 0 to Result - 1 do Data[I] := FChunk[I];
+end;
+
+procedure TNetHttp.Close;
+begin
+  { disconnect closes the connection's socket, and with it the response's stream }
+  FIn := nil;
+  if FConn <> nil then FConn.disconnect;
+  FConn := nil;
 end;
 
 initialization

@@ -26,6 +26,7 @@ type
     FOnActivate, FOnDeactivate, FOnMinimize, FOnRestore: TNotifyEvent;
     FOnException: TExceptionEvent;
     FOnSettingChange: TSettingChangeEvent;
+    FOnIdle: TIdleEvent;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -39,6 +40,7 @@ type
     property OnMinimize: TNotifyEvent read FOnMinimize write FOnMinimize;
     property OnRestore: TNotifyEvent read FOnRestore write FOnRestore;
     property OnSettingChange: TSettingChangeEvent read FOnSettingChange write FOnSettingChange;
+    property OnIdle: TIdleEvent read FOnIdle write FOnIdle;
   end;
 
   TApplicationEvents = class(TCustomApplicationEvents)
@@ -61,6 +63,7 @@ type
     procedure DoRestore(Sender: TObject);
     procedure DoException(Sender: TObject; E: Exception);
     procedure DoSettingChange(Sender: TObject; Flag: Integer; const Section: string; var Result: Longint);
+    procedure DoIdle(Sender: TObject; var Done: Boolean);
   end;
 
 var
@@ -76,11 +79,24 @@ begin
   Application.OnRestore := DoRestore;
   Application.OnException := DoException;
   Application.OnSettingChange := DoSettingChange;
+  Application.OnIdle := DoIdle;
 end;
 
 function TMultiCaster.Item(I: Integer): TCustomApplicationEvents;
 begin
   Result := TCustomApplicationEvents(FList[I]);
+end;
+
+procedure TMultiCaster.DoIdle(Sender: TObject; var Done: Boolean);
+var
+  I: Integer;
+begin
+  FCancel := False;
+  for I := FList.Count - 1 downto 0 do
+  begin
+    if Assigned(Item(I).FOnIdle) then Item(I).FOnIdle(Sender, Done);
+    if FCancel then Break;
+  end;
 end;
 
 procedure TMultiCaster.DoActivate(Sender: TObject);

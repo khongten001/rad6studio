@@ -1,16 +1,16 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
 
 program ScrollingDemo;
 
-{ An Android program made with D6 Studio: a form taller than the screen that scrolls between its tool bar and its status
+{ An Android program made with RAD Studio: a form taller than the screen that scrolls between its tool bar and its status
   bar (README.md). Its target platform, Android, is in ScrollingDemo.dof. }
 
 uses

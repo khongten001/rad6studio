@@ -17,7 +17,7 @@ unit SdOtaStudio;
   warnings and hints of a file's text, a rename planned and shown in the Refactorings view, a run of the
   Test Explorer's tests; the code editor of the page shown for an expert's inline completion - its events passed to
   the expert's sink, its text, caret and ghost text, what code insight knows of the caret; an Android program's
-  package, a compile of it as a check, its Run on the device, the runtime's folder. A place is given as a
+  package, a compile of it as a check, its Run on the device, the runtime's folder, the developers' guide, the device's log. A place is given as a
   line and the name on it; the texts are the editor's (an open file's unsaved changes included), converted
   from and into the experts' IDE strings. Main thread only. }
 
@@ -57,6 +57,8 @@ type
     function CheckAndroid(const ProjectFile: string; Messages: TStrings; out Summary: string): Boolean;
     function RunAndroid(Debug: Boolean; Lines: TStrings): Boolean;
     function AndroidRuntime: string;
+    function AndroidGuide: string;
+    function AndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean; out Error: string): Boolean;
   end;
 
 { inline completion: an expert follows the code editor; Page's events passed to it while Page is the one shown (its
@@ -523,6 +525,16 @@ end;
 function TSdOtaStudio.AndroidRuntime: string;
 begin
   Result := AndroidRtlDir;
+end;
+
+function TSdOtaStudio.AndroidGuide: string;
+begin
+  Result := OtaHost.StudioAndroidGuide;
+end;
+
+function TSdOtaStudio.AndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean; out Error: string): Boolean;
+begin
+  Result := OtaHost.StudioAndroidLog(Lines, MaxLines, ProgramOnly, Error);
 end;
 
 procedure TSdOtaStudio.TestResults(Results: TStrings; out Summary: string);

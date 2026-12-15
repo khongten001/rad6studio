@@ -116,7 +116,10 @@ object AboutDlg: TAboutDlg
         'THIRD-PARTY-NOTICES.md); JetBrains Mono, the default font of the c' +
         'ode editor and the AI Assistant, which Setup installs (Copyright' +
         ' The JetBrains Mono Project Authors), under the SIL Open Font Li' +
-        'cense 1.1 (THIRD-PARTY-NOTICES.md); Microsoft'#39's W' +
+        'cense 1.1 (THIRD-PARTY-NOTICES.md); Roboto, Android'#39's typeface, ' +
+        'which Setup installs with the Material controls (Copyright The R' +
+        'oboto Project Authors), under the SIL Open Font License 1.1 (THI' +
+        'RD-PARTY-NOTICES.md); Microsoft'#39's W' +
         'indows Help program (WinHlp32), which Setup installs, under Micr' +
         'osoft'#39's terms. With thanks to Arnaud Bouchez'#39's Enhanced Run-Ti' +
         'me Library for Delphi 7 (Synopse) and Andreas Hausladen'#39's VCLFix' +

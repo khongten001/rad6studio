@@ -9,7 +9,7 @@ each page a few cards, and the activity at the bottom.
 - It needs Delphi 6 with the modernized RTL/VCL installed - D6 Studio's Setup, or
   the patch's `patch.ps1` - and Windows 10 1903 or later for all of it (per-monitor DPI awareness
   V2, UTF-8 as the code page). Its icons are Windows' stock icons.
-- D6 Studio's Setup installs it into Delphi 6's `Demos\ModernDemo`.
+- RAD Studio's Setup installs it into C++Builder 6's `Demos\RAD6Studio\ModernDemo`.
 - `.\build.ps1 -Run` builds `bin\ModernDemo.exe` with the installed Delphi 6's dcc32, with the
   run-time packages `rtl` and `vcl` (Delphi 6's `Bin` on the `PATH`), and starts it. Or open
   `ModernDemo.dpr` in D6 Studio or Delphi 6.

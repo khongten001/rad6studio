@@ -55,26 +55,18 @@ procedure WriteBugReport(const Options: TBugReportOptions; out Summary: string);
 implementation
 
 uses
-  Windows, SysUtils, SdDbgTD32, SdCrashLog, SdFileNames, SdEncoding,
+  Windows, SysUtils, SdDbgTD32, SdCrashLog, SdCrashReports, SdFileNames, SdEncoding,
   SdSettings, SdDelphiDir, SdSysInfo, SdDiag;
 
 const
-  StackShown = 6;            // the frames of the top of the stack that tell two errors apart
   MapSlack = 10 / (24 * 60); // a map and its module from one build: written within 10 minutes
   LOCALE_SNAME = $5C;
   RuntimeModules: array[0..5] of string = ('rtl60.bpl', 'vcl60.bpl', 'vclx60.bpl', 'designide60.bpl',
     'coreide60.bpl', 'borlndmm.dll');
 
 type
-  TBugFrame = record
-    Module: string;
-    Offset: Cardinal;
-    Symbol: string;          // the procedure or the export, as logged or from the map
-    SrcFile: string;         // the source file as the map names it; '' unknown
-    Line: Integer;
-    FromMap: Boolean;        // resolved by this report
-    Stale: string;           // why the module's map does not apply to the error; '' it does
-  end;
+  { a frame of an entry's stack (SdCrashReports): as logged, or resolved by this report from the map }
+  TBugFrame = TCrashFrame;
 
   TBugEntry = class
   public
@@ -82,7 +74,7 @@ type
     TimeText: string;
     Version: string;         // D6 Studio's version that logged it; '' not logged
     Context, ExClass, Msg: string;
-    Frames: array of TBugFrame;
+    Frames: TCrashFrames;
     Raw: TStringList;        // the entry's lines in the log
     constructor Create;
     destructor Destroy; override;
@@ -154,38 +146,6 @@ type
 procedure LoadText(const FileName: string; Lines: TStrings);
 begin
   Lines.Text := SystemFileToIde(ReadFileU(FileName));
-end;
-
-function IsHex8(const S: string; P: Integer): Boolean;
-var
-  I: Integer;
-begin
-  Result := P + 7 <= Length(S);
-  if Result then
-    for I := P to P + 7 do
-      if not (S[I] in ['0'..'9', 'A'..'F', 'a'..'f']) then
-      begin
-        Result := False;
-        Exit;
-      end;
-end;
-
-{ S with every run of 8 hex digits (an address) as ########: two errors of the same place whose
-  messages name other addresses are one }
-function WithoutAddresses(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  I := 1;
-  while I <= Length(Result) - 7 do
-    if IsHex8(Result, I) and ((I = 1) or not (Result[I - 1] in ['0'..'9', 'A'..'Z', 'a'..'z'])) then
-    begin
-      Result := Copy(Result, 1, I - 1) + '########' + Copy(Result, I + 8, MaxInt);
-      Inc(I, 8);
-    end
-    else
-      Inc(I);
 end;
 
 { the last write of a file, local time; 0 when it is not there }
@@ -295,49 +255,6 @@ begin
       end;
     end;
   Result := True;
-end;
-
-{ "<name>  (<file>:<line>)" -> name, file, line; another symbol stays whole }
-procedure SplitSymbol(const Sym: string; var F: TBugFrame);
-var
-  P, C, N: Integer;
-  Inside: string;
-begin
-  F.Symbol := Sym;
-  F.SrcFile := '';
-  F.Line := 0;
-  if (Sym = '') or (Sym[Length(Sym)] <> ')') then Exit;
-  P := LastDelimiter('(', Sym);
-  if P = 0 then Exit;
-  Inside := Copy(Sym, P + 1, Length(Sym) - P - 1);
-  C := LastDelimiter(':', Inside);
-  if C = 0 then Exit;
-  N := StrToIntDef(Copy(Inside, C + 1, MaxInt), 0);
-  if N <= 0 then Exit;
-  F.SrcFile := Copy(Inside, 1, C - 1);
-  F.Line := N;
-  F.Symbol := TrimRight(Copy(Sym, 1, P - 1));
-end;
-
-{ "  <module> <8 hex digits>[  <symbol>]" (SdCrashLog.Describe: the module padded to 18) }
-function ParseFrame(const S: string; out F: TBugFrame): Boolean;
-var
-  T: string;
-  I: Integer;
-begin
-  Result := False;
-  FillChar(F, SizeOf(F), 0);
-  if (Length(S) < 12) or (S[1] <> ' ') or (S[2] <> ' ') or (S[3] = ' ') then Exit;
-  T := Copy(S, 3, MaxInt);
-  for I := 2 to Length(T) - 7 do
-    if (T[I - 1] = ' ') and IsHex8(T, I) and ((I + 8 > Length(T)) or (T[I + 8] = ' ')) then
-    begin
-      F.Module := Trim(Copy(T, 1, I - 1));
-      F.Offset := Cardinal(StrToInt64('$' + Copy(T, I, 8)));
-      SplitSymbol(Trim(Copy(T, I + 8, MaxInt)), F);
-      Result := F.Module <> '';
-      Exit;
-    end;
 end;
 
 { ---------------------------------------------------------------- the parts }
@@ -538,16 +455,8 @@ end;
   stack - a frame of D6 Studio's program (StudioName) with the entry's version, as the same offset
   in two builds is other code }
 function GroupKey(E: TBugEntry; const StudioName: string): string;
-var
-  I: Integer;
 begin
-  Result := E.ExClass + #1 + WithoutAddresses(E.Msg);
-  for I := 0 to Length(E.Frames) - 1 do
-  begin
-    if I >= StackShown then Break;
-    Result := Result + #1 + LowerCase(E.Frames[I].Module) + ':' + IntToHex(E.Frames[I].Offset, 8);
-    if SameText(E.Frames[I].Module, StudioName) then Result := Result + '@' + E.Version;
-  end;
+  Result := StackKey(E.ExClass, E.Msg, E.Frames, StudioName, E.Version);
 end;
 
 function CompareNewest(A, B: Pointer): Integer;

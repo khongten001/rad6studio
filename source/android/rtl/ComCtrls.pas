@@ -19,7 +19,7 @@ unit ComCtrls;
 interface
 
 uses
-  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, ImgList, AndroidApi;
+  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, ImgList, Menus, Buttons, ToolWin, AndroidApi, MaterialRoles;
 
 type
   TProgressBarOrientation = (pbHorizontal, pbVertical);
@@ -74,6 +74,7 @@ type
     procedure Change; virtual;
   public
     constructor Create(AOwner: TComponent); override;
+    function DeviceHeight: Integer; override;
     { OnDropDown, then Android's dialog of the date or the time }
     procedure Click; override;
     procedure onDateSet(View: JDatePicker; Year, Month, DayOfMonth: Integer);
@@ -443,6 +444,65 @@ type
 
   TPageControl = class;
 
+  { as the VCL's: a strip of tabs over a client area - the tabs' captions where Windows' tab control has them, the
+    active one in the primary colour with Material's line under it, a line under the strip; a tap on a tab chooses it
+    (OnChanging may refuse, then OnChange). TPageControl's tabs are its sheets', TTabControl's its Tabs }
+  TCustomTabControl = class(TWinControl)
+  private
+    FTabPosition: TTabPosition;
+    FMultiLine: Boolean;
+    FTabHeight, FTabWidth: Integer;
+    FOnChange: TNotifyEvent;
+    FOnChanging: TTabChangingEvent;
+  protected
+    { the tabs: their count, a tab's caption, whether it shows, the chosen one (-1: none), one chosen by a tap }
+    function TabCount: Integer; virtual; abstract;
+    function TabCaption(Index: Integer): string; virtual; abstract;
+    function TabShown(Index: Integer): Boolean; virtual;
+    { whether any tab shows: without one Windows' tab control has no strip, its client area 6 px from its top }
+    function AnyTabShown: Boolean;
+    function ActiveTab: Integer; virtual; abstract;
+    procedure TabChosen(Index: Integer); virtual; abstract;
+    { a shown tab's place on the strip, from Left to Right in form pixels }
+    procedure TabPlace(Index: Integer; var Left, Right: Integer);
+    function CreateView(Ctx: JContext): JView; override;
+    procedure Paint; override;
+    function WantsTouches: Boolean; override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure Change; virtual;
+    function CanChange: Boolean; virtual;
+    { the client area under the tabs (Windows' display rectangle) }
+    procedure AdjustClientRect(var Rect: TRect); override;
+  public
+    function DisplayRect: TRect;
+    property TabPosition: TTabPosition read FTabPosition write FTabPosition;
+    property MultiLine: Boolean read FMultiLine write FMultiLine;
+    property Canvas: TCanvas read GetCanvas;
+    property TabHeight: Integer read FTabHeight write FTabHeight;
+    property TabWidth: Integer read FTabWidth write FTabWidth;
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
+    property OnChanging: TTabChangingEvent read FOnChanging write FOnChanging;
+  end;
+
+  { as the VCL's: tabs without pages - Tabs' strings, TabIndex the chosen one; its controls lie in its client area }
+  TTabControl = class(TCustomTabControl)
+  private
+    FTabs: TStrings;
+    FTabIndex: Integer;
+    procedure TabsChanged(Sender: TObject);
+    procedure SetTabIndex(Value: Integer);
+  protected
+    function TabCount: Integer; override;
+    function TabCaption(Index: Integer): string; override;
+    function ActiveTab: Integer; override;
+    procedure TabChosen(Index: Integer); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    property Tabs: TStrings read FTabs;
+    property TabIndex: Integer read FTabIndex write SetTabIndex;
+  end;
+
   TTabSheet = class(TWinControl)
   private
     FPageControl: TPageControl;
@@ -463,53 +523,325 @@ type
     property ImageIndex: Integer read FImageIndex write FImageIndex;
   end;
 
-  TPageControl = class(TWinControl)
+  TPageControl = class(TCustomTabControl)
   private
     FPages: TList;
     FActivePage: TTabSheet;
-    FTabPosition: TTabPosition;
-    FMultiLine: Boolean;
-    FTabHeight, FTabWidth: Integer;
-    FOnChange: TNotifyEvent;
-    FOnChanging: TTabChangingEvent;
     function GetPage(Index: Integer): TTabSheet;
     function GetPageCount: Integer;
     function GetActivePageIndex: Integer;
     procedure SetActivePage(Value: TTabSheet);
     procedure SetActivePageIndex(Value: Integer);
-    { the tabs' places on the strip, in form pixels: a visible sheet's tab from Left to Right }
-    procedure TabPlace(Sheet: TTabSheet; var Left, Right: Integer);
     procedure ShowPages;
   protected
-    function CreateView(Ctx: JContext): JView; override;
-    { the tabs: each sheet's caption where Windows' tab has it, the active one in the primary colour with Material's line
-      under it, a line under the strip }
-    procedure Paint; override;
-    function WantsTouches: Boolean; override;
-    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
-    procedure Change; virtual;
-    function CanChange: Boolean; virtual;
+    { the tabs are the sheets' (their captions, their TabVisible) }
+    function TabCount: Integer; override;
+    function TabCaption(Index: Integer): string; override;
+    function TabShown(Index: Integer): Boolean; override;
+    function ActiveTab: Integer; override;
+    procedure TabChosen(Index: Integer); override;
   public
     constructor Create(AOwner: TComponent); override;
     procedure InsertControl(AControl: TControl); override;
     { the sheets in the client area under the tabs (Windows' display rectangle), their controls laid out in them }
     procedure Realign; override;
     procedure KeepAnchors; override;
-    { the client area of a sheet: its place in the page control, in form pixels }
-    function DisplayRect: TRect;
     function FindNextPage(CurPage: TTabSheet; GoForward, CheckTabVisible: Boolean): TTabSheet;
     procedure SelectNextPage(GoForward: Boolean);
     property PageCount: Integer read GetPageCount;
     property Pages[Index: Integer]: TTabSheet read GetPage;
     property ActivePage: TTabSheet read FActivePage write SetActivePage;
     property ActivePageIndex: Integer read GetActivePageIndex write SetActivePageIndex;
-    property TabPosition: TTabPosition read FTabPosition write FTabPosition;
-    property MultiLine: Boolean read FMultiLine write FMultiLine;
+  end;
+
+  TToolBar = class;
+
+  TToolButtonStyle = (tbsButton, tbsCheck, tbsDropDown, tbsSeparator, tbsDivider);
+
+  { as the VCL's: a tool bar's button - its image from the tool bar's Images, its caption with ShowCaptions (beside the
+    image with List, under it else); tbsCheck stays down (Grouped: one of the adjacent grouped buttons), tbsDropDown
+    shows its DropdownMenu from its arrow, a MenuItem's items show when it is tapped; separators and dividers keep their
+    Width. A flat speed button in Material's look }
+  TToolButton = class(TSpeedButton, JOnMenuItemClickListener)
+  private
+    FStyle: TToolButtonStyle;
+    FImageIndex: Integer;
+    FGrouped, FMarked, FIndeterminate, FWrap, FAutoSize: Boolean;
+    FDropdownMenu: TPopupMenu;
+    FMenuItem: TMenuItem;
+    FShown: TMenuItem;             // the item whose items a popup shows
+    FPressX: Integer;              // where a press began: on a drop-down button's arrow or not
+    procedure SetStyle(Value: TToolButtonStyle);
+    procedure SetImageIndex(Value: Integer);
+    procedure SetDownState(Value: Boolean);
+    function GetDown: Boolean;
+    procedure ShowItems(Item: TMenuItem);
+  protected
+    function ShownCaption: string; override;
+    { left of a drop-down's arrow; a caption with no image under the room Windows keeps for one }
+    function ContentRect: TRect; override;
+    procedure Paint; override;
+    function NeedsClicks: Boolean; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    function WantsTouches: Boolean; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure Click; override;
+    { the tool bar's image of ImageIndex as the glyph, its size and layout the tool bar's }
+    procedure SyncImage;
+    function ToolBar: TToolBar;
+    function onMenuItemClick(Item: JMenuItem): Boolean;
+    property Style: TToolButtonStyle read FStyle write SetStyle;
+    property ImageIndex: Integer read FImageIndex write SetImageIndex;
+    property Down: Boolean read GetDown write SetDownState;
+    property Grouped: Boolean read FGrouped write FGrouped;
+    property Marked: Boolean read FMarked write FMarked;
+    property Indeterminate: Boolean read FIndeterminate write FIndeterminate;
+    property Wrap: Boolean read FWrap write FWrap;
+    property AutoSize: Boolean read FAutoSize write FAutoSize;
+    property DropdownMenu: TPopupMenu read FDropdownMenu write FDropdownMenu;
+    property MenuItem: TMenuItem read FMenuItem write FMenuItem;
+  end;
+
+  { as the VCL's: a row of tool buttons along the form's top, ButtonWidth x ButtonHeight each; Images give them their
+    pictures, ShowCaptions their captions; its EdgeBorders a line where Windows draws its edges }
+  TToolBar = class(TToolWindow)
+  private
+    FImages, FDisabledImages, FHotImages: TCustomImageList;
+    FButtonWidth, FButtonHeight, FIndent: Integer;
+    FShowCaptions, FList, FFlat, FWrapable, FTransparent, FAutoSize: Boolean;
+    FMenu: TMainMenu;
+    procedure SetImages(Value: TCustomImageList);
+    procedure SetButtonWidth(Value: Integer);
+    procedure SetButtonHeight(Value: Integer);
+    procedure SetShowCaptions(Value: Boolean);
+    procedure SetList(Value: Boolean);
+    function GetButton(Index: Integer): TToolButton;
+    function GetButtonCount: Integer;
+    { the buttons' sizes and pictures again }
+    procedure SyncButtons;
+  protected
+    function CreateView(Ctx: JContext): JView; override;
+    procedure Paint; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure InsertControl(AControl: TControl); override;
+    procedure Loaded; override;
+    property ButtonCount: Integer read GetButtonCount;
+    property Buttons[Index: Integer]: TToolButton read GetButton;
+    property Images: TCustomImageList read FImages write SetImages;
+    property DisabledImages: TCustomImageList read FDisabledImages write FDisabledImages;
+    property HotImages: TCustomImageList read FHotImages write FHotImages;
+    property ButtonWidth: Integer read FButtonWidth write SetButtonWidth;
+    property ButtonHeight: Integer read FButtonHeight write SetButtonHeight;
+    property Indent: Integer read FIndent write FIndent;
+    property ShowCaptions: Boolean read FShowCaptions write SetShowCaptions;
+    property List: Boolean read FList write SetList;
+    property Flat: Boolean read FFlat write FFlat;
+    property Wrapable: Boolean read FWrapable write FWrapable;
+    property Transparent: Boolean read FTransparent write FTransparent;
+    property AutoSize: Boolean read FAutoSize write FAutoSize;
+    property Menu: TMainMenu read FMenu write FMenu;
     property Canvas: TCanvas read GetCanvas;
-    property TabHeight: Integer read FTabHeight write FTabHeight;
-    property TabWidth: Integer read FTabWidth write FTabWidth;
-    property OnChange: TNotifyEvent read FOnChange write FOnChange;
-    property OnChanging: TTabChangingEvent read FOnChanging write FOnChanging;
+  end;
+
+  TRichEdit = class;
+
+  TAttributeType = (atSelected, atDefaultText);
+  TConsistentAttribute = (caBold, caColor, caFace, caItalic, caSize, caStrikeOut, caUnderline, caProtected);
+  TConsistentAttributes = set of TConsistentAttribute;
+
+  { as the VCL's: a rich edit's text attributes - DefAttributes the whole text's (its font), SelAttributes the
+    selection's (Android's spans over it) }
+  TTextAttributes = class(TPersistent)
+  private
+    FRichEdit: TRichEdit;
+    FType: TAttributeType;
+    FColor: TColor;
+    FName: string;
+    FSize: Integer;
+    FStyle: TFontStyles;
+    procedure SetColor(Value: TColor);
+    procedure SetName(const Value: string);
+    procedure SetSize(Value: Integer);
+    procedure SetStyle(Value: TFontStyles);
+    function GetHeight: Integer;
+    procedure SetHeight(Value: Integer);
+    function GetConsistentAttributes: TConsistentAttributes;
+    { what was set: the whole font, or a span over the selection }
+    procedure Applied(Span: JObject);
+  public
+    constructor Create(AOwner: TRichEdit; AttributeType: TAttributeType);
+    procedure Assign(Source: TPersistent); override;
+    property Color: TColor read FColor write SetColor;
+    property Name: string read FName write SetName;
+    property Size: Integer read FSize write SetSize;
+    property Height: Integer read GetHeight write SetHeight;
+    property Style: TFontStyles read FStyle write SetStyle;
+    property ConsistentAttributes: TConsistentAttributes read GetConsistentAttributes;
+  end;
+
+  TNumberingStyle = (nsNone, nsBullet);
+
+  { as the VCL's: a rich edit's paragraph - its Alignment the text's; the indents and numbering kept }
+  TParaAttributes = class(TPersistent)
+  private
+    FRichEdit: TRichEdit;
+    FAlignment: TAlignment;
+    FFirstIndent, FLeftIndent, FRightIndent: Longint;
+    FNumbering: TNumberingStyle;
+    procedure SetAlignment(Value: TAlignment);
+  public
+    constructor Create(AOwner: TRichEdit);
+    property Alignment: TAlignment read FAlignment write SetAlignment;
+    property FirstIndent: Longint read FFirstIndent write FFirstIndent;
+    property LeftIndent: Longint read FLeftIndent write FLeftIndent;
+    property RightIndent: Longint read FRightIndent write FRightIndent;
+    property Numbering: TNumberingStyle read FNumbering write FNumbering;
+  end;
+
+  TSearchType = (stWholeWord, stMatchCase);
+  TSearchTypes = set of TSearchType;
+
+  { as the VCL's: a memo whose text takes attributes - colour, face, size, style - over its selection, and the
+    paragraph's alignment. Its Lines are text: a file of rich text format loads as its text with PlainText or not }
+  TRichEdit = class(TMemo)
+  private
+    FDefAttributes, FSelAttributes: TTextAttributes;
+    FParagraph: TParaAttributes;
+    FPlainText, FHideScrollBars, FWantTabs: Boolean;
+    FOnSelectionChange: TNotifyEvent;
+    procedure SetDefAttributes(Value: TTextAttributes);
+    procedure SetSelAttributes(Value: TTextAttributes);
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    { the position of SearchStr from StartPos within SearchLength characters (-1: not there) }
+    function FindText(const SearchStr: string; StartPos, SearchLength: Integer; Options: TSearchTypes): Integer;
+    property DefAttributes: TTextAttributes read FDefAttributes write SetDefAttributes;
+    property SelAttributes: TTextAttributes read FSelAttributes write SetSelAttributes;
+    property Paragraph: TParaAttributes read FParagraph;
+    property PlainText: Boolean read FPlainText write FPlainText;
+    property HideScrollBars: Boolean read FHideScrollBars write FHideScrollBars;
+    property WantTabs: Boolean read FWantTabs write FWantTabs;
+    property OnSelectionChange: TNotifyEvent read FOnSelectionChange write FOnSelectionChange;
+  end;
+
+  TCalDayOfWeek = (dowMonday, dowTuesday, dowWednesday, dowThursday, dowFriday, dowSaturday, dowSunday,
+    dowLocaleDefault);
+
+  { as the VCL's: a month - its title between the arrows to the month before and after, the weekdays, six weeks of
+    days (the other months' faded), Date's day in Material's primary circle, today's circled, the Today line under
+    them -; a tap on an arrow shows the month before or after, a tap on a day chooses it (OnClick) }
+  TMonthCalendar = class(TDrawnControl)
+  private
+    FDate, FMinDate, FMaxDate, FEndDate: TDateTime;
+    FShown: TDateTime;             // the first day of the month shown
+    FFirstDayOfWeek: TCalDayOfWeek;
+    FShowToday, FShowTodayCircle, FWeekNumbers, FMultiSelect, FAutoSize: Boolean;
+    FMaxSelectRange: Integer;
+    procedure SetDate(Value: TDateTime);
+    procedure SetFirstDayOfWeek(Value: TCalDayOfWeek);
+    { the rows' height and the grid's top: the title, the weekdays, six weeks, the Today line }
+    function RowH: Integer;
+    function FirstShown: TDateTime;
+  protected
+    procedure Paint; override;
+    function NeedsClicks: Boolean; override;
+    function WantsTouches: Boolean; override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Date: TDateTime read FDate write SetDate;
+    property EndDate: TDateTime read FEndDate write FEndDate;
+    property MinDate: TDateTime read FMinDate write FMinDate;
+    property MaxDate: TDateTime read FMaxDate write FMaxDate;
+    property FirstDayOfWeek: TCalDayOfWeek read FFirstDayOfWeek write SetFirstDayOfWeek;
+    property ShowToday: Boolean read FShowToday write FShowToday;
+    property ShowTodayCircle: Boolean read FShowTodayCircle write FShowTodayCircle;
+    property WeekNumbers: Boolean read FWeekNumbers write FWeekNumbers;
+    property MultiSelect: Boolean read FMultiSelect write FMultiSelect;
+    property MaxSelectRange: Integer read FMaxSelectRange write FMaxSelectRange;
+    property AutoSize: Boolean read FAutoSize write FAutoSize;
+  end;
+
+  THeaderControl = class;
+
+  THeaderSectionStyle = (hsText, hsOwnerDraw);
+  TSectionTrackState = (tsTrackBegin, tsTrackMove, tsTrackEnd);
+
+  { as the VCL's: a header's section - its text, width and the limits of a drag }
+  THeaderSection = class(TCollectionItem)
+  private
+    FText: string;
+    FWidth, FMinWidth, FMaxWidth, FImageIndex: Integer;
+    FAlignment: TAlignment;
+    FAllowClick, FAutoSize: Boolean;
+    FStyle: THeaderSectionStyle;
+    procedure SetText(const Value: string);
+    procedure SetWidth(Value: Integer);
+    procedure SetAlignment(Value: TAlignment);
+    function GetLeft: Integer;
+    function GetRight: Integer;
+  public
+    constructor Create(Collection: TCollection); override;
+    property Left: Integer read GetLeft;
+    property Right: Integer read GetRight;
+    property Text: string read FText write SetText;
+    property Width: Integer read FWidth write SetWidth;
+    property MinWidth: Integer read FMinWidth write FMinWidth;
+    property MaxWidth: Integer read FMaxWidth write FMaxWidth;
+    property Alignment: TAlignment read FAlignment write SetAlignment;
+    property AllowClick: Boolean read FAllowClick write FAllowClick;
+    property AutoSize: Boolean read FAutoSize write FAutoSize;
+    property ImageIndex: Integer read FImageIndex write FImageIndex;
+    property Style: THeaderSectionStyle read FStyle write FStyle;
+  end;
+
+  THeaderSections = class(TCollection)
+  private
+    FHeaderControl: THeaderControl;
+    function GetItem(Index: Integer): THeaderSection;
+  protected
+    procedure Update(Item: TCollectionItem); override;
+  public
+    constructor Create(HeaderControl: THeaderControl);
+    function Add: THeaderSection;
+    property Items[Index: Integer]: THeaderSection read GetItem; default;
+  end;
+
+  TSectionNotifyEvent = procedure(HeaderControl: THeaderControl; Section: THeaderSection) of object;
+  TSectionTrackEvent = procedure(HeaderControl: THeaderControl; Section: THeaderSection; Width: Integer;
+    State: TSectionTrackState) of object;
+
+  { as the VCL's: a header's sections side by side - their texts where Windows' header has them, a line between them,
+    one under them -; a tap on a section is OnSectionClick, a drag of the line after it sizes it (OnSectionTrack, then
+    OnSectionResize) }
+  THeaderControl = class(TDrawnControl)
+  private
+    FSections: THeaderSections;
+    FResizing: Integer;            // the section a drag sizes (-1: none)
+    FDragFrom, FDragWidth: Integer;
+    FHotTrack, FDragReorder, FFullDrag: Boolean;
+    FOnSectionClick, FOnSectionResize: TSectionNotifyEvent;
+    FOnSectionTrack: TSectionTrackEvent;
+    function SectionAt(X: Integer; Edge: Boolean): Integer;
+  protected
+    procedure Paint; override;
+    function WantsTouches: Boolean; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    property Sections: THeaderSections read FSections;
+    property HotTrack: Boolean read FHotTrack write FHotTrack;
+    property DragReorder: Boolean read FDragReorder write FDragReorder;
+    property FullDrag: Boolean read FFullDrag write FFullDrag;
+    property OnSectionClick: TSectionNotifyEvent read FOnSectionClick write FOnSectionClick;
+    property OnSectionResize: TSectionNotifyEvent read FOnSectionResize write FOnSectionResize;
+    property OnSectionTrack: TSectionTrackEvent read FOnSectionTrack write FOnSectionTrack;
   end;
 
   TListView = class;
@@ -672,6 +1004,7 @@ const
   TabInset = 6;
   SheetLeft = 4;
   SheetTop = 24;
+  SheetTopNoTabs = 6;
   SheetRight = 4;
   SheetBottom = 4;
   HeaderHeight = 24;
@@ -1408,6 +1741,11 @@ begin
   if (View <> nil) and (FField <> nil) then FField.Show(Self, Shown);
 end;
 
+function TDateTimePicker.DeviceHeight: Integer;
+begin
+  Result := NaturalHeight;
+end;
+
 function TDateTimePicker.NeedsClicks: Boolean;
 begin
   Result := True;
@@ -2036,22 +2374,29 @@ begin
   Changed;
 end;
 
+{ S in a cell from L to R of Canvas at Y, by Al: Inset in from the side it keeps to (a status bar's panel, a header's
+  section) }
+procedure CellText(Canvas: TCanvas; const S: string; L, R, Y, Inset: Integer; Al: TAlignment);
+var
+  TX: Integer;
+begin
+  case Al of
+    taRightJustify: TX := R - Inset - Canvas.TextWidth(S);
+    taCenter: TX := (L + R - Canvas.TextWidth(S)) div 2;
+  else
+    TX := L + Inset;
+  end;
+  Canvas.TextOut(TX, Y, S);
+end;
+
 procedure TStatusBar.Paint;
 var
   I, X, R, TH: Integer;
   P: TStatusPanel;
 
   procedure PanelText(const S: string; L, R: Integer; Al: TAlignment);
-  var
-    TX: Integer;
   begin
-    case Al of
-      taRightJustify: TX := R - PanelInset - Canvas.TextWidth(S);
-      taCenter: TX := (L + R - Canvas.TextWidth(S)) div 2;
-    else
-      TX := L + PanelInset;
-    end;
-    Canvas.TextOut(TX, (Height - TH) div 2 + PanelDrop, S);
+    CellText(Canvas, S, L, R, (Height - TH) div 2 + PanelDrop, PanelInset, Al);
   end;
 
 begin
@@ -2120,7 +2465,9 @@ end;
 procedure TTabSheet.SetTabVisible(Value: Boolean);
 begin
   FTabVisible := Value;
-  if FPageControl <> nil then FPageControl.Invalidate;
+  if FPageControl = nil then Exit;
+  FPageControl.Realign;
+  FPageControl.Invalidate;
 end;
 
 procedure TTabSheet.SetCaption(const Value: string);
@@ -2135,11 +2482,6 @@ begin
   FPages := TList.Create;
   Width := 289;
   Height := 193;
-end;
-
-function TPageControl.CreateView(Ctx: JContext): JView;
-begin
-  Result := PaintView(Ctx);
 end;
 
 function TPageControl.GetPage(Index: Integer): TTabSheet;
@@ -2178,9 +2520,29 @@ begin
   for I := 0 to FPages.Count - 1 do TTabSheet(FPages[I]).Visible := FPages[I] = FActivePage;
 end;
 
-function TPageControl.DisplayRect: TRect;
+function TPageControl.TabCount: Integer;
 begin
-  Result := Rect(SheetLeft, SheetTop, Width - SheetRight, Height - SheetBottom);
+  Result := FPages.Count;
+end;
+
+function TPageControl.TabCaption(Index: Integer): string;
+begin
+  Result := TTabSheet(FPages[Index]).Caption;
+end;
+
+function TPageControl.TabShown(Index: Integer): Boolean;
+begin
+  Result := TTabSheet(FPages[Index]).FTabVisible;
+end;
+
+function TPageControl.ActiveTab: Integer;
+begin
+  Result := GetActivePageIndex;
+end;
+
+procedure TPageControl.TabChosen(Index: Integer);
+begin
+  ActivePage := TTabSheet(FPages[Index]);
 end;
 
 procedure TPageControl.InsertControl(AControl: TControl);
@@ -2218,43 +2580,74 @@ begin
   end;
 end;
 
+{ ---- TCustomTabControl ---- }
+
+function TCustomTabControl.CreateView(Ctx: JContext): JView;
+begin
+  Result := PaintView(Ctx);
+end;
+
+function TCustomTabControl.TabShown(Index: Integer): Boolean;
+begin
+  Result := True;
+end;
+
+function TCustomTabControl.AnyTabShown: Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 0 to TabCount - 1 do
+    if TabShown(I) then Exit;
+  Result := False;
+end;
+
+function TCustomTabControl.DisplayRect: TRect;
+begin
+  if AnyTabShown then Result := Rect(SheetLeft, SheetTop, Width - SheetRight, Height - SheetBottom)
+  else Result := Rect(SheetLeft, SheetTopNoTabs, Width - SheetRight, Height - SheetBottom);
+end;
+
+procedure TCustomTabControl.AdjustClientRect(var Rect: TRect);
+begin
+  Rect := DisplayRect;
+end;
+
 { Windows' tabs side by side from the left, each as wide as its caption and its insets }
-procedure TPageControl.TabPlace(Sheet: TTabSheet; var Left, Right: Integer);
+procedure TCustomTabControl.TabPlace(Index: Integer; var Left, Right: Integer);
 var
   I, X: Integer;
-  S: TTabSheet;
 begin
   X := 2;
   Left := 0;
   Right := 0;
   Canvas.Font := Font;
-  for I := 0 to FPages.Count - 1 do
+  for I := 0 to TabCount - 1 do
   begin
-    S := TTabSheet(FPages[I]);
-    if not S.FTabVisible then Continue;
+    if not TabShown(I) then Continue;
     Left := X;
-    if FTabWidth > 0 then X := X + FTabWidth else X := X + Canvas.TextWidth(S.Caption) + 2 * TabInset;
+    if FTabWidth > 0 then X := X + FTabWidth else X := X + Canvas.TextWidth(TabCaption(I)) + 2 * TabInset;
     Right := X;
-    if S = Sheet then Exit;
+    if I = Index then Exit;
   end;
 end;
 
-procedure TPageControl.Paint;
+procedure TCustomTabControl.Paint;
 var
-  I, L, R, TH: Integer;
-  S: TTabSheet;
+  I, L, R, TH, A: Integer;
 begin
+  if not AnyTabShown then Exit;
   TH := Canvas.TextHeight('Ag');
+  A := ActiveTab;
   Canvas.Pen.Style := psClear;
   Canvas.Brush.Style := bsSolid;
   Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
   Canvas.FillRect(Rect(0, TabStrip, Width, TabStrip + 1));
-  for I := 0 to FPages.Count - 1 do
+  for I := 0 to TabCount - 1 do
   begin
-    S := TTabSheet(FPages[I]);
-    if not S.FTabVisible then Continue;
-    TabPlace(S, L, R);
-    if S = FActivePage then
+    if not TabShown(I) then Continue;
+    TabPlace(I, L, R);
+    if I = A then
     begin
       Canvas.Brush.Style := bsSolid;
       Canvas.Brush.Color := ArgbToColor(ThemeColor(trPrimary));
@@ -2265,50 +2658,100 @@ begin
       Canvas.Font.Color := Font.Color;
     Canvas.Brush.Style := bsClear;
     { Windows raises the active tab: the others' texts lower }
-    if S = FActivePage then Canvas.TextOut(L + TabInset, (TabStrip - TH) div 2, S.Caption)
-    else Canvas.TextOut(L + TabInset, (TabStrip - TH) div 2 + TabDrop, S.Caption);
+    if I = A then Canvas.TextOut(L + TabInset, (TabStrip - TH) div 2, TabCaption(I))
+    else Canvas.TextOut(L + TabInset, (TabStrip - TH) div 2 + TabDrop, TabCaption(I));
   end;
 end;
 
-function TPageControl.WantsTouches: Boolean;
+function TCustomTabControl.WantsTouches: Boolean;
 begin
   Result := True;
 end;
 
-{ a tap on a tab: that sheet, as Windows' tab control takes a click }
-procedure TPageControl.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+{ a tap on a tab: that one, as Windows' tab control takes a click }
+procedure TCustomTabControl.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
   I, L, R: Integer;
-  S: TTabSheet;
 begin
   inherited MouseUp(Button, Shift, X, Y);
   if (Y < 0) or (Y >= TabStrip) or not Enabled then Exit;
-  for I := 0 to FPages.Count - 1 do
+  for I := 0 to TabCount - 1 do
   begin
-    S := TTabSheet(FPages[I]);
-    if not S.FTabVisible then Continue;
-    TabPlace(S, L, R);
-    if (X >= L) and (X < R) and (S <> FActivePage) then
+    if not TabShown(I) then Continue;
+    TabPlace(I, L, R);
+    if (X >= L) and (X < R) and (I <> ActiveTab) then
     begin
       if not CanChange then Exit;
-      ActivePage := S;
+      TabChosen(I);
       Change;
       Exit;
     end;
   end;
 end;
 
-function TPageControl.CanChange: Boolean;
+function TCustomTabControl.CanChange: Boolean;
 begin
   Result := True;
   if Assigned(FOnChanging) then FOnChanging(Self, Result);
 end;
 
-procedure TPageControl.Change;
+procedure TCustomTabControl.Change;
 begin
   if Assigned(FOnChange) then FOnChange(Self);
 end;
 
+{ ---- TTabControl ---- }
+
+constructor TTabControl.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FTabs := TStringList.Create;
+  FTabs.OnChange := TabsChanged;
+  FTabIndex := -1;
+  Width := 289;
+  Height := 193;
+end;
+
+destructor TTabControl.Destroy;
+begin
+  FTabs.Free;
+  inherited Destroy;
+end;
+
+{ the first tab chosen once there are tabs, as Windows' tab control does }
+procedure TTabControl.TabsChanged(Sender: TObject);
+begin
+  if (FTabIndex < 0) and (FTabs.Count > 0) then FTabIndex := 0;
+  if FTabIndex >= FTabs.Count then FTabIndex := FTabs.Count - 1;
+  Invalidate;
+end;
+
+procedure TTabControl.SetTabIndex(Value: Integer);
+begin
+  if (Value < -1) or (Value >= FTabs.Count) then Exit;
+  FTabIndex := Value;
+  Invalidate;
+end;
+
+function TTabControl.TabCount: Integer;
+begin
+  Result := FTabs.Count;
+end;
+
+function TTabControl.TabCaption(Index: Integer): string;
+begin
+  Result := FTabs[Index];
+end;
+
+function TTabControl.ActiveTab: Integer;
+begin
+  Result := FTabIndex;
+end;
+
+procedure TTabControl.TabChosen(Index: Integer);
+begin
+  TabIndex := Index;
+end;
 function TPageControl.FindNextPage(CurPage: TTabSheet; GoForward, CheckTabVisible: Boolean): TTabSheet;
 var
   I, Start: Integer;
@@ -2669,6 +3112,845 @@ begin
     FRows.addView(Row);
   end;
   FRows.setLayoutParams(LayoutAt(0, 0, -1, Px(FItems.Count * RowHeight)));
+end;
+
+{ ---- THeaderControl ---- }
+
+constructor THeaderSection.Create(Collection: TCollection);
+begin
+  FWidth := 50;
+  FMaxWidth := 10000;
+  FAllowClick := True;
+  FImageIndex := -1;
+  inherited Create(Collection);
+end;
+
+procedure THeaderSection.SetText(const Value: string);
+begin
+  FText := Value;
+  Changed(False);
+end;
+
+procedure THeaderSection.SetWidth(Value: Integer);
+begin
+  FWidth := Value;
+  Changed(False);
+end;
+
+procedure THeaderSection.SetAlignment(Value: TAlignment);
+begin
+  FAlignment := Value;
+  Changed(False);
+end;
+
+function THeaderSection.GetLeft: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to Index - 1 do Inc(Result, THeaderSection(Collection.Items[I]).FWidth);
+end;
+
+function THeaderSection.GetRight: Integer;
+begin
+  Result := GetLeft + FWidth;
+end;
+
+constructor THeaderSections.Create(HeaderControl: THeaderControl);
+begin
+  inherited Create(THeaderSection);
+  FHeaderControl := HeaderControl;
+end;
+
+function THeaderSections.Add: THeaderSection;
+begin
+  Result := THeaderSection(inherited Add);
+end;
+
+function THeaderSections.GetItem(Index: Integer): THeaderSection;
+begin
+  Result := THeaderSection(inherited Items[Index]);
+end;
+
+procedure THeaderSections.Update(Item: TCollectionItem);
+begin
+  FHeaderControl.Changed;
+end;
+
+constructor THeaderControl.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FSections := THeaderSections.Create(Self);
+  FResizing := -1;
+  Align := alTop;
+  Height := 17;
+end;
+
+destructor THeaderControl.Destroy;
+begin
+  FSections.Free;
+  inherited Destroy;
+end;
+
+{ the sections' texts in the middle of the height, a line after each, one under them all }
+procedure THeaderControl.Paint;
+var
+  I, X, TH: Integer;
+  S: THeaderSection;
+begin
+  Canvas.Brush.Color := Color;
+  Canvas.FillRect(Rect(0, 0, Width, Height));
+  Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+  Canvas.FillRect(Rect(0, Height - 1, Width, Height));
+  TH := Canvas.TextHeight('Ag');
+  X := 0;
+  for I := 0 to FSections.Count - 1 do
+  begin
+    S := FSections[I];
+    Canvas.Brush.Style := bsClear;
+    if Enabled then Canvas.Font.Color := Font.Color
+    else Canvas.Font.Color := ArgbToColor(Faded(ColorToArgb(Font.Color), 38));
+    if S.FStyle = hsText then CellText(Canvas, S.FText, X, X + S.FWidth, (Height - TH) div 2, CellInset, S.FAlignment);
+    Inc(X, S.FWidth);
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+    Canvas.FillRect(Rect(X - 1, 3, X, Height - 3));
+  end;
+end;
+
+function THeaderControl.WantsTouches: Boolean;
+begin
+  Result := True;
+end;
+
+{ the section at X; Edge: the one whose line after it is within a finger's reach of X (-1: none) }
+function THeaderControl.SectionAt(X: Integer; Edge: Boolean): Integer;
+var
+  I, R: Integer;
+begin
+  Result := -1;
+  R := 0;
+  for I := 0 to FSections.Count - 1 do
+  begin
+    Inc(R, FSections[I].FWidth);
+    if Edge and (Abs(X - R) <= 6) then Result := I
+    else if not Edge and (X < R) and (Result < 0) then
+    begin
+      Result := I;
+      Exit;
+    end;
+  end;
+end;
+
+procedure THeaderControl.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  if not Enabled then Exit;
+  FResizing := SectionAt(X, True);
+  if FResizing < 0 then Exit;
+  FDragFrom := X;
+  FDragWidth := FSections[FResizing].FWidth;
+  if Assigned(FOnSectionTrack) then FOnSectionTrack(Self, FSections[FResizing], FDragWidth, tsTrackBegin);
+end;
+
+procedure THeaderControl.MouseMove(Shift: TShiftState; X, Y: Integer);
+var
+  W: Integer;
+  S: THeaderSection;
+begin
+  inherited MouseMove(Shift, X, Y);
+  if FResizing < 0 then Exit;
+  S := FSections[FResizing];
+  W := FDragWidth + X - FDragFrom;
+  if W < S.FMinWidth then W := S.FMinWidth;
+  if W > S.FMaxWidth then W := S.FMaxWidth;
+  if Assigned(FOnSectionTrack) then FOnSectionTrack(Self, S, W, tsTrackMove);
+  S.Width := W;
+end;
+
+procedure THeaderControl.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  I: Integer;
+  S: THeaderSection;
+begin
+  inherited MouseUp(Button, Shift, X, Y);
+  if FResizing >= 0 then
+  begin
+    S := FSections[FResizing];
+    FResizing := -1;
+    if Assigned(FOnSectionTrack) then FOnSectionTrack(Self, S, S.FWidth, tsTrackEnd);
+    if Assigned(FOnSectionResize) then FOnSectionResize(Self, S);
+    Exit;
+  end;
+  if not Enabled then Exit;
+  I := SectionAt(X, False);
+  if (I >= 0) and FSections[I].FAllowClick and Assigned(FOnSectionClick) then FOnSectionClick(Self, FSections[I]);
+end;
+
+{ ---- TToolBar, TToolButton ---- }
+
+const
+  { a drop-down button's arrow part at its right: Windows' tool bar makes such a button this much wider than the others }
+  DropArrow = 15;
+
+constructor TToolButton.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FImageIndex := -1;
+  Flat := True;
+end;
+
+function TToolButton.ToolBar: TToolBar;
+begin
+  if Parent is TToolBar then Result := TToolBar(Parent) else Result := nil;
+end;
+
+procedure TToolButton.SetStyle(Value: TToolButtonStyle);
+begin
+  FStyle := Value;
+  WatchTouches;
+  Invalidate;
+end;
+
+procedure TToolButton.SetImageIndex(Value: Integer);
+begin
+  FImageIndex := Value;
+  SyncImage;
+end;
+
+procedure TToolButton.SyncImage;
+var
+  B: TBitmap;
+begin
+  if (ToolBar = nil) or (ToolBar.FImages = nil) or (FImageIndex < 0) or (FImageIndex >= ToolBar.FImages.Count) then
+  begin
+    if Glyph.Width > 0 then
+    begin
+      B := TBitmap.Create;
+      try
+        Glyph := B;
+      finally
+        B.Free;
+      end;
+    end;
+    Exit;
+  end;
+  B := TBitmap.Create;
+  try
+    ToolBar.FImages.GetBitmap(FImageIndex, B);
+    Glyph := B;
+  finally
+    B.Free;
+  end;
+  if ToolBar.FList then Layout := blGlyphLeft else Layout := blGlyphTop;
+end;
+
+function TToolButton.ShownCaption: string;
+begin
+  if (ToolBar <> nil) and ToolBar.FShowCaptions then Result := inherited ShownCaption else Result := '';
+end;
+
+function TToolButton.ContentRect: TRect;
+begin
+  Result := inherited ContentRect;
+  if FStyle = tbsDropDown then Dec(Result.Right, DropArrow);
+  { measured in the form designer's tool bar: a caption under no image lies as if 6 px of image and gap were above it }
+  if (ToolBar <> nil) and ToolBar.FShowCaptions and not ToolBar.FList and (Glyph.Width = 0) then Inc(Result.Top, 6);
+end;
+
+function TToolButton.GetDown: Boolean;
+begin
+  Result := FDown;
+end;
+
+procedure TToolButton.SetDownState(Value: Boolean);
+begin
+  if Value = FDown then Exit;
+  FDown := Value;
+  UpdateView;
+end;
+
+function TToolButton.NeedsClicks: Boolean;
+begin
+  Result := not (FStyle in [tbsSeparator, tbsDivider]);
+end;
+
+function TToolButton.WantsTouches: Boolean;
+begin
+  Result := FStyle = tbsDropDown;
+end;
+
+{ a separator draws nothing, a divider a line in its middle; a drop-down button its arrow at the right }
+procedure TToolButton.Paint;
+var
+  M: TMarkDrawable;
+  H: Integer;
+begin
+  if FStyle = tbsSeparator then Exit;
+  if FStyle = tbsDivider then
+  begin
+    Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+    Canvas.FillRect(Rect(Width div 2, 2, Width div 2 + 1, Height - 2));
+    Exit;
+  end;
+  inherited Paint;
+  if FStyle = tbsDropDown then
+  begin
+    { Material's triangle is 10 of its square's 24: 7 px wide, as Windows' arrow }
+    H := 17;
+    M := TMarkDrawable.Create;
+    M.Kind := mkArrow;
+    if Enabled then M.Accent := ColorToArgb(Font.Color) else M.Accent := Faded(ColorToArgb(Font.Color), 38);
+    M.setBounds(Width - (DropArrow + H) div 2, (Height - H) div 2, Width - (DropArrow + H) div 2 + H, (Height - H) div 2 + H);
+    M.draw(Canvas.Handle);
+  end;
+end;
+
+{ tbsCheck as the VCL's: down and up again, a grouped one the only down one of its group of adjacent grouped buttons
+  (up again only with AllowAllUp); a MenuItem's items shown; then OnClick or the action }
+procedure TToolButton.Click;
+var
+  I, Me: Integer;
+  B: TToolButton;
+begin
+  { a tap on a drop-down button's arrow shows its DropdownMenu, no click }
+  if (FStyle = tbsDropDown) and (FDropdownMenu <> nil) and (FPressX >= Width - DropArrow) then
+  begin
+    FPressX := 0;
+    FDropdownMenu.PopupAt(View);
+    Exit;
+  end;
+  if FStyle = tbsCheck then
+    if FGrouped and (ToolBar <> nil) then
+    begin
+      if not FDown then
+      begin
+        Me := 0;
+        while (Me < ToolBar.ControlCount) and (ToolBar.Controls[Me] <> Self) do Inc(Me);
+        for I := Me - 1 downto 0 do
+        begin
+          if not (ToolBar.Controls[I] is TToolButton) then Break;
+          B := TToolButton(ToolBar.Controls[I]);
+          if not B.FGrouped or (B.FStyle <> tbsCheck) then Break;
+          B.SetDownState(False);
+        end;
+        for I := Me + 1 to ToolBar.ControlCount - 1 do
+        begin
+          if not (ToolBar.Controls[I] is TToolButton) then Break;
+          B := TToolButton(ToolBar.Controls[I]);
+          if not B.FGrouped or (B.FStyle <> tbsCheck) then Break;
+          B.SetDownState(False);
+        end;
+        SetDownState(True);
+      end
+      else if AllowAllUp then SetDownState(False);
+    end
+    else
+      SetDownState(not FDown);
+  if FMenuItem <> nil then ShowItems(FMenuItem);
+  inherited Click;
+end;
+
+procedure TToolButton.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  FPressX := X;
+end;
+
+{ Item's items in Android's popup menu at the button }
+procedure TToolButton.ShowItems(Item: TMenuItem);
+var
+  P: JPopupMenu;
+begin
+  if (View = nil) or (Item.Count = 0) then Exit;
+  P := JPopupMenu.Create(AndroidActivity, View);
+  Item.FillMenu(P.getMenu, False);
+  FShown := Item;
+  P.setOnMenuItemClickListener(Self);
+  P.show;
+end;
+
+function TToolButton.onMenuItemClick(Item: JMenuItem): Boolean;
+begin
+  Result := (FShown <> nil) and FShown.ClickById(Item.getItemId);
+end;
+
+constructor TToolBar.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FButtonWidth := 23;
+  FButtonHeight := 22;
+
+  Align := alTop;
+  Height := 29;
+end;
+
+function TToolBar.CreateView(Ctx: JContext): JView;
+begin
+  Result := PaintView(Ctx);
+end;
+
+{ its ground, a line where Windows draws its edges }
+procedure TToolBar.Paint;
+begin
+  Canvas.Brush.Color := Color;
+  Canvas.FillRect(Rect(0, 0, Width, Height));
+  Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+  if ebTop in EdgeBorders then Canvas.FillRect(Rect(0, 0, Width, 1));
+  if ebBottom in EdgeBorders then Canvas.FillRect(Rect(0, Height - 1, Width, Height));
+  if ebLeft in EdgeBorders then Canvas.FillRect(Rect(0, 0, 1, Height));
+  if ebRight in EdgeBorders then Canvas.FillRect(Rect(Width - 1, 0, Width, Height));
+end;
+
+function TToolBar.GetButtonCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to ControlCount - 1 do
+    if Controls[I] is TToolButton then Inc(Result);
+end;
+
+function TToolBar.GetButton(Index: Integer): TToolButton;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to ControlCount - 1 do
+    if Controls[I] is TToolButton then
+    begin
+      if Index = 0 then
+      begin
+        Result := TToolButton(Controls[I]);
+        Exit;
+      end;
+      Dec(Index);
+    end;
+end;
+
+{ a button's size the tool bar's - a separator's width its own -; one added by the program after the last one }
+procedure TToolBar.InsertControl(AControl: TControl);
+var
+  B: TToolButton;
+  X, I: Integer;
+begin
+  inherited InsertControl(AControl);
+  if not (AControl is TToolButton) then Exit;
+  B := TToolButton(AControl);
+  if not (csLoading in ComponentState) then
+  begin
+    X := FIndent;
+    for I := 0 to ControlCount - 1 do
+      if (Controls[I] <> B) and (Controls[I] is TToolButton) and (Controls[I].Left + Controls[I].Width > X) then
+        X := Controls[I].Left + Controls[I].Width;
+    B.Left := X;
+    if ebTop in EdgeBorders then B.Top := 2 else B.Top := 0;
+  end;
+  if B.FStyle in [tbsSeparator, tbsDivider] then B.Height := FButtonHeight
+  else B.SetBounds(B.Left, B.Top, FButtonWidth, FButtonHeight);
+  B.SyncImage;
+end;
+
+procedure TToolBar.Loaded;
+begin
+  inherited Loaded;
+  SyncButtons;
+end;
+
+procedure TToolBar.SyncButtons;
+var
+  I: Integer;
+  B: TToolButton;
+begin
+  for I := 0 to ControlCount - 1 do
+    if Controls[I] is TToolButton then
+    begin
+      B := TToolButton(Controls[I]);
+      if B.FStyle in [tbsSeparator, tbsDivider] then B.Height := FButtonHeight
+      else if B.FStyle = tbsDropDown then B.SetBounds(B.Left, B.Top, FButtonWidth + DropArrow, FButtonHeight)
+      else B.SetBounds(B.Left, B.Top, FButtonWidth, FButtonHeight);
+      B.SyncImage;
+      B.Invalidate;
+    end;
+end;
+
+procedure TToolBar.SetImages(Value: TCustomImageList);
+begin
+  FImages := Value;
+  SyncButtons;
+end;
+
+procedure TToolBar.SetButtonWidth(Value: Integer);
+begin
+  FButtonWidth := Value;
+  SyncButtons;
+end;
+
+procedure TToolBar.SetButtonHeight(Value: Integer);
+begin
+  FButtonHeight := Value;
+  SyncButtons;
+end;
+
+procedure TToolBar.SetShowCaptions(Value: Boolean);
+begin
+  FShowCaptions := Value;
+  SyncButtons;
+end;
+
+procedure TToolBar.SetList(Value: Boolean);
+begin
+  FList := Value;
+  SyncButtons;
+end;
+
+{ ---- TMonthCalendar ---- }
+
+constructor TMonthCalendar.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Width := 191;
+  Height := 154;
+  FShowToday := True;
+  FShowTodayCircle := True;
+  FFirstDayOfWeek := dowLocaleDefault;
+  FMaxSelectRange := 31;
+  SetDate(SysUtils.Date);
+end;
+
+procedure TMonthCalendar.SetDate(Value: TDateTime);
+var
+  Y, M, D: Word;
+begin
+  FDate := Trunc(Value);
+  FEndDate := FDate;
+  DecodeDate(FDate, Y, M, D);
+  FShown := EncodeDate(Y, M, 1);
+  Changed;
+end;
+
+procedure TMonthCalendar.SetFirstDayOfWeek(Value: TCalDayOfWeek);
+begin
+  FFirstDayOfWeek := Value;
+  Changed;
+end;
+
+{ ten rows of the height: the title, the weekdays, six weeks, the Today line (and a gap) }
+function TMonthCalendar.RowH: Integer;
+begin
+  Result := Height div 10;
+  if Result < 8 then Result := 8;
+end;
+
+{ the first day of the first week shown: the week's first day (Monday by default, as Windows in most locales) on or
+  before the month's first }
+function TMonthCalendar.FirstShown: TDateTime;
+var
+  First, Dow: Integer;
+begin
+  if FFirstDayOfWeek = dowLocaleDefault then First := 0 else First := Ord(FFirstDayOfWeek);
+  { DayOfWeek: 1 Sunday .. 7 Saturday; as Monday 0 .. Sunday 6 }
+  Dow := (DayOfWeek(FShown) + 5) mod 7;
+  Result := FShown - ((Dow - First + 7) mod 7);
+  if Result = FShown then Result := FShown - 7;
+end;
+
+procedure TMonthCalendar.Paint;
+var
+  R, CW, I, J, First, TH, X, Y: Integer;
+  Day: TDateTime;
+  Y1, M1, D1, Y2, M2, D2, ShownMonth: Word;
+  S: string;
+  Fore, Faint: TColor;
+begin
+  R := RowH;
+  CW := Width div 7;
+  TH := Canvas.TextHeight('Ag');
+  if Enabled then Fore := Font.Color else Fore := ArgbToColor(Faded(ColorToArgb(Font.Color), 38));
+  Faint := ArgbToColor(Faded(ColorToArgb(Font.Color), 38));
+  Canvas.Brush.Color := ArgbToColor(ColorToArgb(clWindow));
+  Canvas.FillRect(Rect(0, 0, Width, Height));
+  Canvas.Brush.Style := bsClear;
+  { the title between its arrows }
+  DecodeDate(FShown, Y1, M1, D1);
+  Canvas.Font.Color := Fore;
+  Canvas.Font.Style := [fsBold];
+  S := LongMonthNames[M1] + ' ' + IntToStr(Y1);
+  Canvas.TextOut((Width - Canvas.TextWidth(S)) div 2, (R - TH) div 2 + 2, S);
+  Canvas.Font.Style := [];
+  Canvas.TextOut(6, (R - TH) div 2 + 2, '<');
+  Canvas.TextOut(Width - 6 - Canvas.TextWidth('>'), (R - TH) div 2 + 2, '>');
+  { the weekdays' first letters }
+  if FFirstDayOfWeek = dowLocaleDefault then First := 0 else First := Ord(FFirstDayOfWeek);
+  Canvas.Font.Color := ArgbToColor(ThemeColor(trOnSurfaceVariant));
+  for J := 0 to 6 do
+  begin
+    S := Copy(ShortDayNames[(First + J + 1) mod 7 + 1], 1, 2);
+    Canvas.TextOut(J * CW + (CW - Canvas.TextWidth(S)) div 2, R + (R - TH) div 2, S);
+  end;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+  Canvas.FillRect(Rect(4, 2 * R - 1, Width - 4, 2 * R));
+  { six weeks }
+  Day := FirstShown;
+  DecodeDate(FShown, Y2, ShownMonth, D2);
+  for I := 0 to 5 do
+    for J := 0 to 6 do
+    begin
+      DecodeDate(Day, Y1, M1, D1);
+      X := J * CW;
+      Y := (2 + I) * R;
+      S := IntToStr(D1);
+      Canvas.Pen.Style := psClear;
+      if Trunc(Day) = Trunc(FDate) then
+      begin
+        Canvas.Brush.Style := bsSolid;
+        Canvas.Brush.Color := ArgbToColor(ThemeColor(trPrimary));
+        Canvas.Ellipse(X + (CW - R) div 2, Y, X + (CW + R) div 2, Y + R);
+        Canvas.Font.Color := ArgbToColor(ThemeColor(trOnPrimary));
+      end
+      else
+      begin
+        if FShowTodayCircle and (Trunc(Day) = Trunc(SysUtils.Date)) then
+        begin
+          Canvas.Pen.Style := psSolid;
+          Canvas.Pen.Color := ArgbToColor(ThemeColor(trPrimary));
+          Canvas.Brush.Style := bsClear;
+          Canvas.Ellipse(X + (CW - R) div 2, Y, X + (CW + R) div 2, Y + R);
+        end;
+        if M1 = ShownMonth then Canvas.Font.Color := Fore else Canvas.Font.Color := Faint;
+      end;
+      Canvas.Brush.Style := bsClear;
+      Canvas.TextOut(X + (CW - Canvas.TextWidth(S)) div 2, Y + (R - TH) div 2, S);
+      Day := Day + 1;
+    end;
+  if FShowToday then
+  begin
+    Canvas.Font.Color := Fore;
+    S := 'Today: ' + DateToStr(SysUtils.Date);
+    Canvas.TextOut(6, 8 * R + (R - TH) div 2 + 2, S);
+  end;
+end;
+
+function TMonthCalendar.NeedsClicks: Boolean;
+begin
+  Result := False;
+end;
+
+function TMonthCalendar.WantsTouches: Boolean;
+begin
+  Result := True;
+end;
+
+{ the arrows a month back or on, a day chosen - a day of the month before or after shows its month -, Today today }
+procedure TMonthCalendar.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  R, CW, Row, Col: Integer;
+  Y1, M1, D1: Word;
+begin
+  inherited MouseUp(Button, Shift, X, Y);
+  if not Enabled then Exit;
+  R := RowH;
+  CW := Width div 7;
+  if Y < R then
+  begin
+    DecodeDate(FShown, Y1, M1, D1);
+    if X < Width div 4 then FShown := IncMonth(FShown, -1)
+    else if X > Width - Width div 4 then FShown := IncMonth(FShown, 1);
+    Changed;
+    Exit;
+  end;
+  if (Y >= 8 * R) and FShowToday then
+  begin
+    Date := SysUtils.Date;
+    Click;
+    Exit;
+  end;
+  if Y < 2 * R then Exit;
+  Row := (Y - 2 * R) div R;
+  Col := X div CW;
+  if (Row > 5) or (Col > 6) then Exit;
+  Date := FirstShown + Row * 7 + Col;
+  Click;
+end;
+
+{ ---- TRichEdit ---- }
+
+constructor TTextAttributes.Create(AOwner: TRichEdit; AttributeType: TAttributeType);
+begin
+  inherited Create;
+  FRichEdit := AOwner;
+  FType := AttributeType;
+  FColor := clWindowText;
+  FName := 'MS Sans Serif';
+  FSize := 8;
+end;
+
+{ the default attributes set the rich edit's font; the selected ones a span over the selection }
+procedure TTextAttributes.Applied(Span: JObject);
+var
+  S, L: Integer;
+begin
+  if FType = atDefaultText then
+  begin
+    FRichEdit.Font.Color := FColor;
+    FRichEdit.Font.Name := FName;
+    FRichEdit.Font.Size := FSize;
+    FRichEdit.Font.Style := FStyle;
+    Exit;
+  end;
+  if (FRichEdit.View = nil) or (Span = nil) then Exit;
+  S := FRichEdit.SelStart;
+  L := FRichEdit.SelLength;
+  if L <= 0 then Exit;
+  { Spanned.SPAN_EXCLUSIVE_EXCLUSIVE }
+  JEditable(JTextView(FRichEdit.View).getText).setSpan(Span, S, S + L, 33);
+end;
+
+procedure TTextAttributes.SetColor(Value: TColor);
+begin
+  FColor := Value;
+  if FType = atDefaultText then Applied(nil) else Applied(JForegroundColorSpan.Create(ColorToArgb(Value)));
+end;
+
+procedure TTextAttributes.SetName(const Value: string);
+begin
+  FName := Value;
+  if FType = atDefaultText then Applied(nil) else Applied(JTypefaceSpan.Create(Value));
+end;
+
+procedure TTextAttributes.SetSize(Value: Integer);
+begin
+  FSize := Value;
+  if FType = atDefaultText then Applied(nil)
+  else Applied(JAbsoluteSizeSpan.Create(Round(Value * 96 / 72 * FRichEdit.Scale)));
+end;
+
+{ bold and italic as one span; underlined and struck out spans of their own }
+procedure TTextAttributes.SetStyle(Value: TFontStyles);
+var
+  B: Integer;
+begin
+  FStyle := Value;
+  if FType = atDefaultText then
+  begin
+    Applied(nil);
+    Exit;
+  end;
+  B := 0;
+  if fsBold in Value then B := B or 1;
+  if fsItalic in Value then B := B or 2;
+  if B <> 0 then Applied(JStyleSpan.Create(B));
+  if fsUnderline in Value then Applied(JUnderlineSpan.Create);
+  if fsStrikeOut in Value then Applied(JStrikethroughSpan.Create);
+end;
+
+function TTextAttributes.GetHeight: Integer;
+begin
+  Result := Round(FSize * 96 / 72);
+end;
+
+procedure TTextAttributes.SetHeight(Value: Integer);
+begin
+  SetSize(Round(Abs(Value) * 72 / 96));
+end;
+
+function TTextAttributes.GetConsistentAttributes: TConsistentAttributes;
+begin
+  Result := [caBold, caColor, caFace, caItalic, caSize, caStrikeOut, caUnderline];
+end;
+
+procedure TTextAttributes.Assign(Source: TPersistent);
+begin
+  if Source is TFont then
+  begin
+    FColor := TFont(Source).Color;
+    FName := TFont(Source).Name;
+    FSize := TFont(Source).Size;
+    SetStyle(TFont(Source).Style);
+    SetColor(FColor);
+    SetSize(FSize);
+  end
+  else if Source is TTextAttributes then
+  begin
+    FColor := TTextAttributes(Source).FColor;
+    FName := TTextAttributes(Source).FName;
+    FSize := TTextAttributes(Source).FSize;
+    SetStyle(TTextAttributes(Source).FStyle);
+    SetColor(FColor);
+    SetSize(FSize);
+  end
+  else
+    inherited Assign(Source);
+end;
+
+constructor TParaAttributes.Create(AOwner: TRichEdit);
+begin
+  inherited Create;
+  FRichEdit := AOwner;
+end;
+
+procedure TParaAttributes.SetAlignment(Value: TAlignment);
+const
+  Gravity: array[TAlignment] of Integer = (51, 53, 49);   // TOP | LEFT, RIGHT, CENTER_HORIZONTAL
+begin
+  FAlignment := Value;
+  if FRichEdit.View <> nil then JTextView(FRichEdit.View).setGravity(Gravity[Value]);
+end;
+
+constructor TRichEdit.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FDefAttributes := TTextAttributes.Create(Self, atDefaultText);
+  FSelAttributes := TTextAttributes.Create(Self, atSelected);
+  FParagraph := TParaAttributes.Create(Self);
+  FHideScrollBars := True;
+end;
+
+destructor TRichEdit.Destroy;
+begin
+  FDefAttributes.Free;
+  FSelAttributes.Free;
+  FParagraph.Free;
+  inherited Destroy;
+end;
+
+procedure TRichEdit.SetDefAttributes(Value: TTextAttributes);
+begin
+  FDefAttributes.Assign(Value);
+end;
+
+procedure TRichEdit.SetSelAttributes(Value: TTextAttributes);
+begin
+  FSelAttributes.Assign(Value);
+end;
+
+function TRichEdit.FindText(const SearchStr: string; StartPos, SearchLength: Integer; Options: TSearchTypes): Integer;
+var
+  S, F: string;
+  P: Integer;
+begin
+  Result := -1;
+  S := Copy(Text, StartPos + 1, SearchLength);
+  F := SearchStr;
+  if not (stMatchCase in Options) then
+  begin
+    S := AnsiUpperCase(S);
+    F := AnsiUpperCase(F);
+  end;
+  P := Pos(F, S);
+  while P > 0 do
+  begin
+    if not (stWholeWord in Options) or
+      (((P = 1) or not (S[P - 1] in ['0'..'9', 'A'..'Z', 'a'..'z', '_'])) and
+      ((P + Length(F) > Length(S)) or not (S[P + Length(F)] in ['0'..'9', 'A'..'Z', 'a'..'z', '_']))) then
+    begin
+      Result := StartPos + P - 1;
+      Exit;
+    end;
+    S[P] := #0;
+    P := Pos(F, S);
+  end;
 end;
 
 end.

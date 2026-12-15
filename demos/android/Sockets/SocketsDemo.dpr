@@ -1,12 +1,13 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
+
 program SocketsDemo;
 
 uses

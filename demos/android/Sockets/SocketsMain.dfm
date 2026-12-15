@@ -125,24 +125,24 @@ object SocketsForm: TSocketsForm
       object LabelWebHost: TLabel
         Left = 8
         Top = 12
-        Width = 22
+        Width = 38
         Height = 13
-        Caption = 'Host'
+        Caption = 'Address'
       end
       object LabelWebNote: TLabel
         Left = 8
         Top = 40
-        Width = 266
+        Width = 236
         Height = 13
-        Caption = 'Headers over plain HTTP, read with Indy'#39's TIdTCPClient'
+        Caption = 'The status, headers and page, by Indy'#39's TIdHTTP'
       end
       object EditWebHost: TEdit
-        Left = 48
+        Left = 52
         Top = 8
-        Width = 176
+        Width = 172
         Height = 21
         TabOrder = 0
-        Text = 'cnn.com'
+        Text = 'https://example.com'
       end
       object ButtonFetch: TButton
         Left = 232
@@ -186,10 +186,21 @@ object SocketsForm: TSocketsForm
     Left = 312
     Top = 4
   end
-  object IdTCPClient1: TIdTCPClient
+  object IdHTTP1: TIdHTTP
     MaxLineAction = maException
     ReadTimeout = 0
-    Port = 0
+    AllowCookies = True
+    HandleRedirects = True
+    ProxyParams.BasicAuthentication = False
+    ProxyParams.ProxyPort = 0
+    Request.ContentLength = -1
+    Request.ContentRangeEnd = 0
+    Request.ContentRangeStart = 0
+    Request.ContentType = 'text/html'
+    Request.Accept = 'text/html, */*'
+    Request.BasicAuthentication = False
+    Request.UserAgent = 'Mozilla/3.0 (compatible; Indy Library)'
+    HTTPOptions = [hoForceEncodeParams]
     Left = 248
     Top = 4
   end

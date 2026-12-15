@@ -6,3 +6,6 @@ const IdTimeoutInfinite = -2;
 enum TIdMaxLineAction { maException, maSplit };
 
 String Fetch(String &AInput, const String &ADelim, bool ADelete);
+TDateTime StrInternetToDateTime(String Value);
+TDateTime GMTToLocalDateTime(String S);
+String DateTimeToInternetStr(const TDateTime &Value, bool AIsGMT);

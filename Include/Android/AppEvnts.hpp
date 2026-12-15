@@ -8,6 +8,7 @@ class TCustomApplicationEvents : public TComponent
   TNotifyEvent FOnActivate, FOnDeactivate, FOnMinimize, FOnRestore;
   TExceptionEvent FOnException;
   TSettingChangeEvent FOnSettingChange;
+  TIdleEvent FOnIdle;
   public:
   virtual TCustomApplicationEvents(TComponent AOwner);
   virtual ~TCustomApplicationEvents();
@@ -19,6 +20,7 @@ class TCustomApplicationEvents : public TComponent
   __property TNotifyEvent OnMinimize;
   __property TNotifyEvent OnRestore;
   __property TSettingChangeEvent OnSettingChange;
+  __property TIdleEvent OnIdle;
 };
 
 class TApplicationEvents : public TCustomApplicationEvents

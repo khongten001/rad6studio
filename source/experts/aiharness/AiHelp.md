@@ -136,12 +136,14 @@ The model in the status line is the one of the next message. Click it to choose 
 | get_diagnostics | Error Insight's errors, and the warnings and hints the Code editor shows, of a unit, program or package, without a compile | No |
 | rename_symbol | Plans D6 Studio's Rename and shows it in the Refactorings view, where you apply it or not | No (you apply it) |
 | run_tests | Runs the DUnit tests of a test project, or one class or test, in the Test Explorer, and reports each one's result, those that did not run too | Yes |
+| read_android_guide | Reads D6 Studio's guide to Android programs: its headings, or the section on what the AI Assistant is about to use | No |
+| read_android_log | Reads the Android device's log, as the Logcat view shows it: the last lines of the active project's program, or of every process | No |
 
-The last five work with D6 Studio's code insight, Error Insight, refactorings and Test Explorer; in Delphi 6's IDE the AI Assistant has no such tools.
+find_declaration to run_tests work with D6 Studio's code insight, Error Insight, refactorings and Test Explorer, the last two with its Android programs; in Delphi 6's IDE the AI Assistant has no such tools.
 
 `compile_project` never writes the project's own output: it compiles into a folder under `%TEMP%\D7AiHarness`. `build_project` and `run_program` build with the IDE, into the project's output folder.
 
-For an Android program the AI Assistant knows D6 Studio's Android compiler and its runtime: it compiles the program with that compiler, looks up units and classes in the runtime's units, and `run_program` installs the program on the device and starts it, under the debugger too, where `debug_state`, `debug_evaluate` and `debug_control` work as for a Windows program. An Android program runs as the active project only.
+For an Android program the AI Assistant knows D6 Studio's Android compiler and its runtime: it compiles the program with that compiler, looks up units and classes in the runtime's units, reads the section of D6 Studio's guide to Android programs on what it is about to use before it writes their code, and `run_program` installs the program on the device and starts it, under the debugger too, where `debug_state`, `debug_evaluate` and `debug_control` work as for a Windows program; after a run `read_android_log` reads the program's lines of the device's log - its exceptions and what it wrote. An Android program runs as the active project only.
 
 **Note:** The git tools read the files on disk, not the unsaved changes in the editor. They need Git for Windows: the git.exe of **Git executable** in Settings, else the one on the PATH or in Git for Windows' folder.
 

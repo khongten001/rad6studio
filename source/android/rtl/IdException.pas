@@ -27,6 +27,21 @@ type
   EIdAlreadyConnected = class(EIdException);
   EIdCouldNotBindSocket = class(EIdException);
 
+  { a protocol's error reply: its code and text }
+  EIdProtocolReplyError = class(EIdException)
+  protected
+    FReplyErrorCode: Integer;
+  public
+    constructor CreateError(const AErrCode: Integer; const AReplyMessage: string);
+    property ReplyErrorCode: Integer read FReplyErrorCode;
+  end;
+
 implementation
+
+constructor EIdProtocolReplyError.CreateError(const AErrCode: Integer; const AReplyMessage: string);
+begin
+  inherited Create(AReplyMessage);
+  FReplyErrorCode := AErrCode;
+end;
 
 end.

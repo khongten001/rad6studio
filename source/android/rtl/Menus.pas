@@ -18,11 +18,14 @@ unit Menus;
 interface
 
 uses
-  Classes, AndroidApi;
+  Classes, ActnList, AndroidApi;
 
 type
+  TMenuActionLink = class;
+
   TMenuItem = class(TComponent)
   private
+    FActionLink: TMenuActionLink;
     FCaption: string;
     FChecked, FEnabled, FVisible, FAutoCheck, FRadioItem: Boolean;
     FGroupIndex: Byte;
@@ -40,8 +43,17 @@ type
     procedure SetEnabled(Value: Boolean);
     procedure SetVisible(Value: Boolean);
     procedure Changed;
+    function GetAction: TBasicAction;
+    procedure SetAction(Value: TBasicAction);
+    procedure DoActionChange(Sender: TObject);
+  protected
+    { as Delphi 7's: what the item takes of its action - caption, checked, enabled, hint, visible }
+    procedure ActionChange(Sender: TObject; CheckDefaults: Boolean); virtual;
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    { the action brought up to date (its OnUpdate) }
+    procedure InitiateAction; virtual;
     procedure Add(Item: TMenuItem);
     procedure Insert(Index: Integer; Item: TMenuItem);
     procedure Delete(Index: Integer);
@@ -67,7 +79,24 @@ type
     property GroupIndex: Byte read FGroupIndex write FGroupIndex;
     property ShortCut: Integer read FShortCut write FShortCut;
     property Hint: string read FHint write FHint;
+    property Action: TBasicAction read GetAction write SetAction;
     property OnClick: TNotifyEvent read FOnClick write FOnClick;
+  end;
+
+  { as Delphi 7's: a menu item's link to its action }
+  TMenuActionLink = class(TActionLink)
+  protected
+    FClient: TMenuItem;
+    procedure AssignClient(AClient: TObject); override;
+    function IsCaptionLinked: Boolean; override;
+    function IsCheckedLinked: Boolean; override;
+    function IsEnabledLinked: Boolean; override;
+    function IsVisibleLinked: Boolean; override;
+    procedure SetCaption(const Value: string); override;
+    procedure SetChecked(Value: Boolean); override;
+    procedure SetEnabled(Value: Boolean); override;
+    procedure SetHint(const Value: string); override;
+    procedure SetVisible(Value: Boolean); override;
   end;
 
   TMenu = class(TComponent)
@@ -244,6 +273,7 @@ begin
   for I := 0 to Count - 1 do
   begin
     Item := Items[I];
+    Item.InitiateAction;
     if not Item.FVisible or (Item.FCaption = '-') then Continue;
     if (Item.Count > 0) and not Sub then
     begin
@@ -305,10 +335,113 @@ begin
   Changed;
 end;
 
+{ its OnClick, else its action's (which checks itself with its own AutoCheck) }
 procedure TMenuItem.Click;
 begin
-  if FAutoCheck then Checked := not FChecked;
-  if Assigned(FOnClick) then FOnClick(Self);
+  if FAutoCheck and ((FActionLink = nil) or Assigned(FOnClick)) then Checked := not FChecked;
+  if Assigned(FOnClick) then FOnClick(Self)
+  else if FActionLink <> nil then FActionLink.Execute(Self);
+end;
+
+destructor TMenuItem.Destroy;
+begin
+  FActionLink.Free;
+  inherited Destroy;
+end;
+
+procedure TMenuItem.InitiateAction;
+begin
+  if FActionLink <> nil then FActionLink.Update;
+end;
+
+function TMenuItem.GetAction: TBasicAction;
+begin
+  if FActionLink <> nil then Result := FActionLink.Action else Result := nil;
+end;
+
+procedure TMenuItem.SetAction(Value: TBasicAction);
+begin
+  if Value = nil then
+  begin
+    FActionLink.Free;
+    FActionLink := nil;
+    Exit;
+  end;
+  if FActionLink = nil then FActionLink := TMenuActionLink.Create(Self);
+  FActionLink.Action := Value;
+  FActionLink.OnChange := DoActionChange;
+  ActionChange(Value, csLoading in Value.ComponentState);
+end;
+
+procedure TMenuItem.DoActionChange(Sender: TObject);
+begin
+  if Sender = Action then ActionChange(Sender, False);
+end;
+
+procedure TMenuItem.ActionChange(Sender: TObject; CheckDefaults: Boolean);
+var
+  A: TCustomAction;
+begin
+  if not (Sender is TCustomAction) then Exit;
+  A := TCustomAction(Sender);
+  if not CheckDefaults or (Caption = '') then Caption := A.Caption;
+  if not CheckDefaults or not Checked then Checked := A.Checked;
+  if not CheckDefaults or Enabled then Enabled := A.Enabled;
+  if not CheckDefaults or (Hint = '') then Hint := A.Hint;
+  if not CheckDefaults or Visible then Visible := A.Visible;
+  if not CheckDefaults or not AutoCheck then AutoCheck := A.AutoCheck;
+end;
+
+{ ---- TMenuActionLink ---- }
+
+procedure TMenuActionLink.AssignClient(AClient: TObject);
+begin
+  FClient := AClient as TMenuItem;
+end;
+
+function TMenuActionLink.IsCaptionLinked: Boolean;
+begin
+  Result := inherited IsCaptionLinked and (FClient.Caption = (Action as TCustomAction).Caption);
+end;
+
+function TMenuActionLink.IsCheckedLinked: Boolean;
+begin
+  Result := inherited IsCheckedLinked and (FClient.Checked = (Action as TCustomAction).Checked);
+end;
+
+function TMenuActionLink.IsEnabledLinked: Boolean;
+begin
+  Result := inherited IsEnabledLinked and (FClient.Enabled = (Action as TCustomAction).Enabled);
+end;
+
+function TMenuActionLink.IsVisibleLinked: Boolean;
+begin
+  Result := inherited IsVisibleLinked and (FClient.Visible = (Action as TCustomAction).Visible);
+end;
+
+procedure TMenuActionLink.SetCaption(const Value: string);
+begin
+  if IsCaptionLinked then FClient.Caption := Value;
+end;
+
+procedure TMenuActionLink.SetChecked(Value: Boolean);
+begin
+  if IsCheckedLinked then FClient.Checked := Value;
+end;
+
+procedure TMenuActionLink.SetEnabled(Value: Boolean);
+begin
+  if IsEnabledLinked then FClient.Enabled := Value;
+end;
+
+procedure TMenuActionLink.SetHint(const Value: string);
+begin
+  FClient.Hint := Value;
+end;
+
+procedure TMenuActionLink.SetVisible(Value: Boolean);
+begin
+  if IsVisibleLinked then FClient.Visible := Value;
 end;
 
 constructor TMenu.Create(AOwner: TComponent);
@@ -317,10 +450,29 @@ begin
   FItems := TMenuItem.Create(Self);
 end;
 
+{ a main menu of one top item with items under it (File, its commands) shows those items in the overflow menu: the
+  top item itself would only be one more tap }
 function TMainMenuHook.Prepare(AMenu: JObject): Boolean;
+var
+  I: Integer;
+  Item, Top: TMenuItem;
+  Tops: Integer;
 begin
   JMenu(AMenu).clear;
-  Menu.Items.FillMenu(AMenu, False);
+  Top := nil;
+  Tops := 0;
+  for I := 0 to Menu.Items.Count - 1 do
+  begin
+    Item := Menu.Items[I];
+    Item.InitiateAction;
+    if Item.FVisible and (Item.FCaption <> '-') then
+    begin
+      Inc(Tops);
+      Top := Item;
+    end;
+  end;
+  if (Tops = 1) and (Top.Count > 0) and Top.FEnabled then Top.FillMenu(AMenu, False)
+  else Menu.Items.FillMenu(AMenu, False);
   Result := Menu.Items.Count > 0;
 end;
 

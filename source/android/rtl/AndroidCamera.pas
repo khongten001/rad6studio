@@ -36,7 +36,7 @@ function LoadPhoto(Uri: JUri; Bitmap: TBitmap): Boolean;
 implementation
 
 uses
-  AndroidDevice;
+  Forms, AndroidDevice;
 
 type
   {$JAVA 'android/media/ExifInterface'}

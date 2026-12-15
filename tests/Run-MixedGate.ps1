@@ -10,7 +10,8 @@
 #   .\Run-MixedGate.ps1                                   (tries ..\build\ide, else fails)
 #
 param(
-  [string]$IdeOutDir
+  [string]$IdeOutDir,
+  [string]$CompiledDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -34,7 +35,9 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
   Push-Location $tmp
   try {
-    & $dcc -B -Q "-U$IdeOutDir" "-E$tmp" $src 2>&1 | Out-Null
+    . (Join-Path $PSScriptRoot 'IdeUnitPath.ps1')
+    $u = Get-IdeUnitPath -IdeOutDir $IdeOutDir -CompiledDir $CompiledDir -Dcc $dcc
+    & $dcc -B -Q @($u.PackageArgs) "-U$($u.UnitPath)" "-I$($u.UnitPath)" "-R$($u.ResPath)" "-E$tmp" $src 2>&1 | Out-Null
     $exe = Join-Path $tmp 'TestMixed.exe'
     if (-not (Test-Path -LiteralPath $exe)) { throw "TestMixed did not build (see dcc32 output above)" }
     $out = & $exe $rtl 2>&1

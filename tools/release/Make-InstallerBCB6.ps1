@@ -18,6 +18,7 @@
 param(
   [string]$IdeDir = '',
   [string]$Cb6BuildExe = '',
+  [string]$MaterialDir = '',
   [switch]$Compile,
   [string]$Iscc = ''
 )
@@ -26,6 +27,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $IdeDir) { $IdeDir = Join-Path $repo 'work\p2\ide' }
 if (-not $Cb6BuildExe) { $Cb6BuildExe = Join-Path $repo 'work\cb6build\cb6build.exe' }
+if (-not $MaterialDir) { $MaterialDir = Join-Path $repo 'work\material' }
 $installer = Join-Path $repo 'installer'
 $payload = Join-Path $installer 'payload-bcb6'
 
@@ -94,6 +96,21 @@ foreach ($e in 'source\experts\aiharness\AiHarness.bpl', 'source\experts\git\Git
   CopyTo $f.FullName $experts
 }
 
+# the Material controls: their run-time and design-time packages (MaterialControls.dpk, dclMaterialControls.dpk
+# compiled for Windows) and the two units a Windows program uses, into Components\Android (the library path)
+$androidcomponents = Join-Path $payload 'Components\Android'
+New-Item -ItemType Directory $androidcomponents -Force | Out-Null
+foreach ($n in 'MaterialControls60.bpl', 'MaterialControls.dcp', 'dclMaterialControls60.bpl', 'dclMaterialControls.dcp') {
+  $f = Need (Join-Path $MaterialDir $n) $n
+  CopyTo $f.FullName $experts
+}
+foreach ($n in 'MaterialRoles.dcu', 'MaterialCtrls.dcu') {
+  $f = Join-Path (Join-Path $MaterialDir 'units') $n
+  if (-not (Test-Path -LiteralPath $f)) { $f = Join-Path $MaterialDir $n }
+  $f = Need $f $n
+  CopyTo $f.FullName $androidcomponents
+}
+
 # the Android runtime's units, into C++Builder 6's Source\Android (the compiler compiles them)
 Get-ChildItem -LiteralPath (Join-Path $repo 'source\android\rtl') -File -Filter '*.pas' |
   ForEach-Object { CopyTo $_.FullName $androidsrc }
@@ -103,11 +120,24 @@ Get-ChildItem -LiteralPath (Join-Path $repo 'source\android\rtl') -File -Filter 
 Get-ChildItem -LiteralPath (Join-Path $repo 'Include\Android') -File -Filter '*.hpp' |
   ForEach-Object { CopyTo $_.FullName $androidinc }
 
-# the Android demos: AndroidDemos.bpg and the nine programs in a folder each, sources only
-$androidDemo = Join-Path $demos 'AndroidDemos'
+# the demos, sources only, in Demos\RAD6Studio: a folder each - the Android programs of AndroidDemos.bpg, the C++
+# Android demo, the modernized components' gallery and the OTA wizard's demo
+$studioDemos = Join-Path $demos 'RAD6Studio'
+$modernDemo = Join-Path $studioDemos 'ModernDemo'
+$otaDemo = Join-Path $studioDemos 'OtaDemo'
+$demoSkip = '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.forms', '.apk', '.aar', '.cfg', '.key', '.dex'
+function Copy-Demo([string]$From, [string]$Name) {
+  $to = Join-Path $studioDemos $Name
+  New-Item -ItemType Directory $to -Force | Out-Null
+  Get-ChildItem -LiteralPath $From -File | Where-Object { $_.Extension -notin $demoSkip } |
+    ForEach-Object { CopyTo $_.FullName $to }
+}
+Copy-Demo (Join-Path $repo 'demos\modern') 'ModernDemo'
+Copy-Demo (Join-Path $repo 'demos\ota') 'OtaDemo'
+$androidDemo = Join-Path $studioDemos 'AndroidDemo'
 New-Item -ItemType Directory $androidDemo -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $repo 'demos\android') -Recurse -File | Where-Object {
-  $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key', '.dex'
+  $_.Extension -notin $demoSkip
 } | ForEach-Object {
   $rel = $_.FullName.Substring((Join-Path $repo 'demos\android').Length + 1)
   $parent = Split-Path $rel -Parent
@@ -116,10 +146,10 @@ Get-ChildItem -LiteralPath (Join-Path $repo 'demos\android') -Recurse -File | Wh
 }
 
 # the C++ Android demo, sources only (its .cpp, README and build.ps1)
-$androidCppDemo = Join-Path $demos 'AndroidDemoCpp'
+$androidCppDemo = Join-Path $studioDemos 'AndroidDemoCpp'
 New-Item -ItemType Directory $androidCppDemo -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $repo 'demos\androidcpp') -File | Where-Object {
-  $_.Extension -notin '.dcu', '.exe', '.dll', '.bpl', '.map', '.dcp', '.identcache', '.local', '.apk', '.key'
+  $_.Extension -notin $demoSkip
 } | ForEach-Object { CopyTo $_.FullName $androidCppDemo }
 
 # the patch (the payload of tools\pkg\Build-PatchBCB6.ps1) and its applier
@@ -139,19 +169,23 @@ Get-ChildItem -LiteralPath $bin -File | Sort-Object Name | ForEach-Object {
   if ($_.Name -eq 'D6Studio.ini') { $flags = 'onlyifdoesntexist' }
   $lines.Add('Source: "payload-bcb6\Bin\' + $_.Name + '"; DestDir: "{app}\Bin"; Flags: ' + $flags)
 }
-# the Android runtime's units and the Android demo, into C++Builder 6's own folders
+# the Android runtime's units and the demos, into C++Builder 6's own folders
 Get-ChildItem -LiteralPath $androidsrc -File | Sort-Object Name | ForEach-Object {
   $lines.Add('Source: "payload-bcb6\Source\Android\' + $_.Name + '"; DestDir: "{app}\Source\Android"; Flags: ignoreversion')
 }
-Get-ChildItem -LiteralPath $androidDemo -Recurse -File | Sort-Object FullName | ForEach-Object {
-  $rel = $_.FullName.Substring($androidDemo.Length + 1)
-  $dir = Split-Path $rel -Parent
-  $dest = if ($dir -eq '') { '{app}\Demos\AndroidDemos' } else { '{app}\Demos\AndroidDemos\' + $dir }
-  $lines.Add('Source: "payload-bcb6\Demos\AndroidDemos\' + $rel + '"; DestDir: "' + $dest + '"; Flags: ignoreversion')
+# the Material controls' units, into C++Builder 6's Components\Android (on the library path)
+Get-ChildItem -LiteralPath $androidcomponents -File | Sort-Object Name | ForEach-Object {
+  $lines.Add('Source: "payload-bcb6\Components\Android\' + $_.Name + '"; DestDir: "{app}\Components\Android"; Flags: ignoreversion; Tasks: material')
 }
-# the C++ Android demo, into C++Builder 6's Demos\AndroidDemoCpp
-Get-ChildItem -LiteralPath $androidCppDemo -File | Sort-Object Name | ForEach-Object {
-  $lines.Add('Source: "payload-bcb6\Demos\AndroidDemoCpp\' + $_.Name + '"; DestDir: "{app}\Demos\AndroidDemoCpp"; Flags: ignoreversion')
+foreach ($d in @(@($modernDemo, 'ModernDemo'), @($otaDemo, 'OtaDemo'), @($androidDemo, 'AndroidDemo'), @($androidCppDemo, 'AndroidDemoCpp'))) {
+  $from = $d[0]; $name = $d[1]
+  Get-ChildItem -LiteralPath $from -Recurse -File | Sort-Object FullName | ForEach-Object {
+    $rel = $_.FullName.Substring($from.Length + 1)
+    $dir = Split-Path $rel -Parent
+    $dest = '{app}\Demos\RAD6Studio\' + $name
+    if ($dir -ne '') { $dest = $dest + '\' + $dir }
+    $lines.Add('Source: "payload-bcb6\Demos\RAD6Studio\' + $name + '\' + $rel + '"; DestDir: "' + $dest + '"; Flags: ignoreversion')
+  }
 }
 # the Android runtime's C++ headers, into C++Builder 6's own Include\Android
 Get-ChildItem -LiteralPath $androidinc -File | Sort-Object Name | ForEach-Object {

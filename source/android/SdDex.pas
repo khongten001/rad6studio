@@ -220,6 +220,14 @@ type
     function ClassCount: Integer;
     function ClassAt(I: Integer): TDexClass;
     function Build: string;
+    { the file of the classes of Java package Pkg alone ('a/b'), what they refer to elsewhere left to the class loader:
+      a part loaded beside a running program }
+    function BuildPackage(const Pkg: string): string;
+    { Into (sorted, each once): what the code refers to outside the file - Java's classes, their methods and fields -, a
+      line each: 'T Lcls;', 'M Lcls;->name(..)R', 'F Lcls;->name:T'; and for a class of the file's that derives from one
+      of Java's or implements one of Java's interfaces, each method as 'O Ljava;->name(..)R' - where Java's class has a
+      method of that name, one with that prototype, or Android never calls it. The bindings a device must have }
+    procedure ExternalRefs(Into: TStrings);
   end;
 
 { the parameters' descriptors of a prototype '(..)R', its return descriptor, its shorty }
@@ -311,6 +319,90 @@ begin
   if B <= A then raise EDex.CreateFmt('Not a member reference: %s', [Ref]);
   Name := Copy(Ref, A + 2, B - A - 2);
   if IsField then Rest := Copy(Ref, B + 1, MaxInt) else Rest := Copy(Ref, B, MaxInt);
+end;
+
+procedure TDexFile.ExternalRefs(Into: TStrings);
+var
+  L: TStringList;
+
+  { the class a descriptor names, arrays' elements too ('' a primitive) }
+  function ClassOf(const Desc: string): string;
+  var
+    I: Integer;
+  begin
+    I := 1;
+    while (I <= Length(Desc)) and (Desc[I] = '[') do Inc(I);
+    if (I <= Length(Desc)) and (Desc[I] = 'L') then Result := Copy(Desc, I, MaxInt) else Result := '';
+  end;
+
+  procedure AddType(const Desc: string);
+  var
+    C: string;
+  begin
+    C := ClassOf(Desc);
+    if (C <> '') and (FindClass(C) = nil) then L.Add('T ' + C);
+  end;
+
+  { the first of Cls and its ancestors that is not the file's ('' none) }
+  function OuterSuper(Cls: TDexClass): string;
+  begin
+    Result := '';
+    while (Cls <> nil) and (Result = '') do
+      if Cls.Super = '' then Cls := nil
+      else if FindClass(Cls.Super) = nil then Result := Cls.Super
+      else Cls := FindClass(Cls.Super);
+  end;
+
+  procedure AddMember(const Kind, Ref: string);
+  var
+    Cls, Name, Rest: string;
+  begin
+    SplitRef(Ref, Cls, Name, Rest, Kind = 'F');
+    AddType(Cls);
+    if FindClass(Cls) = nil then L.Add(Kind + ' ' + Ref);
+  end;
+
+var
+  C, I, J: Integer;
+  Cls: TDexClass;
+  M: TDexMethod;
+  Code: TDexCode;
+  Outer: string;
+begin
+  L := TStringList.Create;
+  try
+    L.Sorted := True;
+    L.Duplicates := dupIgnore;
+    for C := 0 to ClassCount - 1 do
+    begin
+      Cls := ClassAt(C);
+      if Cls.Super <> '' then AddType(Cls.Super);
+      for I := 0 to Cls.Interfaces.Count - 1 do AddType(Cls.Interfaces[I]);
+      Outer := OuterSuper(Cls);
+      for I := 0 to Cls.MethodCount - 1 do
+      begin
+        M := Cls.Method(I);
+        if (M.Name <> '<init>') and (M.Name <> '<clinit>') and (M.Flags and ACC_STATIC = 0) then
+        begin
+          if (Outer <> '') and (Outer <> 'Ljava/lang/Object;') then L.Add('O ' + Outer + '->' + M.Name + M.Proto);
+          for J := 0 to Cls.Interfaces.Count - 1 do
+            if FindClass(Cls.Interfaces[J]) = nil then L.Add('O ' + Cls.Interfaces[J] + '->' + M.Name + M.Proto);
+        end;
+        Code := M.Code;
+        if Code = nil then Continue;
+        for J := 0 to Code.FCount - 1 do
+          with Code.FInsns[J] do
+            case RefKind of
+              drType: AddType(Ref);
+              drField: AddMember('F', Ref);
+              drMethod: AddMember('M', Ref);
+            end;
+      end;
+    end;
+    Into.Assign(L);
+  finally
+    L.Free;
+  end;
 end;
 
 { ---- the assembler --------------------------------------------------------------------------------------------- }
@@ -1744,6 +1836,24 @@ begin
     Result := W.Build;
   finally
     W.Free;
+  end;
+end;
+
+function TDexFile.BuildPackage(const Pkg: string): string;
+var
+  All, Part: TList;
+  I: Integer;
+begin
+  All := FClasses;
+  Part := TList.Create;
+  try
+    for I := 0 to All.Count - 1 do
+      if SameText(Copy(TDexClass(All[I]).Desc, 1, Length(Pkg) + 2), 'L' + Pkg + '/') then Part.Add(All[I]);
+    FClasses := Part;
+    Result := Build;
+  finally
+    FClasses := All;
+    Part.Free;
   end;
 end;
 

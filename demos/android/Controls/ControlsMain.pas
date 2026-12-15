@@ -1,10 +1,10 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
 
@@ -180,7 +180,7 @@ end;
 
 procedure TControlsForm.MenuAboutClick(Sender: TObject);
 begin
-  ShowMessage('The standard controls of D6 Studio''s Android runtime, designed in D6 Studio''s form designer and ' +
+  ShowMessage('The standard controls of RAD Studio''s Android runtime, designed in RAD Studio''s form designer and ' +
     'compiled by its Android compiler.');
 end;
 

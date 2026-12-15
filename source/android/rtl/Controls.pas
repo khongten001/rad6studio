@@ -22,7 +22,7 @@ unit Controls;
 interface
 
 uses
-  Types, SysUtils, Classes, Graphics, Menus, ImgList, AndroidApi;
+  Types, SysUtils, Classes, Graphics, Menus, ImgList, ActnList, AndroidApi, MaterialRoles;
 
 type
   TWinControl = class;
@@ -49,9 +49,6 @@ const
 
 type
 
-  { the colour roles of Material 3 the controls' frames, fills and marks are drawn in (their texts are the form's font's) }
-  TThemeRole = (trPrimary, trOnPrimary, trOutline, trOutlineVariant, trOnSurface, trOnSurfaceVariant,
-    trSecondaryContainer, trOnSecondaryContainer);
   TAnchorKind = (akLeft, akTop, akRight, akBottom);
   TAnchors = set of TAnchorKind;
   TMouseButton = (mbLeft, mbRight, mbMiddle);
@@ -77,9 +74,14 @@ type
     procedure onDraw(Canvas: JCanvas); override;
   end;
 
+  TControlActionLink = class;
+
   TControl = class(TComponent)
   private
     FParent: TWinControl;
+    FActionLink: TControlActionLink;
+    FHint: string;
+    FShowHint, FParentShowHint: Boolean;
     FLeft, FTop, FWidth, FHeight: Integer;
     FVisible, FEnabled: Boolean;
     FCaption: string;
@@ -115,12 +117,21 @@ type
     procedure SetOnMouseMove(Value: TMouseMoveEvent);
     procedure SetOnMouseUp(Value: TMouseEvent);
     function Clicks: TClickHandler;
-    procedure WatchTouches;
     { the form whose KeyPreview gives it the control's keys first (nil: none) }
     function Previewer: TControl;
     { Key down or up to the previewing form, then, unless it took it (0), to the control }
     procedure DoKey(var Key: Word; Shift: TShiftState; Up: Boolean);
+    function GetAction: TBasicAction;
+    procedure SetAction(Value: TBasicAction);
+    procedure DoActionChange(Sender: TObject);
+    procedure SetHint(const Value: string);
+    procedure SetShowHint(Value: Boolean);
+    function HintShown: Boolean;
   protected
+    { as Delphi 7's: what the control takes of its action - caption, enabled, hint, visible -; CheckDefaults: only where
+      its own is the default (a form's text read) }
+    procedure ActionChange(Sender: TObject; CheckDefaults: Boolean); virtual;
+    function GetActionLinkClass: TActionLinkClass; virtual;
     procedure SetCaption(const Value: string); virtual;
     { the control's view, made for the Activity; the view's look set from the properties }
     function CreateView(Ctx: JContext): JView; virtual;
@@ -129,6 +140,13 @@ type
     { the view's width in screen pixels: the control's, scaled (WRAP_CONTENT: its content's) }
     function ViewWidth: Integer; virtual;
     function Px(Value: Integer): Integer;
+    { with the device's look (DeviceLook): the height in form pixels the device's widget needs - its minimum, padding and
+      text -, 0 for a control that keeps its designed height (Forms' FitDeviceControls grows it to this) }
+    function DeviceHeight: Integer; virtual;
+    { the view's height in form pixels as Android lays it out at the control's width, its height free }
+    function NaturalHeight: Integer;
+    { device pixels in form pixels, up to a whole one: a view never smaller than Android measures it }
+    function FormPixels(DevicePixels: Integer): Integer;
     procedure SetView(V: JView);
     { the parent's font, the scale or the size changed: the view shown again }
     procedure Refresh; virtual;
@@ -145,6 +163,8 @@ type
     { whether the control takes the touches itself, with no mouse event of the program's (a track bar's thumb, a page
       control's tabs): its MouseDown ... get them }
     function WantsTouches: Boolean; virtual;
+    { the view's touches listened to when the control has a mouse event or WantsTouches - again after what it depends on changed }
+    procedure WatchTouches;
     { the touches as the left button's: OnMouseDown, OnMouseMove, OnMouseUp }
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); virtual;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); virtual;
@@ -166,9 +186,16 @@ type
       a character to #0), not the view's }
     function DoKeyEvent(E: JKeyEvent): Boolean; virtual;
   public
+    { as the VCL's TWinControl's: the keyboard's focus to the control, whether it has it, whether it can take it (shown,
+      enabled and its view focusable) }
+    procedure SetFocus; virtual;
+    function Focused: Boolean; virtual;
+    function CanFocus: Boolean; virtual;
     constructor Create(AOwner: TComponent); override;
-    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
+    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); virtual;
     procedure Click; virtual;
+    { the action brought up to date (its OnUpdate): Forms calls it while the program is idle }
+    procedure InitiateAction; virtual;
     procedure Show;
     procedure Hide;
     { the control painted again (Android draws it when it next draws the screen) }
@@ -204,6 +231,12 @@ type
     property Anchors: TAnchors read FAnchors write FAnchors;
     property ParentFont: Boolean read FParentFont write SetParentFont;
     property PopupMenu: TPopupMenu read FPopupMenu write SetPopupMenu;
+    property Action: TBasicAction read GetAction write SetAction;
+    property ActionLink: TControlActionLink read FActionLink;
+    { the hint: Android's tooltip of the view while ShowHint (a long press shows it) }
+    property Hint: string read FHint write SetHint;
+    property ShowHint: Boolean read FShowHint write SetShowHint;
+    property ParentShowHint: Boolean read FParentShowHint write FParentShowHint;
     property OnClick: TNotifyEvent read FOnClick write SetOnClick;
     property OnMouseDown: TMouseEvent read FOnMouseDown write SetOnMouseDown;
     property OnMouseMove: TMouseMoveEvent read FOnMouseMove write SetOnMouseMove;
@@ -250,6 +283,23 @@ type
     property Handle: LongWord read GetHandle;
   end;
 
+  { as Delphi 7's: a control's link to its action - its caption, enabled state, hint and visibility follow the action's }
+  TControlActionLink = class(TActionLink)
+  protected
+    FClient: TControl;
+    procedure AssignClient(AClient: TObject); override;
+    function IsCaptionLinked: Boolean; override;
+    function IsEnabledLinked: Boolean; override;
+    function IsHintLinked: Boolean; override;
+    function IsVisibleLinked: Boolean; override;
+    procedure SetCaption(const Value: string); override;
+    procedure SetEnabled(Value: Boolean); override;
+    procedure SetHint(const Value: string); override;
+    procedure SetVisible(Value: Boolean); override;
+  end;
+
+  TControlActionLinkClass = class of TControlActionLink;
+
   { the VCL's image list (ImgList's TCustomImageList) }
   TImageList = class(TCustomImageList)
   end;
@@ -259,6 +309,18 @@ type
   protected
     function CreateView(Ctx: JContext): JView; override;
     procedure Changed;
+  public
+    property Canvas: TCanvas read GetCanvas;
+  end;
+
+  { as the VCL's: a control that paints itself (Paint, on its Canvas) and holds no controls }
+  TGraphicControl = class(TDrawnControl)
+  end;
+
+  { as the VCL's: a control that paints itself and holds controls, its drawing under theirs }
+  TCustomControl = class(TWinControl)
+  protected
+    function CreateView(Ctx: JContext): JView; override;
   public
     property Canvas: TCanvas read GetCanvas;
   end;
@@ -279,19 +341,15 @@ const
 { a rounded box in Control's scale: Fill (0: none), a frame of Stroke's colour (0: none) StrokeWidth form pixels wide,
   corners of Radius form pixels }
 function RoundBox(Control: TControl; Fill, Stroke: Integer; StrokeWidth, Radius: Single): JGradientDrawable;
+{ Project | Options | Android | Appearance's Controls is The device's: the controls that are Android's own widgets keep the
+  device's look - their backgrounds, marks, padding and heights - in place of Material 3 drawn at the designer's sizes }
+function DeviceLook: Boolean;
 { D shown with a ripple of Ripple's colour when pressed }
 function Pressable(D: JDrawable; Ripple: Integer): JDrawable;
 implementation
 
 const
   Opaque = -16777216;              // $FF000000: the alpha of an opaque colour
-  { the roles' colours of Material 3's baseline, and of the device's palette (Android's system_ colours): light, dark }
-  BaselineColors: array[Boolean, TThemeRole] of Integer = (($6750A4, $FFFFFF, $79747E, $CAC4D0, $1D1B20, $49454F,
-    $E8DEF8, $1D192B), ($D0BCFF, $381E72, $938F99, $49454F, $E6E0E9, $CAC4D0, $4A4458, $E8DEF8));
-  SystemColors: array[Boolean, TThemeRole] of string = (('system_accent1_600', 'system_accent1_0',
-    'system_neutral2_500', 'system_neutral2_200', 'system_neutral1_900', 'system_neutral2_700', 'system_accent2_100',
-    'system_accent2_900'), ('system_accent1_200', 'system_accent1_800', 'system_neutral2_400', 'system_neutral2_700',
-    'system_neutral1_100', 'system_neutral2_200', 'system_accent2_700', 'system_accent2_100'));
 
 type
   { a touch's mouse event, run after Android's dispatch of the touch: Action MotionEvent's (0 down, 2 move, 1 up, 3
@@ -341,6 +399,11 @@ end;
 function Faded(Argb, Percent: Integer): Integer;
 begin
   Result := (Argb and $FFFFFF) or ((Percent * 255 div 100) shl 24);
+end;
+
+function DeviceLook: Boolean;
+begin
+  Result := ControlsLook = 1;
 end;
 
 function RoundBox(Control: TControl; Fill, Stroke: Integer; StrokeWidth, Radius: Single): JGradientDrawable;
@@ -504,6 +567,7 @@ begin
   FHeight := 25;
   FAnchors := [akLeft, akTop];
   FParentFont := True;
+  FParentShowHint := True;
 end;
 
 function TControl.Scale: Double;
@@ -514,7 +578,8 @@ end;
 procedure TControl.ApplyFont(V: JTextView);
 begin
   V.setTextSize(COMPLEX_UNIT_PX, FFont.Size * 96 / 72 * Scale);
-  if (fsBold in FFont.Style) or (fsItalic in FFont.Style) then V.setTypeface(FontTypeface(FFont));
+  { always: a font made regular again, or of another family, takes its face }
+  V.setTypeface(FontTypeface(FFont));
   if FEnabled then V.setTextColor(ColorToArgb(FFont.Color)) else V.setTextColor(Faded(ColorToArgb(FFont.Color), 38));
 end;
 
@@ -567,7 +632,28 @@ begin
   Result := Px(FWidth);
 end;
 
+function TControl.DeviceHeight: Integer;
+begin
+  Result := 0;
+end;
+
+function TControl.NaturalHeight: Integer;
+begin
+  Result := 0;
+  if FView = nil then Exit;
+  FView.measure(ViewWidth or MEASURE_EXACTLY, MEASURE_UNSPECIFIED);
+  Result := FormPixels(FView.getMeasuredHeight);
+end;
+
+function TControl.FormPixels(DevicePixels: Integer): Integer;
+begin
+  Result := Trunc(DevicePixels / Scale);
+  if Result * Scale < DevicePixels then Inc(Result);
+end;
+
 procedure TControl.SetParent(Value: TWinControl);
+var
+  I: Integer;
 begin
   if FParent = Value then Exit;
   if FParent <> nil then FParent.RemoveControl(Self);
@@ -579,6 +665,12 @@ begin
     if NeedsClicks then WatchClicks;
     if FPopupMenu <> nil then FView.setOnLongClickListener(Clicks);
     WatchTouches;
+    if FHint <> '' then SetHint(FHint);
+    { a control that took its controls before it had a view (a navigator's buttons): their views into its own }
+    if Self is TWinControl then
+      for I := 0 to TWinControl(Self).ControlCount - 1 do
+        if TWinControl(Self).Controls[I].View <> nil then
+          TWinControl(Self).ChildGroup.addView(TWinControl(Self).Controls[I].View);
   end;
   Value.InsertControl(Self);
   if FParentFont then FFont.Assign(Value.Font);
@@ -674,7 +766,7 @@ end;
 
 function TControl.NeedsClicks: Boolean;
 begin
-  Result := Assigned(FOnClick);
+  Result := Assigned(FOnClick) or (FActionLink <> nil);
 end;
 
 function TControl.Clicks: TClickHandler;
@@ -704,9 +796,130 @@ begin
   if NeedsClicks then WatchClicks;
 end;
 
+{ its OnClick, else its action's: the action brought up to date and run (TCustomAction.Execute) }
 procedure TControl.Click;
 begin
-  if Assigned(FOnClick) then FOnClick(Self);
+  if Assigned(FOnClick) then FOnClick(Self)
+  else if FActionLink <> nil then FActionLink.Execute(Self);
+end;
+
+procedure TControl.InitiateAction;
+begin
+  if FActionLink <> nil then FActionLink.Update;
+end;
+
+function TControl.GetAction: TBasicAction;
+begin
+  if FActionLink <> nil then Result := FActionLink.Action else Result := nil;
+end;
+
+function TControl.GetActionLinkClass: TActionLinkClass;
+begin
+  Result := TControlActionLink;
+end;
+
+procedure TControl.SetAction(Value: TBasicAction);
+begin
+  if Value = nil then
+  begin
+    FActionLink.Free;
+    FActionLink := nil;
+    Exit;
+  end;
+  if FActionLink = nil then FActionLink := TControlActionLink(GetActionLinkClass.Create(Self));
+  FActionLink.Action := Value;
+  FActionLink.OnChange := DoActionChange;
+  ActionChange(Value, csLoading in Value.ComponentState);
+  if NeedsClicks then WatchClicks;
+end;
+
+procedure TControl.DoActionChange(Sender: TObject);
+begin
+  if Sender = Action then ActionChange(Sender, False);
+end;
+
+procedure TControl.ActionChange(Sender: TObject; CheckDefaults: Boolean);
+var
+  A: TCustomAction;
+begin
+  if not (Sender is TCustomAction) then Exit;
+  A := TCustomAction(Sender);
+  if not CheckDefaults or (Caption = '') or (Caption = Name) then Caption := A.Caption;
+  if not CheckDefaults or Enabled then Enabled := A.Enabled;
+  if not CheckDefaults or (Hint = '') then Hint := A.Hint;
+  if not CheckDefaults or Visible then Visible := A.Visible;
+end;
+
+procedure TControl.SetHint(const Value: string);
+begin
+  FHint := Value;
+  { Android 8 and later: on an older one the call is not there }
+  if (FView <> nil) and (AndroidSdkLevel >= 26) then
+    if HintShown and (Value <> '') then FView.setTooltipText(Value) else FView.setTooltipText(nil);
+end;
+
+procedure TControl.SetShowHint(Value: Boolean);
+begin
+  FShowHint := Value;
+  FParentShowHint := False;
+  SetHint(FHint);
+end;
+
+{ as Delphi 7's: its own ShowHint, or with ParentShowHint its parent's }
+function TControl.HintShown: Boolean;
+var
+  C: TControl;
+begin
+  C := Self;
+  while C.FParentShowHint and (C.FParent <> nil) do C := C.FParent;
+  Result := C.FShowHint;
+end;
+
+{ ---- TControlActionLink ---- }
+
+procedure TControlActionLink.AssignClient(AClient: TObject);
+begin
+  FClient := AClient as TControl;
+end;
+
+function TControlActionLink.IsCaptionLinked: Boolean;
+begin
+  Result := inherited IsCaptionLinked and (FClient.Caption = (Action as TCustomAction).Caption);
+end;
+
+function TControlActionLink.IsEnabledLinked: Boolean;
+begin
+  Result := inherited IsEnabledLinked and (FClient.Enabled = (Action as TCustomAction).Enabled);
+end;
+
+function TControlActionLink.IsHintLinked: Boolean;
+begin
+  Result := inherited IsHintLinked and (FClient.Hint = (Action as TCustomAction).Hint);
+end;
+
+function TControlActionLink.IsVisibleLinked: Boolean;
+begin
+  Result := inherited IsVisibleLinked and (FClient.Visible = (Action as TCustomAction).Visible);
+end;
+
+procedure TControlActionLink.SetCaption(const Value: string);
+begin
+  if IsCaptionLinked then FClient.Caption := Value;
+end;
+
+procedure TControlActionLink.SetEnabled(Value: Boolean);
+begin
+  if IsEnabledLinked then FClient.Enabled := Value;
+end;
+
+procedure TControlActionLink.SetHint(const Value: string);
+begin
+  if IsHintLinked then FClient.Hint := Value;
+end;
+
+procedure TControlActionLink.SetVisible(Value: Boolean);
+begin
+  if IsVisibleLinked then FClient.Visible := Value;
 end;
 
 { the view's touches listened to when the control has a mouse event }
@@ -1195,6 +1408,26 @@ end;
 procedure TDrawnControl.Changed;
 begin
   Invalidate;
+end;
+
+function TCustomControl.CreateView(Ctx: JContext): JView;
+begin
+  Result := PaintView(Ctx);
+end;
+
+procedure TControl.SetFocus;
+begin
+  if View <> nil then View.requestFocus;
+end;
+
+function TControl.Focused: Boolean;
+begin
+  Result := (View <> nil) and View.isFocused;
+end;
+
+function TControl.CanFocus: Boolean;
+begin
+  Result := (View <> nil) and Visible and Enabled and View.isFocusable;
 end;
 
 function TWinControl.FindView(V: JView): TControl;

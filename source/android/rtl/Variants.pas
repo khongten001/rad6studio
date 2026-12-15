@@ -28,6 +28,7 @@ function VarIsStr(const V: Variant): Boolean;
 { Null and Unassigned as '' }
 function VarToStr(const V: Variant): string;
 function VarToStrDef(const V: Variant; const ADefault: string): string;
+function VarToWideStr(const V: Variant): WideString;
 function VarAsType(const V: Variant; AVarType: TVarType): Variant;
 procedure VarClear(var V: Variant);
 function Null: Variant;
@@ -94,6 +95,12 @@ end;
 function VarToStrDef(const V: Variant; const ADefault: string): string;
 begin
   if _VarType(V) in [varEmpty, varNull] then Result := ADefault else Result := _VarToStr(V);
+end;
+
+{ a WideString is a string on Android }
+function VarToWideStr(const V: Variant): WideString;
+begin
+  Result := VarToStrDef(V, '');
 end;
 
 function VarAsType(const V: Variant; AVarType: TVarType): Variant;

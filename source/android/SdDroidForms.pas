@@ -32,6 +32,13 @@ type
 { the method's text, FormClass the root's class; '' and Err when the text is no form text. The form's pictures are
   added to Assets (a TDroidAsset each, owned by the caller) }
 function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
+{ the statements that give a running form what its text NewDfm changed from OldDfm, the text its program was built with -
+  for a 'with' of the form: its own properties bare, its components' by their paths -; '' when nothing changed. Why: what
+  only a new package can change (a component added, removed, of another class or in another place, a property back at
+  its default, a picture, an event's handler) - no text then; Err: a text that cannot be read. Frames: the frames whose
+  own texts changed (their classes; nil none) - a frame of theirs placed on the form gets all the form gives it again,
+  after the frame's changes }
+function DfmReloadText(const OldDfm, NewDfm: string; Frames: TStrings; out FormClass, Why, Err: string): string;
 
 { the same method written as C++, for a C++ form: the body of TForm1::_DfmLoad. Member access is '.' - the C++
   front end treats a.b and a->b alike; strings are C++-quoted; a component is made with new TClass(this). }
@@ -63,6 +70,9 @@ function NewBlankCppFormDfm(const Caption: string): string;
 { Into (sorted): the components of the Android runtime in RtlDir - the classes its units declare that descend from
   TComponent -, which a form of an Android program can hold }
 procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
+{ Into: the Android runtime's bases of components of one's own - their units on a project's search path, their design
+  package installed -, whose descendants the palette offers an Android program too }
+procedure AndroidComponentBases(Into: TStrings);
 
 implementation
 
@@ -129,6 +139,9 @@ type
       places are the scrolled ones, as the VCL keeps them, and get it added back }
     ScrollX, ScrollY: Integer;
     Shift: Boolean;                // the object's places are the form's own controls' (scrolled)
+    { a running form's (DfmReloadText): its lists and collections cleared first, its pictures left as they are - they
+      are the package's assets -, the form left shown }
+    Reload: Boolean;
   end;
 
 procedure CollectNames(Obj: TDfmObject; Names: TStrings);
@@ -139,9 +152,10 @@ begin
   for I := 0 to Obj.Children.Count - 1 do
   begin
     C := Obj.Children[I];
-    if (C.Name = '') or (C.Kind <> dokObject) then Continue;
+    if C.Name = '' then Continue;
     Names.Add(C.Name);
-    CollectNames(C, Names);
+    { an inline frame's own components are the frame's }
+    if C.Kind = dokObject then CollectNames(C, Names);
   end;
 end;
 
@@ -455,7 +469,10 @@ begin
   Result := Acc;
 end;
 
-function Assignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText): string;
+{ Obj's properties as assignments to Target ('': the form itself); Old: Obj in the text the program runs with - only the
+  properties whose value differs from Old's (nil: every one) }
+function Assignments(Obj: TDfmObject; const Target: string; Root: Boolean; var L: TLoaderText;
+  Old: TDfmObject = nil): string;
 var
   I, J: Integer;
   P: TDfmProp;
@@ -471,6 +488,8 @@ begin
       if P.Item >= 0 then Continue;
       Path := P.Path;
       if IsSkipped(Path, Root) then Continue;
+      if (Old <> nil) and (Old.FindProp(P.Path) <> nil) and (Trim(Old.FindProp(P.Path).Raw) = Trim(P.Raw)) then Continue;
+      if L.Reload and Root and SameText(Path, 'Visible') then Continue;
       if Target <> '' then Path := Target + '.' + Path;
       case P.Kind of
         dvkString, dvkNumber, dvkSet:
@@ -494,6 +513,8 @@ begin
             begin
               Items.Clear;
               ListItems(P.Raw, Items);
+              { as the VCL's reader: the list's own lines (a value list editor's titles) replaced }
+              Result := Result + Copy(Path, 1, Length(Path) - 8) + '.Clear; ';
               for J := 0 to Items.Count - 1 do
                 Result := Result + Copy(Path, 1, Length(Path) - 8) + '.Add(' + Items[J] + '); ';
             end;
@@ -501,18 +522,28 @@ begin
           end;
         dvkBinary:
           begin
+            { a reload's pictures are the program's assets: they need a new package (DfmReloadText) }
             if (SameText(P.Path, 'Picture.Data') or SameText(P.Path, 'Glyph.Data')) and not Root then
-              Result := Result + PictureLoad(P.Raw, Target, Copy(P.Path, 1, Pos('.', P.Path) - 1), L.FormName, L.Assets)
-            else if SameText(P.Path, 'Items.Data') and SameText(Obj.ClassName, 'TListView') and not Root then
-              Result := Result + ListItemsLoad(P.Raw, Target)
-            else if SameText(P.Path, 'Items.Data') and SameText(Obj.ClassName, 'TTreeView') and not Root then
-              Result := Result + TreeNodesLoad(P.Raw, Target)
-            else if SameText(P.Path, 'Bitmap') and SameText(Obj.ClassName, 'TImageList') and not Root then
+            begin
+              if not L.Reload then
+                Result := Result + PictureLoad(P.Raw, Target, Copy(P.Path, 1, Pos('.', P.Path) - 1), L.FormName,
+                  L.Assets);
+            end
+            else if SameText(P.Path, 'Items.Data') and not Root and
+              (SameText(Obj.ClassName, 'TListView') or SameText(Obj.ClassName, 'TTreeView')) then
+            begin
+              if L.Reload then Result := Result + Target + '.Items.Clear; ';
+              if SameText(Obj.ClassName, 'TListView') then Result := Result + ListItemsLoad(P.Raw, Target)
+              else Result := Result + TreeNodesLoad(P.Raw, Target);
+            end
+            else if SameText(P.Path, 'Bitmap') and SameText(Obj.ClassName, 'TImageList') and not Root and
+              not L.Reload then
               Result := Result + ImageListLoad(P.Raw, Target, L.FormName, L.Assets);
             Continue;
           end;
         dvkCollection:
           begin
+            if L.Reload then Result := Result + Path + '.Clear; ';
             Result := Result + CollectionItems(Obj, P, Path);
             Continue;
           end;
@@ -568,6 +599,24 @@ begin
     StrToIntDef(Trim(H.Raw), 0) - (Frame.Bottom - Frame.Top)]);
 end;
 
+{ the objects inside an inline frame (Base: the frame, or a frame inline in it): the frame's own components, which its
+  .dfm made - only the properties the form's text gives them -, those of a frame inline in it under that frame }
+function FrameOverrides(Obj: TDfmObject; const Base: string; var L: TLoaderText): string;
+var
+  I: Integer;
+  C: TDfmObject;
+begin
+  Result := '';
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if C.Name = '' then Continue;
+    Result := Result + Assignments(C, Base + '.' + C.Name, False, L);
+    if C.Kind = dokInline then Result := Result + FrameOverrides(C, Base + '.' + C.Name, L)
+    else Result := Result + FrameOverrides(C, Base, L);
+  end;
+end;
+
 function Components(Obj: TDfmObject; const ParentName: string; var L: TLoaderText): string;
 var
   I: Integer;
@@ -578,16 +627,45 @@ begin
   for I := 0 to Obj.Children.Count - 1 do
   begin
     C := Obj.Children[I];
-    if (C.Name = '') or (C.Kind <> dokObject) then Continue;
+    if C.Name = '' then Continue;
+    { a frame inline: made by its class - its own .dfm's components with it -, then the form's properties over the
+      frame's and its components' }
+    if C.Kind = dokInline then
+    begin
+      L.Shift := ParentName = 'Self';
+      Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
+        C.Name + '.Parent := ' + ParentName + '; ' + Assignments(C, C.Name, False, L);
+      L.Shift := False;
+      Result := Result + FrameOverrides(C, C.Name, L);
+      Continue;
+    end;
+    if C.Kind <> dokObject then Continue;
     { a menu's first items belong to its Items }
     Parent := ParentName;
     if SameText(C.ClassName, 'TMenuItem') and not SameText(Obj.ClassName, 'TMenuItem') then Parent := Parent + '.Items';
     L.Shift := ParentName = 'Self';
-    Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
-      C.Name + '.Parent := ' + Parent + '; ' + Assignments(C, C.Name, False, L);
+    { a dataset's persistent fields lie inside it in the text: they belong to its Fields, as Delphi's reader gives
+      them their DataSet. Such a field always has its FieldName there; a control named ...Field (a text field) does not }
+    if (ParentName <> 'Self') and SameText(Copy(C.ClassName, Length(C.ClassName) - 4, 5), 'Field') and
+      (C.FindProp('FieldName') <> nil) then
+      Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
+        C.Name + '.DataSet := ' + Parent + '; ' + Assignments(C, C.Name, False, L)
+    { an action list's actions: its ActionList }
+    else if (ParentName <> 'Self') and SameText(Copy(Obj.ClassName, Length(Obj.ClassName) - 9, 10), 'ActionList') then
+      Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
+        C.Name + '.ActionList := ' + Parent + '; ' + Assignments(C, C.Name, False, L)
+    else
+      Result := Result + C.Name + ' := ' + C.ClassName + '.Create(Self); ' + C.Name + '.Name := ''' + C.Name + '''; ' +
+        C.Name + '.Parent := ' + Parent + '; ' + Assignments(C, C.Name, False, L);
     L.Shift := False;
     Result := Result + Components(C, C.Name, L);
   end;
+end;
+
+procedure AndroidComponentBases(Into: TStrings);
+begin
+  Into.Add('TMaterialControl');
+  Into.Add('TMaterialComponent');
 end;
 
 procedure AndroidComponentClasses(const RtlDir: string; Into: TStrings);
@@ -642,6 +720,31 @@ begin
   end;
 end;
 
+{ L for the form of D: its components' names, the scroll position its text was saved at; Reload: for a running form }
+procedure StartLoader(D: TDfmText; Assets: TStrings; Reload: Boolean; var L: TLoaderText);
+begin
+  L.FormName := D.Root.Name;
+  L.Assets := Assets;
+  L.Names.Sorted := True;
+  L.Names.CaseSensitive := False;
+  CollectNames(D.Root, L.Names);
+  L.Late := '';
+  L.ScrollX := 0;
+  L.ScrollY := 0;
+  L.Shift := False;
+  L.Reload := Reload;
+  if D.Root.FindProp('HorzScrollBar.Position') <> nil then
+    L.ScrollX := StrToIntDef(Trim(D.Root.FindProp('HorzScrollBar.Position').Raw), 0);
+  if D.Root.FindProp('VertScrollBar.Position') <> nil then
+    L.ScrollY := StrToIntDef(Trim(D.Root.FindProp('VertScrollBar.Position').Raw), 0);
+end;
+
+{ the text on one line }
+function OneLine(const S: string): string;
+begin
+  Result := StringReplace(StringReplace(S, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+end;
+
 function DfmLoaderText(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
 var
   D: TDfmText;
@@ -659,23 +762,9 @@ begin
       Exit;
     end;
     FormClass := D.Root.ClassName;
-    L.FormName := D.Root.Name;
-    L.Assets := Assets;
-    L.Names.Sorted := True;
-    L.Names.CaseSensitive := False;
-    CollectNames(D.Root, L.Names);
-    L.Late := '';
-    L.ScrollX := 0;
-    L.ScrollY := 0;
-    L.Shift := False;
-    if D.Root.FindProp('HorzScrollBar.Position') <> nil then
-      L.ScrollX := StrToIntDef(Trim(D.Root.FindProp('HorzScrollBar.Position').Raw), 0);
-    if D.Root.FindProp('VertScrollBar.Position') <> nil then
-      L.ScrollY := StrToIntDef(Trim(D.Root.FindProp('VertScrollBar.Position').Raw), 0);
+    StartLoader(D, Assets, False, L);
     Result := 'procedure ' + FormClass + '._DfmLoad; begin ' + Assignments(D.Root, '', True, L) + RootClientSize(D.Root);
-    Result := Result + Components(D.Root, 'Self', L) + L.Late + 'end;';
-    { one line }
-    Result := StringReplace(StringReplace(Result, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]);
+    Result := OneLine(Result + Components(D.Root, 'Self', L) + L.Late + 'end;');
   finally
     L.Names.Free;
     D.Free;
@@ -834,6 +923,21 @@ begin
   end;
 end;
 
+{ True when an inline frame (a dokInline object) is in Obj or under it: the C++ writer cannot take one (the frame's own
+  components are its Pascal class's), so the build stops with that reason instead of a form missing the frame }
+function HasInlineFrame(Obj: TDfmObject): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to Obj.Children.Count - 1 do
+    if (TDfmObject(Obj.Children[I]).Kind = dokInline) or HasInlineFrame(TDfmObject(Obj.Children[I])) then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 function DfmLoaderTextCpp(const Dfm: string; Assets: TStrings; out FormClass, Err: string): string;
 var
   D: TDfmText;
@@ -852,6 +956,12 @@ begin
       Exit;
     end;
     FormClass := D.Root.ClassName;
+    if HasInlineFrame(D.Root) then
+    begin
+      Err := 'a frame inline in the form: the C++ front end does not take frames yet - make its components in code, or ' +
+        'the form in Pascal';
+      Exit;
+    end;
     L.FormName := D.Root.Name;
     L.Assets := Assets;
     L.Names.Sorted := True;
@@ -1326,4 +1436,169 @@ begin
   Result := WriteCppAndroidFormProject(Dir, ProjName, DfmFile, Err);
 end;
 
+{ the named objects under Obj by the path a statement of the form reaches them by (Base: the inline frame they are in,
+  '' the form's own), each with its parent's path, class and kind in Shape ('path=parent:class:kind') }
+procedure ObjectMap(Obj: TDfmObject; const Base, Parent: string; Map, Shape: TStrings);
+var
+  I: Integer;
+  C: TDfmObject;
+  Target: string;
+begin
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if C.Name = '' then Continue;
+    if Base = '' then Target := C.Name else Target := Base + '.' + C.Name;
+    Map.AddObject(Target, C);
+    Shape.Add(Target + '=' + Parent + ':' + C.ClassName + ':' + IntToStr(Ord(C.Kind)));
+    if C.Kind = dokInline then ObjectMap(C, Target, Target, Map, Shape)
+    else ObjectMap(C, Base, Target, Map, Shape);
+  end;
+end;
+
+{ why New's properties cannot be given to the running object that Old made (nil: it had none of the text's, a frame's
+  component the form did not change before): a property back at its default, a picture, an event's other handler }
+function ReloadProblem(Old, New: TDfmObject; const Target: string): string;
+var
+  I: Integer;
+  P, Q: TDfmProp;
+begin
+  Result := '';
+  if Old <> nil then
+    for I := 0 to Old.Props.Count - 1 do
+    begin
+      P := Old.Props[I];
+      if (P.Item < 0) and (New.FindProp(P.Path) = nil) and not IsSkipped(P.Path, Old.Parent = nil) then
+      begin
+        Result := Format('%s.%s is set back to its default', [Target, P.Path]);
+        Exit;
+      end;
+    end;
+  for I := 0 to New.Props.Count - 1 do
+  begin
+    P := New.Props[I];
+    if P.Item >= 0 then Continue;
+    Q := nil;
+    if Old <> nil then Q := Old.FindProp(P.Path);
+    if (Q <> nil) and (Trim(Q.Raw) = Trim(P.Raw)) then Continue;
+    if (P.Kind = dvkBinary) and not SameText(P.Path, 'Items.Data') then
+      Result := Format('%s.%s has another picture', [Target, P.Path])
+    else if (P.Kind = dvkName) and SameText(Copy(P.Path, 1, 2), 'On') then
+      Result := Format('%s.%s calls another method', [Target, P.Path]);
+    if Result <> '' then Exit;
+  end;
+end;
+
+{ the statements that give the objects under Obj, as New's text has them, what changed from the objects of Olds (the
+  running program's, by ObjectMap's paths) - all the text gives them when Full, and in a frame of Frames }
+function ReloadObjects(Obj: TDfmObject; const Base: string; Olds: TStringList; Frames: TStrings; Full: Boolean;
+  var L: TLoaderText): string;
+var
+  I, K: Integer;
+  C, Old: TDfmObject;
+  Target: string;
+  Whole: Boolean;
+begin
+  Result := '';
+  for I := 0 to Obj.Children.Count - 1 do
+  begin
+    C := Obj.Children[I];
+    if C.Name = '' then Continue;
+    if Base = '' then Target := C.Name else Target := Base + '.' + C.Name;
+    Old := nil;
+    Whole := Full or ((C.Kind = dokInline) and (Frames <> nil) and (Frames.IndexOf(C.ClassName) >= 0));
+    if not Whole and Olds.Find(Target, K) then Old := TDfmObject(Olds.Objects[K]);
+    { a frame's component the form did not change before, or all of a frame of Frames: every property the text gives }
+    L.Shift := (Obj.Parent = nil) and (Base = '');
+    Result := Result + Assignments(C, Target, False, L, Old);
+    L.Shift := False;
+    if C.Kind = dokInline then Result := Result + ReloadObjects(C, Target, Olds, Frames, Whole, L)
+    else Result := Result + ReloadObjects(C, Base, Olds, Frames, Whole, L);
+  end;
+end;
+
+function DfmReloadText(const OldDfm, NewDfm: string; Frames: TStrings; out FormClass, Why, Err: string): string;
+var
+  OldD, NewD: TDfmText;
+  OldMap, NewMap, OldShape, NewShape: TStringList;
+  L: TLoaderText;
+  I, K: Integer;
+  Name: string;
+  C: TDfmObject;
+begin
+  Result := '';
+  FormClass := '';
+  Why := '';
+  Err := '';
+  OldD := TDfmText.Create(OldDfm);
+  NewD := TDfmText.Create(NewDfm);
+  OldMap := TStringList.Create;
+  NewMap := TStringList.Create;
+  OldShape := TStringList.Create;
+  NewShape := TStringList.Create;
+  L.Names := TStringList.Create;
+  try
+    if not NewD.Valid or (NewD.Root = nil) then
+    begin
+      Err := Format('The form''s text cannot be read (line %d)', [NewD.ErrorLine]);
+      Exit;
+    end;
+    FormClass := NewD.Root.ClassName;
+    if not OldD.Valid or (OldD.Root = nil) or not SameText(OldD.Root.ClassName, FormClass) then
+    begin
+      Why := Format('the form %s is another form now', [NewD.Root.Name]);
+      Exit;
+    end;
+    OldMap.CaseSensitive := False;
+    NewMap.CaseSensitive := False;
+    ObjectMap(OldD.Root, '', NewD.Root.Name, OldMap, OldShape);
+    ObjectMap(NewD.Root, '', NewD.Root.Name, NewMap, NewShape);
+    OldMap.Sorted := True;
+    NewMap.Sorted := True;
+    { the same components where they were: a frame's own may appear in the text or not (only what the form changes) }
+    for I := 0 to NewShape.Count - 1 do
+    begin
+      Name := NewShape.Names[I];
+      C := TDfmObject(NewMap.Objects[NewMap.IndexOf(Name)]);
+      if OldShape.IndexOfName(Name) < 0 then
+      begin
+        if not C.InFrame then Why := Format('%s was added', [Name]);
+      end
+      else if not SameText(OldShape.Values[Name], NewShape.Values[Name]) then
+        Why := Format('%s is now a %s or in another place', [Name, C.ClassName]);
+      if Why <> '' then Exit;
+    end;
+    for I := 0 to OldShape.Count - 1 do
+      if NewShape.IndexOfName(OldShape.Names[I]) < 0 then
+      begin
+        Name := OldShape.Names[I];
+        if TDfmObject(OldMap.Objects[OldMap.IndexOf(Name)]).InFrame then
+          Why := Format('the form no longer changes %s', [Name])
+        else
+          Why := Format('%s was removed', [Name]);
+        Exit;
+      end;
+    Why := ReloadProblem(OldD.Root, NewD.Root, NewD.Root.Name);
+    for I := 0 to NewMap.Count - 1 do
+      if Why = '' then
+      begin
+        C := nil;
+        if OldMap.Find(NewMap[I], K) then C := TDfmObject(OldMap.Objects[K]);
+        Why := ReloadProblem(C, TDfmObject(NewMap.Objects[I]), NewMap[I]);
+      end;
+    if Why <> '' then Exit;
+    StartLoader(NewD, nil, True, L);
+    Result := Assignments(NewD.Root, '', True, L, OldD.Root);
+    if RootClientSize(NewD.Root) <> RootClientSize(OldD.Root) then Result := Result + RootClientSize(NewD.Root);
+    Result := OneLine(Result + ReloadObjects(NewD.Root, '', OldMap, Frames, False, L) + L.Late);
+  finally
+    L.Names.Free;
+    NewShape.Free;
+    OldShape.Free;
+    NewMap.Free;
+    OldMap.Free;
+    NewD.Free;
+    OldD.Free;
+  end;
+end;
 end.

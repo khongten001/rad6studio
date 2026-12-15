@@ -1,16 +1,16 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
 
 program ThreadsDemo;
 
-{ An Android program made with D6 Studio: TThread with Synchronize, a critical section and an event (README.md). Its
+{ An Android program made with RAD Studio: TThread with Synchronize, a critical section and an event (README.md). Its
   target platform, Android, is in ThreadsDemo.dof. }
 
 uses

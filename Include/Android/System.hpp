@@ -23,6 +23,7 @@ class JObject
 class JClass : public JObject
 {
   public:
+  static JClass forName(String Name);
   String getName();
   String getSimpleName();
   JObject newInstance();
@@ -232,6 +233,7 @@ class JFile : public JObject
   bool mkdirs();
   String getPath();
   __int64 length();
+  bool setReadOnly();
 };
 
 // $JAVA java/io/RandomAccessFile
@@ -367,6 +369,38 @@ class TObject : public JObject
 };
 
 typedef TObject * TClass;
+class IInterface
+{
+  public:
+};
+
+typedef IInterface IUnknown;
+class IDispatch : public IInterface
+{
+  public:
+};
+
+typedef bool ByteBool;
+typedef bool WordBool;
+typedef bool LongBool;
+struct TGUID
+{
+  unsigned D1;
+  unsigned D2;
+  unsigned D3;
+  DynamicArray<unsigned char> D4;
+};
+
+typedef TGUID * PGUID;
+class TInterfacedObject : public TObject, public IInterface
+{
+  public:
+  protected:
+  int FRefCount;
+  public:
+  __property int RefCount;
+};
+
 class TMethod : public TObject
 {
   public:
@@ -406,6 +440,11 @@ class TPascalThrow : public JRuntimeException
   public:
   TObject Obj;
   virtual String getMessage();
+};
+
+class TFlowThrow : public JRuntimeException
+{
+  public:
 };
 
 typedef double TDateTime;
@@ -484,6 +523,16 @@ void Delete(String &S, int Index, int Count);
 void Insert(const String &Source, String &S, int Index);
 String StringOfChar(char C, int Count);
 unsigned GetTickCount();
+void Val(const String &S, int &V, int &Code);
+void Val(const String &S, __int64 &V, int &Code);
+void Val(const String &S, unsigned &V, int &Code);
+void Val(const String &S, unsigned &V, int &Code);
+void Val(const String &S, unsigned char &V, int &Code);
+void Val(const String &S, int &V, int &Code);
+void Val(const String &S, int &V, int &Code);
+void Val(const String &S, double &V, int &Code);
+void Val(const String &S, float &V, int &Code);
+__int64 _ValInt(const String &S, int Bits, int &Code);
 class TOptionsMenuHook : public TObject
 {
   public:
@@ -492,15 +541,19 @@ class TOptionsMenuHook : public TObject
 };
 
 extern TOptionsMenuHook OptionsMenuHook;
+extern TOptionsMenuHook AppBarMenuHook;
 bool _OptionsMenu(JObject Menu);
 bool _OptionsItem(JObject Item);
 bool _KeyEvent(JObject E);
+bool _TouchEvent(JObject E);
 void _SetActivity(JObject A);
 JObject _Activity();
 void _ActivityEvent(int Event);
 void _ActivityResult(int RequestCode, int ResultCode, JObject Data);
 void _PermissionsResult(int RequestCode, JObject Permissions, JObject Grants);
-void _SetThemeMode(int Mode);
+void _NewIntent(JObject Intent);
+void _SetLook(int Mode, int Controls);
+void _SetAppBar(int Kind, int Color, int TitleColor, int Elevation, const String &Subtitle);
 void _Write(const String &S);
 void _Writeln(const String &S);
 String _Output();
@@ -584,10 +637,18 @@ extern void (__closure *)() FloatTextHook;
 extern void (__closure *)() DateTextHook;
 extern void (__closure *)() ReattachHook;
 extern void (__closure *)() KeyEventHook;
+extern void (__closure *)() TouchEventHook;
 extern void (__closure *)() ActivityEventHook;
 extern void (__closure *)() ActivityResultHook;
 extern void (__closure *)() PermissionsResultHook;
+extern void (__closure *)() NewIntentHook;
+extern void (__closure *)() FormChangesHook;
 extern int ThemeMode;
+extern int ControlsLook;
+extern int AppBarKind, AppBarColor, AppBarTitleColor, AppBarElevation;
+extern JString AppBarSubtitle;
+extern void (__closure *)() UpHook;
+extern void (__closure *)() ExceptObjectHook;
 extern unsigned MainThreadID;
 extern bool IsMultiThread;
 JObject _VarDate(double D);
@@ -617,6 +678,10 @@ void _UFill(TPtr P, int Count, int Value);
 bool _UCompare(TPtr P, TPtr Q, int Count);
 int _PtrViewLen(TPtr P, const String &Desc, int Size);
 TPtr _PtrView(TPtr P, JObject A, int Size);
+TGUID _IntfGuid(JClass Cls, const String &S);
+JClass _IntfClass(const TGUID &IID);
+bool _GuidOf(const String &S, TGUID &Guid);
+bool _SameGuid(const TGUID &A, const TGUID &B);
 void _PtrPull(TPtr P, int Idx);
 void _PtrPush(TPtr P, int Idx);
 int _PtrDiff(TPtr P, TPtr Q);

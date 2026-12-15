@@ -20,7 +20,7 @@ unit Grids;
 interface
 
 uses
-  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, AndroidApi;
+  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, AndroidApi, MaterialRoles;
 
 type
   TGridOption = (goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goDrawFocusSelected,
@@ -90,6 +90,7 @@ type
     function ColAt(X: Integer): Integer;
     function RowAt(Y: Integer): Integer;
     procedure Edit(ACol, ARow: Longint);
+    procedure Select(C, R: Longint);
   protected
     procedure UpdateView; override;
     procedure Paint; override;
@@ -296,6 +297,7 @@ end;
 procedure TCustomGrid.SetOptions(Value: TGridOptions);
 begin
   FOptions := Value;
+  Select(FCol, FRow);
   Changed;
 end;
 
@@ -444,25 +446,39 @@ begin
   if Assigned(FOnSelectCell) then FOnSelectCell(Self, ACol, ARow, Result);
 end;
 
+{ the selection: cell C, R - with goRowSelect its whole row past the fixed columns, as the VCL's }
+procedure TCustomGrid.Select(C, R: Longint);
+begin
+  if goRowSelect in FOptions then
+  begin
+    FSelection.Left := FFixedCols;
+    FSelection.Right := FColCount - 1;
+  end
+  else
+  begin
+    FSelection.Left := C;
+    FSelection.Right := C;
+  end;
+  FSelection.Top := R;
+  FSelection.Bottom := R;
+end;
+
+{ as the VCL's: a move only to another cell, which SelectCell may refuse }
 procedure TCustomGrid.SetCol(Value: Longint);
 begin
+  if Value = FCol then Exit;
   if (Value < FFixedCols) or (Value >= FColCount) or not SelectCell(Value, FRow) then Exit;
   FCol := Value;
-  FSelection.Left := Value;
-  FSelection.Right := Value;
-  FSelection.Top := FRow;
-  FSelection.Bottom := FRow;
+  Select(Value, FRow);
   Changed;
 end;
 
 procedure TCustomGrid.SetRow(Value: Longint);
 begin
+  if Value = FRow then Exit;
   if (Value < FFixedRows) or (Value >= FRowCount) or not SelectCell(FCol, Value) then Exit;
   FRow := Value;
-  FSelection.Left := FCol;
-  FSelection.Right := FCol;
-  FSelection.Top := Value;
-  FSelection.Bottom := Value;
+  Select(FCol, Value);
   Changed;
 end;
 
@@ -551,10 +567,7 @@ begin
   if not SelectCell(C, R) then Exit;
   FCol := C;
   FRow := R;
-  FSelection.Left := C;
-  FSelection.Right := C;
-  FSelection.Top := R;
-  FSelection.Bottom := R;
+  Select(C, R);
   Changed;
   Click;
 end;

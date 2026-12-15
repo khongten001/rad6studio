@@ -89,6 +89,9 @@ type
     Debuggable: Boolean;
     Activity: string;              // the launcher activity's class, fully qualified
     Permissions: string;           // android.permission.INTERNET ..., one per line
+    IntentFilters: string;         // the intents the activity takes besides the launcher's: an action and a MIME type a line
+    Queries: string;               // the actions of other apps' services and activities the program looks for, one a line
+    Services: string;              // the program's services: a class's Java name and its foreground type a line
     Icon: Boolean;                 // the package has ApkResourceTable's icon
   end;
 
@@ -230,15 +233,17 @@ type
   end;
 
 const
-  AttrIds: array[0..18] of TAttrId = (
+  AttrIds: array[0..21] of TAttrId = (
     (Name: 'theme'; Id: $01010000), (Name: 'label'; Id: $01010001), (Name: 'icon'; Id: $01010002),
     (Name: 'name'; Id: $01010003), (Name: 'permission'; Id: $01010006), (Name: 'hasCode'; Id: $0101000C),
     (Name: 'debuggable'; Id: $0101000F), (Name: 'exported'; Id: $01010010), (Name: 'launchMode'; Id: $0101001D),
     (Name: 'screenOrientation'; Id: $0101001E), (Name: 'configChanges'; Id: $0101001F),
+    (Name: 'mimeType'; Id: $01010026),
     (Name: 'minSdkVersion'; Id: $0101020C), (Name: 'versionCode'; Id: $0101021B),
     (Name: 'versionName'; Id: $0101021C), (Name: 'windowSoftInputMode'; Id: $0101022B),
     (Name: 'targetSdkVersion'; Id: $01010270), (Name: 'maxSdkVersion'; Id: $01010271),
-    (Name: 'allowBackup'; Id: $01010280), (Name: 'required'; Id: $0101028E));
+    (Name: 'allowBackup'; Id: $01010280), (Name: 'required'; Id: $0101028E),
+    (Name: 'usesCleartextTraffic'; Id: $010104EC), (Name: 'foregroundServiceType'; Id: $01010599));
 
 function AxmlAttrId(const Name: string): Cardinal;
 var
@@ -502,11 +507,39 @@ begin
   end;
 end;
 
+{ Line's first word (First) and the rest (Rest, '' none), trimmed }
+procedure SplitPair(const Line: string; out First, Rest: string);
+var
+  P: Integer;
+begin
+  First := Trim(Line);
+  Rest := '';
+  P := Pos(' ', First);
+  if P = 0 then Exit;
+  Rest := Trim(Copy(First, P + 1, MaxInt));
+  First := Copy(First, 1, P - 1);
+end;
+
+{ a foreground service's type by its name in the manifest (dataSync, mediaPlayback ...): ServiceInfo's flag; 0 none }
+function ServiceType(const Name: string): Integer;
+const
+  Names: array[0..11] of string = ('dataSync', 'mediaPlayback', 'phoneCall', 'location', 'connectedDevice',
+    'mediaProjection', 'camera', 'microphone', 'health', 'remoteMessaging', 'systemExempted', 'shortService');
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(Names) do
+    if SameText(Name, Names[I]) then Result := 1 shl I;
+  if SameText(Name, 'specialUse') then Result := $40000000;
+end;
+
 function ApkManifest(const M: TApkManifest): TAxmlNode;
 var
   App, Act, Filter: TAxmlNode;
   Perms: TStringList;
   I: Integer;
+  Action, Mime: string;
 begin
   Result := TAxmlNode.Create('manifest');
   Result.SetStr('package', M.Package);
@@ -522,6 +555,15 @@ begin
     Perms.Text := M.Permissions;
     for I := 0 to Perms.Count - 1 do
       if Trim(Perms[I]) <> '' then Result.Add('uses-permission').SetStr('android:name', Trim(Perms[I]));
+    { Android 11 and later show a program only the apps whose intents it names (a speech engine's ...) }
+    Perms.Text := M.Queries;
+    Filter := nil;
+    for I := 0 to Perms.Count - 1 do
+      if Trim(Perms[I]) <> '' then
+      begin
+        if Filter = nil then Filter := Result.Add('queries');
+        Filter.Add('intent').Add('action').SetStr('android:name', Trim(Perms[I]));
+      end;
   finally
     Perms.Free;
   end;
@@ -529,6 +571,9 @@ begin
   App.SetStr('android:label', M.AppLabel);
   if M.Icon then App.SetRef('android:icon', ApkIconId, ApkIconType + '/' + ApkIconName);
   if M.Debuggable then App.SetBool('android:debuggable', True);
+  { a program on the network reaches http:// addresses as a Windows program does: Android 9 and later refuse them
+    without this }
+  if Pos('android.permission.INTERNET', M.Permissions) > 0 then App.SetBool('android:usesCleartextTraffic', True);
   Act := App.Add('activity');
   Act.SetStr('android:name', M.Activity);
   Act.SetBool('android:exported', True);
@@ -541,6 +586,38 @@ begin
   Filter := Act.Add('intent-filter');
   Filter.Add('action').SetStr('android:name', 'android.intent.action.MAIN');
   Filter.Add('category').SetStr('android:name', 'android.intent.category.LAUNCHER');
+  { the services, not reached from other apps: a foreground one has its type (ServiceInfo's flags by their names) }
+  Perms := TStringList.Create;
+  try
+    Perms.Text := M.Services;
+    for I := 0 to Perms.Count - 1 do
+    begin
+      SplitPair(Perms[I], Action, Mime);
+      if Action = '' then Continue;
+      Filter := App.Add('service');
+      Filter.SetStr('android:name', Action);
+      Filter.SetBool('android:exported', False);
+      if ServiceType(Mime) <> 0 then Filter.SetHex('android:foregroundServiceType', ServiceType(Mime));
+    end;
+  finally
+    Perms.Free;
+  end;
+  { the intents other apps send it - android.intent.action.SEND text/plain: a share of text -, each a filter of its own }
+  Perms := TStringList.Create;
+  try
+    Perms.Text := M.IntentFilters;
+    for I := 0 to Perms.Count - 1 do
+    begin
+      SplitPair(Perms[I], Action, Mime);
+      if Action = '' then Continue;
+      Filter := Act.Add('intent-filter');
+      Filter.Add('action').SetStr('android:name', Action);
+      Filter.Add('category').SetStr('android:name', 'android.intent.category.DEFAULT');
+      if Mime <> '' then Filter.Add('data').SetStr('android:mimeType', Mime);
+    end;
+  finally
+    Perms.Free;
+  end;
 end;
 
 { ---- the resource table -------------------------------------------------------------------------------------- }

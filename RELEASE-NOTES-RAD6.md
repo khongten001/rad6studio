@@ -7,6 +7,58 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.2.2.0] - 2026-12-15
+
+The shared source tree is D6 Studio 2.2.2.0's (d7studio 2.2.2.0): the Android runtime's second round - databases
+through ADO's components on SQLite, Indy's HTTP and HTTPS, XML, interfaces, actions, frames, more controls, the
+common dialogs, a media player and a web browser, speech, background work, Bluetooth and NFC, Android libraries -
+the device and log windows, Apply Form Changes and Crash Reports, and the Material controls' palette page. The C++
+page builds all of it too, and Setup installs the Material packages, their units and the Roboto font.
+
+### Added
+
+- **The C++ page builds the 2.2 Android runtime**: ADO's components on SQLite and the data-aware controls (DB,
+  ADODB, DBCtrls, DBGrids), Indy's HTTP and HTTPS (IdHTTP, IdHTTPHeaderInfo, IdHeaderList, IdURI, IdCoderMIME,
+  IdMultipartFormData, IdIOHandler, IdSSLOpenSSL), XML (XMLIntf, XMLDoc, msxmldom, xmldom), ActnList, Mask and
+  MaskUtils, ValEdit, ToolWin, MPlayer, SHDocVw, OleCtrls, and the device's AndroidShare, AndroidSpeech,
+  AndroidService, AndroidBluetooth, AndroidNfc and AndroidSQLite. Their C++ headers are in `Include\Android\`
+  (85 `.hpp`: the 84 runtime units' and `Android.hpp`), written by `tools\hppgen` from the runtime's sources;
+  `tests\Run-HppGate.ps1` fails when one is stale.
+- **A C++ program compiles only the units it includes**: `#include <DBGrids.hpp>` adds `DBGrids` to the units the
+  C++ front end seeds the runtime with, so the program's own units come on top of the form's rather than the
+  build carrying every unit the runtime has.
+- **The Material controls**: TSwitch, TSlider, TTextField, TSearchBar, TCard, TChip, TChipGroup, TSegmentedButton,
+  TFloatingActionButton, TCircularProgress, TMaterialList, TBadge, TBottomNavigation, TTabBar, TBottomSheet,
+  TAppBar, TSnackbar, TNavigationDrawer, TMaterialDatePicker and TMaterialTimePicker, on a palette page of their
+  own, drawn in Material 3 on the phone, in the form designer and in Windows programs; their run-time and
+  design-time packages (`MaterialControls60.bpl`, `dclMaterialControls60.bpl`), their units on the library path
+  (`Components\Android`), and Roboto, Android's typeface, which a Material control whose font is a raster font
+  draws its text in on Windows - Setup's *Material controls of Android forms* task, on by default.
+- **Sixteen Android demos**: `demos\android` has seven more programs - DatabaseDemo (ADO on SQLite, the
+  data-aware controls), ActionsDemo, NotesDemo, MediaDemo, WebDemo (TIdHTTP and TWebBrowser), MaterialDemo (the
+  Material controls' task list) - and an Android library, LibraryDemo (`.aar`); FormsDemo puts a frame on its
+  form twice, DeviceDemo speaks, works in the background, lists Bluetooth's paired devices and reads NFC tags,
+  SocketsDemo fetches a page with TIdHTTP. Setup installs them, with `ModernDemo`, `OtaDemo` and the C++ demo, in
+  `Demos\RAD6Studio`: `AndroidDemo`, `AndroidDemoCpp`, `ModernDemo`, `OtaDemo`.
+- **`tests\IdeUnitPath.ps1`**: the gates take a built IDE's units, its extra units and the packages it was built
+  with (statically linked from the package build's `.dcu`), so a test builds against the patched RTL/VCL without
+  the machine's own `rtl60.bpl` having to be the same.
+
+### Changed
+
+- **The project options are the `.dof`'s `[RAD Studio]` section** (the port wrote `[D6 Studio]` until 2.1, while
+  its demos shipped `[RAD Studio]`): the target platform, the DPI awareness and the rest are read from it, and a
+  project whose `.dof` still has `[D6 Studio]` is moved over when it is opened - which is why the demos build for
+  Android now instead of being compiled as Windows programs.
+- **The demos' `.dof` files** name `[RAD Studio]`, their packages `org.rad6studio.demos.*`, and their version 6.0.
+- Setup installs the demos under `Demos\RAD6Studio` and removes the folders earlier versions put straight in
+  `Demos`; a Material task left out of an update takes its packages, units and library path out again.
+
+### Fixed
+
+- A form's inline frame in a C++ Android project now stops the build with the reason (the C++ front end does not
+  take frames yet) instead of being left out of the form without a word.
+
 ## [2.1.0.0] - 2026-12-14
 
 The shared source tree is D6 Studio 2.1.0.0's (d7studio 2.1.0.0). The Android runtime grew up - a canvas,

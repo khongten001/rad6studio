@@ -20,7 +20,7 @@ unit Buttons;
 interface
 
 uses
-  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, AndroidApi;
+  Types, SysUtils, Classes, Graphics, Controls, StdCtrls, AndroidApi, MaterialRoles;
 
 type
   TButtonLayout = (blGlyphLeft, blGlyphRight, blGlyphTop, blGlyphBottom);
@@ -32,7 +32,7 @@ type
   TSpeedButton = class(TDrawnControl)
   private
     FGroupIndex: Integer;
-    FDown, FAllowAllUp, FFlat, FTransparent: Boolean;
+    FAllowAllUp, FFlat, FTransparent: Boolean;
     FGlyph: TBitmap;
     FImage: JBitmap;               // the glyph shown, its transparent colour taken out
     FNumGlyphs: TNumGlyphs;
@@ -41,6 +41,16 @@ type
     procedure GlyphChanged(Sender: TObject);
     procedure SetGlyph(Value: TBitmap);
     procedure SetDown(Value: Boolean);
+  protected
+    { a button without a glyph may show Material's icon Mark (a navigator's): HasMark }
+    FMark: TMarkKind;
+    FHasMark: Boolean;
+    FDown: Boolean;
+    { the caption it shows (a tool bar's buttons without ShowCaptions: none) }
+    function ShownCaption: string; virtual;
+    { the part of the button the glyph and the caption are laid out in: all of it }
+    function ContentRect: TRect; virtual;
+  private
     procedure SetFlat(Value: Boolean);
     procedure SetNumGlyphs(Value: TNumGlyphs);
     procedure SetLayout(Value: TButtonLayout);
@@ -205,6 +215,16 @@ begin
   UpdateView;
 end;
 
+function TSpeedButton.ShownCaption: string;
+begin
+  Result := StripHotkey(Caption);
+end;
+
+function TSpeedButton.ContentRect: TRect;
+begin
+  Result := Rect(0, 0, Width, Height);
+end;
+
 function TSpeedButton.NeedsClicks: Boolean;
 begin
   Result := True;
@@ -250,10 +270,14 @@ end;
 procedure TSpeedButton.Paint;
 var
   Text: string;
-  GW, GH, TW, TH, Sp, CW, CH, GX, GY, TX, TY: Integer;
+  GW, GH, TW, TH, Sp, CW, CH, GX, GY, TX, TY, W, H: Integer;
   Mark: TMarkDrawable;
+  R: TRect;
 begin
-  Text := StripHotkey(Caption);
+  Text := ShownCaption;
+  R := ContentRect;
+  W := R.Right - R.Left;
+  H := R.Bottom - R.Top;
   if FImage = nil then FImage := GlyphImage(FGlyph, FNumGlyphs, 0);
   GW := 0;
   GH := 0;
@@ -273,9 +297,9 @@ begin
   if FLayout in [blGlyphLeft, blGlyphRight] then
   begin
     CW := GW + Sp + TW;
-    if FMargin < 0 then GX := (Width - CW) div 2 else GX := FMargin;
-    GY := (Height - GH) div 2;
-    TY := (Height - TH) div 2;
+    if FMargin < 0 then GX := R.Left + (W - CW) div 2 else GX := R.Left + FMargin;
+    GY := R.Top + (H - GH) div 2;
+    TY := R.Top + (H - TH) div 2;
     if FLayout = blGlyphLeft then TX := GX + GW + Sp
     else
     begin
@@ -286,15 +310,26 @@ begin
   else
   begin
     CH := GH + Sp + TH;
-    if FMargin < 0 then GY := (Height - CH) div 2 else GY := FMargin;
-    GX := (Width - GW) div 2;
-    TX := (Width - TW) div 2;
+    if FMargin < 0 then GY := R.Top + (H - CH) div 2 else GY := R.Top + FMargin;
+    GX := R.Left + (W - GW) div 2;
+    TX := R.Left + (W - TW) div 2;
     if FLayout = blGlyphTop then TY := GY + GH + Sp
     else
     begin
       TY := GY;
       GY := TY + TH + Sp;
     end;
+  end;
+  if (FImage = nil) and FHasMark then
+  begin
+    { the icon in the middle, as tall as the font's line and the button allow, in the text's colour }
+    GH := H - 6;
+    if GH > 18 then GH := 18;
+    Mark := TMarkDrawable.Create;
+    Mark.Kind := FMark;
+    if Enabled then Mark.Accent := ColorToArgb(Font.Color) else Mark.Accent := Faded(ColorToArgb(Font.Color), 38);
+    Mark.setBounds(R.Left + (W - GH) div 2, R.Top + (H - GH) div 2, R.Left + (W - GH) div 2 + GH, R.Top + (H - GH) div 2 + GH);
+    Mark.draw(Canvas.Handle);
   end;
   if FImage <> nil then
   begin

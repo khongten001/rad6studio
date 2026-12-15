@@ -11,6 +11,130 @@ installing in [README.md](source/README.md).
 
 ## [Unreleased]
 
+## [2.2.2.0]
+
+> **The Android runtime, further.** Android programs keep their data in SQLite through ADO's components and the
+> data-aware controls, fetch and post over http:// and https:// with Indy, read and write XML, use interfaces, actions,
+> frames, tool bars, tab and header controls, rich and masked edits, the common dialogs, a media player and a web
+> browser; they speak, work in the background, talk over Bluetooth and read NFC tags, and take a place in Android's
+> share sheet. *Run* goes to the device or emulator you choose, a *Logcat* view shows its log, *Run | Apply Form
+> Changes* gives the running program what you change on its forms, and the *Crash Reports* window reads the programs'
+> exception reports back. Material 3's controls are Delphi 6's to design with - a palette page of their own, drawn in
+> the form designer as on the phone.
+
+### Added
+
+- **IDE**
+  - Android programs:
+    - databases - Delphi 6's ADO components (TADOConnection, TADOTable, TADOQuery, TADODataSet, TADOCommand) on
+      Android's SQLite: fields - persistent, calculated and lookup -, Locate, Lookup, filters, bookmarks, parameters,
+      transactions and master-detail;
+    - the data-aware controls - TDBEdit, TDBText, TDBMemo, TDBCheckBox, TDBComboBox, TDBListBox, TDBRadioGroup,
+      TDBImage, TDBLookupComboBox, TDBNavigator and TDBGrid -, each as its plain control looks, a grid with its
+      columns and goRowSelect;
+    - HTTP and HTTPS - Indy's TIdHTTP with Get, Post (form fields, streams and multipart forms), Put and Head, its
+      request's and response's headers, redirects, cookies, Basic authentication and a proxy; https:// on Android's own
+      TLS and certificates; TIdURI and the MIME coders; TIdSSLIOHandlerSocket for Indy's TCP clients, at Connect or
+      later (STARTTLS);
+    - XML - XMLIntf's and XMLDoc's TXMLDocument, LoadXMLDocument, LoadXMLData and NewXMLDocument: nodes, attributes,
+      values, namespaces, auto-created nodes and indents, files written as MSXML writes them;
+    - interfaces - IInterface, TInterfacedObject, Supports, `as` and a type for a TGUID -; Val, FreeAndNil, sLineBreak;
+    - actions - TActionList and TAction for controls and menu items: caption, enabled, visible, hint and checked from
+      the action, OnExecute, OnUpdate while the program is idle, AutoCheck; Application.OnIdle;
+    - frames - TFrame inline in a form, the form's properties and events over the frame's, or made in code -;
+    - TScrollBar, TStaticText, TLabeledEdit and TColorBox; a label's Alignment and Layout; hints as Android's tooltips;
+    - TToolBar and TToolButton, TTabControl, THeaderControl, TMonthCalendar, TRichEdit (the selection's colour, font,
+      size and style; FindText), TMaskEdit and FormatMaskText, TValueListEditor; an edit's SelStart, SelLength,
+      SelText and clipboard methods;
+    - the common dialogs - TOpenDialog and TSaveDialog on Android's document picker, TColorDialog, TFontDialog,
+      TFindDialog and TReplaceDialog -; TMediaPlayer with sounds and videos, a video in its Display; TForm.CreateNew;
+    - TWebBrowser on Android's WebView: Navigate, Back and Forward, Refresh, Stop, the page's address and title, and its
+      navigation, title, progress and command-state events;
+    - the device - AndroidShare's place in Android's share sheet, AndroidSpeech's Speak and TTextToSpeech,
+      AndroidService's StartBackgroundWork, AndroidBluetooth's paired devices and a serial connection, AndroidNfc's tags
+      -; each unit adds the permissions it needs;
+    - Android libraries - a library whose target platform is Android builds an `.aar` whose exports an app made with
+      Android Studio calls as a class's static methods; *File | New | Other...* has *Android Library*;
+    - *Run | Android Device*: the device or emulator a Run goes to, among those attached, else the one
+      `ANDROID_SERIAL` names; *View | Debug Windows | Logcat*: the device's log while the view is shown, the program's
+      own rows or all, Pause, Clear, Copy;
+    - *Run | Apply Form Changes* (Shift+Alt+F10): the program running on the device gets what you changed on its forms,
+      its state kept, without a new package - a change that needs a new package offers a new Run.
+  - Material controls, on the palette page *Material Controls*: TSwitch, TSlider, TTextField, TSearchBar, TCard,
+    TChip, TChipGroup, TSegmentedButton, TFloatingActionButton, TCircularProgress, TMaterialList, TBadge,
+    TBottomNavigation, TTabBar, TBottomSheet, TAppBar, TSnackbar, TNavigationDrawer, TMaterialDatePicker and
+    TMaterialTimePicker, and actions for the switch, the chips and the floating action button; drawn in Material 3 on
+    the device, in the form designer and in Windows programs alike; TAppBar for a form's top app bar, a drawer
+    following a drag, the phone's own date and time pickers; controls of your own on TMaterialControl, TMaterialComponent,
+    TMaterialEditControl, TMaterialChoice and TSheetMotion.
+  - Exception reports: *View | Analysis Windows | Crash Reports* reads a project's reports - the same crash's grouped,
+    the report files opened or dropped - and names the frames a report left unnamed from the map each build keeps in a
+    build archive.
+  - *Project | Options | Android* on two pages, *General* and *Appearance* - its *Theme*, the top app bar's colours,
+    shadow and title, and *Controls*: *The device's* shows buttons, edits, check boxes, radio buttons, combo boxes and
+    date pickers in the device's own look, *As designed* keeps the form's;
+  - *File | New*: *Windows Application*, then *Android Application*, each with an icon of its platform; *File | New |
+    Frame* with the form's icon; *File | Reopen | Clear Recent Items*, and an entry whose file is gone is taken off the
+    list when it is chosen; *Help | Android Programs*.
+- **Debugger**
+  - Android programs: the Threads view - every thread with its Java name, what it does and its place - and data
+    breakpoints on a global variable or an object's field.
+- **Experts**
+  - The AI assistant reads the Android guide before it writes an Android program's code, and the device's log after a
+    Run - the program's exceptions and output.
+- **Demos**
+  - Android demos, seven more programs and an Android library, one feature each: DatabaseDemo, ActionsDemo, NotesDemo,
+    MediaDemo, WebDemo, LibraryDemo and MaterialDemo - the Material controls' task list -; FormsDemo puts a frame on
+    its form twice, DeviceDemo speaks, works in the background, lists Bluetooth's paired devices and reads NFC tags,
+    SocketsDemo fetches a page with TIdHTTP.
+  - Setup installs every demo under Delphi 6's `Demos\D6Studio` - `ModernDemo`, `OtaDemo`, `AndroidDemo` (the Android
+    demos, `Demos\AndroidDemos` before) and `W11Demo` - and removes the folders an earlier version put straight in
+    `Demos`.
+- **Setup**
+  - The Material controls' packages, their palette page and their units on the library path, and Roboto, Android's
+    typeface, which a Material control whose font is a raster font draws its text in on Windows.
+
+### Changed
+
+- **IDE**
+  - Run goes to the Android device or emulator chosen in *Run | Android Device*.
+  - The Android guide is *Help | Android Programs*, and also a book of D6 Studio's help, *Android programs*.
+  - An Android form shows no form positioner.
+- **Form designer**
+  - Zoom: a selection or a step of a drag on a zoomed form paints again only what moved.
+- **Demos**
+  - DeviceDemo's *Speak the text*, its background work and its *Connect* page; FormsDemo's frame; SocketsDemo's web page
+    over http:// and https:// with TIdHTTP; MaterialDemo's tasks in a Material list, with a search bar, a bottom sheet
+    and the date and time pickers.
+
+### Fixed
+
+- **IDE**
+  - Android programs:
+    - text drawn on a canvas is as wide as its font;
+    - a record given to an `out` parameter, `(X).Method` given as an argument, a property read alone as a statement,
+      `X as T`, a string constant given to an untyped parameter, and a virtual constructor called through a class
+      reference now run as in Delphi 6;
+    - StrToInt, StrToIntDef, StrToInt64 and StrToInt64Def take `$` and `0x` hexadecimal numbers; BoolToStr gives -1
+      and 0; a Writeln of CR LF writes one line break;
+    - Java's own errors reach `on E: Exception` as Delphi 6's exceptions, and TCollection.GetItem is protected, as in
+      Delphi 6;
+    - a dialog form shown with Show no longer keeps the form beneath from being used; a font made regular again is no
+      longer bold; Courier New and Times New Roman draw in the device's monospaced and serif faces;
+    - a page control whose sheets all hide their tabs shows no tab row; a control whose class name ends in *Field* is no
+      longer taken for a dataset's field;
+    - a program that uses the location no longer asks for the vibrate permission.
+  - Error Insight in Android programs reports undeclared names in every unit, with the quick fix that adds the runtime
+    unit declaring them; override markers no longer freeze the IDE on a class that overrides a Java method.
+  - Object Inspector: its scroll bar after a component is chosen; a package without project options of its own always
+    builds for Windows.
+- **Form designer**
+  - Snap lines: a quick drag of a control on a page control's page leaves none of them on it.
+- **Material controls**
+  - Drawn as on the phone: smooth shapes and icons, Android's text sizes, the same picture at every DPI, no frame cut
+    at a control's edge, and no grey box of another on a page control's page.
+
+
 ## [2.1.0.0]
 
 > **Android programs grow up.** They draw on a canvas, take touches and keys, run threads, show several forms, dialogs
@@ -2151,128 +2275,81 @@ The first release.
   - Installs into Delphi 6 with Update 1 and patches its RTL/VCL from differences, after checking each
     file, with a backup; uninstalling gives Delphi 6 its files back.
   - Updates in place, keeping the settings.
-  - Installs Microsoft's WinHelp viewer for Delphi 6's help.
+  - Installs Microsoft's WinHelp viewer for Delphi 7's help.
 
-[2.1.0.0]: https://github.com/tony2u/d6studio/compare/v2.0.0.0...v2.1.0.0
-[Unreleased]: https://github.com/tony2u/d6studio/compare/v2.0.0.0...HEAD
-[2.0.0.0]: https://github.com/tony2u/d6studio/compare/v1.9.6.0...v2.0.0.0
-[1.9.6.0]: https://github.com/tony2u/d6studio/compare/v1.9.5.5...v1.9.6.0
-[1.9.5.5]: https://github.com/tony2u/d6studio/compare/v1.9.5.4...v1.9.5.5
-[1.9.5.4]: https://github.com/tony2u/d6studio/compare/v1.9.5.3...v1.9.5.4
-[1.9.5.3]: https://github.com/tony2u/d6studio/compare/v1.9.5.2...v1.9.5.3
-[1.9.5.2]: https://github.com/tony2u/d6studio/compare/v1.9.5.1...v1.9.5.2
-[1.9.5.1]: https://github.com/tony2u/d6studio/compare/v1.9.5.0...v1.9.5.1
-[1.9.5.0]: https://github.com/tony2u/d6studio/compare/v1.9.4.2...v1.9.5.0
-[1.9.4.2]: https://github.com/tony2u/d6studio/compare/v1.9.4.1...v1.9.4.2
-[1.9.4.1]: https://github.com/tony2u/d6studio/compare/v1.9.4.0...v1.9.4.1
-[1.9.4.0]: https://github.com/tony2u/d6studio/compare/v1.9.3.2...v1.9.4.0
-[1.9.3.2]: https://github.com/tony2u/d6studio/compare/v1.9.3.1...v1.9.3.2
-[1.9.3.1]: https://github.com/tony2u/d6studio/compare/v1.9.3.0...v1.9.3.1
-[1.9.3.0]: https://github.com/tony2u/d6studio/compare/v1.9.2.0...v1.9.3.0
-[1.9.2.0]: https://github.com/tony2u/d6studio/compare/v1.9.1.0...v1.9.2.0
-[1.9.1.0]: https://github.com/tony2u/d6studio/compare/v1.9.0.1...v1.9.1.0
-[1.9.0.1]: https://github.com/tony2u/d6studio/compare/v1.9.0.0...v1.9.0.1
-[1.9.0.0]: https://github.com/tony2u/d6studio/compare/v1.8.1.2...v1.9.0.0
-[1.8.1.2]: https://github.com/tony2u/d6studio/compare/v1.8.1.1...v1.8.1.2
-[1.8.1.1]: https://github.com/tony2u/d6studio/compare/v1.8.1.0...v1.8.1.1
-[1.8.1.0]: https://github.com/tony2u/d6studio/compare/v1.8.0.0...v1.8.1.0
-[1.8.0.0]: https://github.com/tony2u/d6studio/compare/v1.7.1.1...v1.8.0.0
-[1.7.1.1]: https://github.com/tony2u/d6studio/compare/v1.7.1.0...v1.7.1.1
-[1.7.1.0]: https://github.com/tony2u/d6studio/compare/v1.7.0.0...v1.7.1.0
-[1.7.0.0]: https://github.com/tony2u/d6studio/compare/v1.6.6.2...v1.7.0.0
-[1.6.6.2]: https://github.com/tony2u/d6studio/compare/v1.6.6.1...v1.6.6.2
-[1.6.6.1]: https://github.com/tony2u/d6studio/compare/v1.6.6.0...v1.6.6.1
-[1.6.6.0]: https://github.com/tony2u/d6studio/compare/v1.6.5.1...v1.6.6.0
-[1.6.5.1]: https://github.com/tony2u/d6studio/compare/v1.6.5.0...v1.6.5.1
-[1.6.5.0]: https://github.com/tony2u/d6studio/compare/v1.6.4.0...v1.6.5.0
-[1.6.4.0]: https://github.com/tony2u/d6studio/compare/v1.6.3.0...v1.6.4.0
-[1.6.3.0]: https://github.com/tony2u/d6studio/compare/v1.6.2.0...v1.6.3.0
-[1.6.2.0]: https://github.com/tony2u/d6studio/compare/v1.6.1.0...v1.6.2.0
-[1.6.1.0]: https://github.com/tony2u/d6studio/compare/v1.6.0.0...v1.6.1.0
-[1.6.0.0]: https://github.com/tony2u/d6studio/compare/v1.5.0.0...v1.6.0.0
-[1.5.0.0]: https://github.com/tony2u/d6studio/compare/v1.4.0.0...v1.5.0.0
-[1.4.0.0]: https://github.com/tony2u/d6studio/compare/v1.3.0.0...v1.4.0.0
-[1.3.0.0]: https://github.com/tony2u/d6studio/compare/v1.2.1.0...v1.3.0.0
-[1.2.1.0]: https://github.com/tony2u/d6studio/compare/v1.2.0.0...v1.2.1.0
-[1.2.0.0]: https://github.com/tony2u/d6studio/compare/v1.1.1.0...v1.2.0.0
-[1.1.1.0]: https://github.com/tony2u/d6studio/compare/v1.1.0.5...v1.1.1.0
-[1.1.0.5]: https://github.com/tony2u/d6studio/compare/v1.1.0.4...v1.1.0.5
-[1.1.0.4]: https://github.com/tony2u/d6studio/compare/v1.1.0.3...v1.1.0.4
-[1.1.0.3]: https://github.com/tony2u/d6studio/compare/v1.1.0.2...v1.1.0.3
-[1.1.0.2]: https://github.com/tony2u/d6studio/compare/v1.1.0.1...v1.1.0.2
-[1.1.0.1]: https://github.com/tony2u/d6studio/compare/v1.1.0.0...v1.1.0.1
-[1.1.0.0]: https://github.com/tony2u/d6studio/compare/v1.0.9.3...v1.1.0.0
-[1.0.9.3]: https://github.com/tony2u/d6studio/compare/v1.0.9.2...v1.0.9.3
-[1.0.9.2]: https://github.com/tony2u/d6studio/compare/v1.0.9.1...v1.0.9.2
-[1.0.9.1]: https://github.com/tony2u/d6studio/compare/v1.0.9.0...v1.0.9.1
-[1.0.9.0]: https://github.com/tony2u/d6studio/compare/v1.0.8.0...v1.0.9.0
-[1.0.8.0]: https://github.com/tony2u/d6studio/compare/v1.0.7.0...v1.0.8.0
-[1.0.7.0]: https://github.com/tony2u/d6studio/compare/v1.0.6.4...v1.0.7.0
-[1.0.6.4]: https://github.com/tony2u/d6studio/compare/v1.0.6.3...v1.0.6.4
-[1.0.6.3]: https://github.com/tony2u/d6studio/compare/v1.0.6.2...v1.0.6.3
-[1.0.6.2]: https://github.com/tony2u/d6studio/compare/v1.0.6.1...v1.0.6.2
-[1.0.6.1]: https://github.com/tony2u/d6studio/compare/v1.0.6.0...v1.0.6.1
-[1.0.6.0]: https://github.com/tony2u/d6studio/compare/v1.0.5.1...v1.0.6.0
-[1.0.5.1]: https://github.com/tony2u/d6studio/compare/v1.0.5.0...v1.0.5.1
-[1.0.5.0]: https://github.com/tony2u/d6studio/compare/v1.0.4.1...v1.0.5.0
-[1.0.4.1]: https://github.com/tony2u/d6studio/compare/v1.0.4.0...v1.0.4.1
-[1.0.4.0]: https://github.com/tony2u/d6studio/compare/v1.0.3.4...v1.0.4.0
-[1.0.3.4]: https://github.com/tony2u/d6studio/compare/v1.0.3.3...v1.0.3.4
-[1.0.3.3]: https://github.com/tony2u/d6studio/compare/v1.0.3.2...v1.0.3.3
-[1.0.3.2]: https://github.com/tony2u/d6studio/compare/v1.0.3.1...v1.0.3.2
-[1.0.3.1]: https://github.com/tony2u/d6studio/compare/v1.0.3.0...v1.0.3.1
-[1.0.3.0]: https://github.com/tony2u/d6studio/compare/v1.0.2.2...v1.0.3.0
-[1.0.2.2]: https://github.com/tony2u/d6studio/compare/v1.0.2.1...v1.0.2.2
-[1.0.2.1]: https://github.com/tony2u/d6studio/compare/v1.0.2.0...v1.0.2.1
-[1.0.2.0]: https://github.com/tony2u/d6studio/compare/v1.0.1.1...v1.0.2.0
-[1.0.1.1]: https://github.com/tony2u/d6studio/compare/v1.0.1.0...v1.0.1.1
-[1.0.1.0]: https://github.com/tony2u/d6studio/compare/v1.0.0.0...v1.0.1.0
-[1.0.0.0]: https://github.com/tony2u/d6studio/releases/tag/v1.0.0.0
-[1.6.6.2]: https://github.com/tony2u/d6studio/compare/v1.6.6.1...v1.6.6.2
-[1.6.6.1]: https://github.com/tony2u/d6studio/compare/v1.6.6.0...v1.6.6.1
-[1.6.6.0]: https://github.com/tony2u/d6studio/compare/v1.6.5.1...v1.6.6.0
-[1.6.5.1]: https://github.com/tony2u/d6studio/compare/v1.6.5.0...v1.6.5.1
-[1.6.5.0]: https://github.com/tony2u/d6studio/compare/v1.6.4.0...v1.6.5.0
-[1.6.4.0]: https://github.com/tony2u/d6studio/compare/v1.6.3.0...v1.6.4.0
-[1.6.3.0]: https://github.com/tony2u/d6studio/compare/v1.6.2.0...v1.6.3.0
-[1.6.2.0]: https://github.com/tony2u/d6studio/compare/v1.6.1.0...v1.6.2.0
-[1.6.1.0]: https://github.com/tony2u/d6studio/compare/v1.6.0.0...v1.6.1.0
-[1.6.0.0]: https://github.com/tony2u/d6studio/compare/v1.5.0.0...v1.6.0.0
-[1.5.0.0]: https://github.com/tony2u/d6studio/compare/v1.4.0.0...v1.5.0.0
-[1.4.0.0]: https://github.com/tony2u/d6studio/compare/v1.3.0.0...v1.4.0.0
-[1.3.0.0]: https://github.com/tony2u/d6studio/compare/v1.2.1.0...v1.3.0.0
-[1.2.1.0]: https://github.com/tony2u/d6studio/compare/v1.2.0.0...v1.2.1.0
-[1.2.0.0]: https://github.com/tony2u/d6studio/compare/v1.1.1.0...v1.2.0.0
-[1.1.1.0]: https://github.com/tony2u/d6studio/compare/v1.1.0.5...v1.1.1.0
-[1.1.0.5]: https://github.com/tony2u/d6studio/compare/v1.1.0.4...v1.1.0.5
-[1.1.0.4]: https://github.com/tony2u/d6studio/compare/v1.1.0.3...v1.1.0.4
-[1.1.0.3]: https://github.com/tony2u/d6studio/compare/v1.1.0.2...v1.1.0.3
-[1.1.0.2]: https://github.com/tony2u/d6studio/compare/v1.1.0.1...v1.1.0.2
-[1.1.0.1]: https://github.com/tony2u/d6studio/compare/v1.1.0.0...v1.1.0.1
-[1.1.0.0]: https://github.com/tony2u/d6studio/compare/v1.0.9.3...v1.1.0.0
-[1.0.9.3]: https://github.com/tony2u/d6studio/compare/v1.0.9.2...v1.0.9.3
-[1.0.9.2]: https://github.com/tony2u/d6studio/compare/v1.0.9.1...v1.0.9.2
-[1.0.9.1]: https://github.com/tony2u/d6studio/compare/v1.0.9.0...v1.0.9.1
-[1.0.9.0]: https://github.com/tony2u/d6studio/compare/v1.0.8.0...v1.0.9.0
-[1.0.8.0]: https://github.com/tony2u/d6studio/compare/v1.0.7.0...v1.0.8.0
-[1.0.7.0]: https://github.com/tony2u/d6studio/compare/v1.0.6.4...v1.0.7.0
-[1.0.6.4]: https://github.com/tony2u/d6studio/compare/v1.0.6.3...v1.0.6.4
-[1.0.6.3]: https://github.com/tony2u/d6studio/compare/v1.0.6.2...v1.0.6.3
-[1.0.6.2]: https://github.com/tony2u/d6studio/compare/v1.0.6.1...v1.0.6.2
-[1.0.6.1]: https://github.com/tony2u/d6studio/compare/v1.0.6.0...v1.0.6.1
-[1.0.6.0]: https://github.com/tony2u/d6studio/compare/v1.0.5.1...v1.0.6.0
-[1.0.5.1]: https://github.com/tony2u/d6studio/compare/v1.0.5.0...v1.0.5.1
-[1.0.5.0]: https://github.com/tony2u/d6studio/compare/v1.0.4.1...v1.0.5.0
-[1.0.4.1]: https://github.com/tony2u/d6studio/compare/v1.0.4.0...v1.0.4.1
-[1.0.4.0]: https://github.com/tony2u/d6studio/compare/v1.0.3.4...v1.0.4.0
-[1.0.3.4]: https://github.com/tony2u/d6studio/compare/v1.0.3.3...v1.0.3.4
-[1.0.3.3]: https://github.com/tony2u/d6studio/compare/v1.0.3.2...v1.0.3.3
-[1.0.3.2]: https://github.com/tony2u/d6studio/compare/v1.0.3.1...v1.0.3.2
-[1.0.3.1]: https://github.com/tony2u/d6studio/compare/v1.0.3.0...v1.0.3.1
-[1.0.3.0]: https://github.com/tony2u/d6studio/compare/v1.0.2.2...v1.0.3.0
-[1.0.2.2]: https://github.com/tony2u/d6studio/compare/v1.0.2.1...v1.0.2.2
-[1.0.2.1]: https://github.com/tony2u/d6studio/compare/v1.0.2.0...v1.0.2.1
-[1.0.2.0]: https://github.com/tony2u/d6studio/compare/v1.0.1.1...v1.0.2.0
-[1.0.1.1]: https://github.com/tony2u/d6studio/compare/v1.0.1.0...v1.0.1.1
-[1.0.1.0]: https://github.com/tony2u/d6studio/compare/v1.0.0.0...v1.0.1.0
-
+[Unreleased]: https://github.com/iznoguuud/d7studio/compare/v2.2.2.0...HEAD
+[2.2.2.0]: https://github.com/iznoguuud/d7studio/compare/v2.2.1.0...v2.2.2.0
+[2.2.1.0]: https://github.com/iznoguuud/d7studio/compare/v2.2.0.0...v2.2.1.0
+[2.2.0.0]: https://github.com/iznoguuud/d7studio/compare/v2.1.0.0...v2.2.0.0
+[2.1.0.0]: https://github.com/iznoguuud/d7studio/compare/v2.0.0.0...v2.1.0.0
+[2.0.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.5.4...v2.0.0.0
+[1.9.5.4]: https://github.com/iznoguuud/d7studio/compare/v1.9.5.3...v1.9.5.4
+[1.9.5.3]: https://github.com/iznoguuud/d7studio/compare/v1.9.5.2...v1.9.5.3
+[1.9.5.2]: https://github.com/iznoguuud/d7studio/compare/v1.9.5.1...v1.9.5.2
+[1.9.5.1]: https://github.com/iznoguuud/d7studio/compare/v1.9.5.0...v1.9.5.1
+[1.9.5.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.4.2...v1.9.5.0
+[1.9.4.2]: https://github.com/iznoguuud/d7studio/compare/v1.9.4.1...v1.9.4.2
+[1.9.4.1]: https://github.com/iznoguuud/d7studio/compare/v1.9.4.0...v1.9.4.1
+[1.9.4.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.3.2...v1.9.4.0
+[1.9.3.2]: https://github.com/iznoguuud/d7studio/compare/v1.9.3.1...v1.9.3.2
+[1.9.3.1]: https://github.com/iznoguuud/d7studio/compare/v1.9.3.0...v1.9.3.1
+[1.9.3.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.2.0...v1.9.3.0
+[1.9.2.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.1.0...v1.9.2.0
+[1.9.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.9.0.1...v1.9.1.0
+[1.9.0.1]: https://github.com/iznoguuud/d7studio/compare/v1.9.0.0...v1.9.0.1
+[1.9.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.8.1.2...v1.9.0.0
+[1.8.1.2]: https://github.com/iznoguuud/d7studio/compare/v1.8.1.1...v1.8.1.2
+[1.8.1.1]: https://github.com/iznoguuud/d7studio/compare/v1.8.1.0...v1.8.1.1
+[1.8.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.8.0.0...v1.8.1.0
+[1.8.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.7.1.1...v1.8.0.0
+[1.7.1.1]: https://github.com/iznoguuud/d7studio/compare/v1.7.1.0...v1.7.1.1
+[1.7.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.7.0.0...v1.7.1.0
+[1.7.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.6.2...v1.7.0.0
+[1.6.6.2]: https://github.com/iznoguuud/d7studio/compare/v1.6.6.1...v1.6.6.2
+[1.6.6.1]: https://github.com/iznoguuud/d7studio/compare/v1.6.6.0...v1.6.6.1
+[1.6.6.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.5.1...v1.6.6.0
+[1.6.5.1]: https://github.com/iznoguuud/d7studio/compare/v1.6.5.0...v1.6.5.1
+[1.6.5.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.4.0...v1.6.5.0
+[1.6.4.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.3.0...v1.6.4.0
+[1.6.3.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.2.0...v1.6.3.0
+[1.6.2.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.1.0...v1.6.2.0
+[1.6.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.6.0.0...v1.6.1.0
+[1.6.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.5.0.0...v1.6.0.0
+[1.5.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.4.0.0...v1.5.0.0
+[1.4.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.3.0.0...v1.4.0.0
+[1.3.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.2.1.0...v1.3.0.0
+[1.2.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.2.0.0...v1.2.1.0
+[1.2.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.1.1.0...v1.2.0.0
+[1.1.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.5...v1.1.1.0
+[1.1.0.5]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.4...v1.1.0.5
+[1.1.0.4]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.3...v1.1.0.4
+[1.1.0.3]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.2...v1.1.0.3
+[1.1.0.2]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.1...v1.1.0.2
+[1.1.0.1]: https://github.com/iznoguuud/d7studio/compare/v1.1.0.0...v1.1.0.1
+[1.1.0.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.9.3...v1.1.0.0
+[1.0.9.3]: https://github.com/iznoguuud/d7studio/compare/v1.0.9.2...v1.0.9.3
+[1.0.9.2]: https://github.com/iznoguuud/d7studio/compare/v1.0.9.1...v1.0.9.2
+[1.0.9.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.9.0...v1.0.9.1
+[1.0.9.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.8.0...v1.0.9.0
+[1.0.8.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.7.0...v1.0.8.0
+[1.0.7.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.6.4...v1.0.7.0
+[1.0.6.4]: https://github.com/iznoguuud/d7studio/compare/v1.0.6.3...v1.0.6.4
+[1.0.6.3]: https://github.com/iznoguuud/d7studio/compare/v1.0.6.2...v1.0.6.3
+[1.0.6.2]: https://github.com/iznoguuud/d7studio/compare/v1.0.6.1...v1.0.6.2
+[1.0.6.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.6.0...v1.0.6.1
+[1.0.6.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.5.1...v1.0.6.0
+[1.0.5.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.5.0...v1.0.5.1
+[1.0.5.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.4.1...v1.0.5.0
+[1.0.4.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.4.0...v1.0.4.1
+[1.0.4.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.3.4...v1.0.4.0
+[1.0.3.4]: https://github.com/iznoguuud/d7studio/compare/v1.0.3.3...v1.0.3.4
+[1.0.3.3]: https://github.com/iznoguuud/d7studio/compare/v1.0.3.2...v1.0.3.3
+[1.0.3.2]: https://github.com/iznoguuud/d7studio/compare/v1.0.3.1...v1.0.3.2
+[1.0.3.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.3.0...v1.0.3.1
+[1.0.3.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.2.2...v1.0.3.0
+[1.0.2.2]: https://github.com/iznoguuud/d7studio/compare/v1.0.2.1...v1.0.2.2
+[1.0.2.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.2.0...v1.0.2.1
+[1.0.2.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.1.1...v1.0.2.0
+[1.0.1.1]: https://github.com/iznoguuud/d7studio/compare/v1.0.1.0...v1.0.1.1
+[1.0.1.0]: https://github.com/iznoguuud/d7studio/compare/v1.0.0.0...v1.0.1.0
+[1.0.0.0]: https://github.com/iznoguuud/d7studio/releases/tag/v1.0.0.0

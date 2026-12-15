@@ -9,3 +9,13 @@ class EIdClosedSocket : public EIdException {};
 class EIdReadTimeout : public EIdException {};
 class EIdAlreadyConnected : public EIdException {};
 class EIdCouldNotBindSocket : public EIdException {};
+class EIdProtocolReplyError : public EIdException
+{
+  public:
+  protected:
+  int FReplyErrorCode;
+  public:
+  EIdProtocolReplyError(int AErrCode, const String &AReplyMessage);
+  __property int ReplyErrorCode;
+};
+

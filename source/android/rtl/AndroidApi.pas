@@ -31,6 +31,14 @@ type
   JDrawable = class;
   {$JAVA 'android/content/res/AssetManager'}
   JAssetManager = class;
+  {$JAVA 'android/content/res/TypedArray'}
+  JTypedArray = class;
+  {$JAVA 'android/app/ActionBar$LayoutParams'}
+  JActionBarLayoutParams = class;
+  {$JAVA 'android/widget/TextView'}
+  JTextView = class;
+  {$JAVA 'android/content/Context'}
+  JContext = class;
   {$JAVA 'android/view/Menu'}
   JMenu = interface;
   {$JAVA 'android/view/MenuItem'}
@@ -41,6 +49,8 @@ type
   JCompoundButton = class;
   {$JAVA 'android/graphics/Bitmap'}
   JBitmap = class;
+  {$JAVA 'android/graphics/Bitmap$CompressFormat'}
+  JBitmapCompressFormat = class;
 
   {$JAVA 'java/io/InputStream'}
   JInputStream = class(JObject)
@@ -57,6 +67,18 @@ type
     procedure write(B: TBytes; Off, Len: Integer);
     procedure flush;
     procedure close;
+  end;
+
+  {$JAVA 'java/io/FileInputStream'}
+  JFileInputStream = class(JInputStream)
+  public
+    constructor Create(Path: string);
+  end;
+
+  {$JAVA 'java/io/FileOutputStream'}
+  JFileOutputStream = class(JOutputStream)
+  public
+    constructor Create(Path: string);
   end;
 
   { the network's errors, which AndroidNet turns into WinSock's }
@@ -197,6 +219,120 @@ type
     function isUp: Boolean;
   end;
 
+  { HTTP and HTTPS, which Indy's TIdHTTP runs on: Android's own client, its TLS, its certificates }
+  {$JAVA 'javax/net/ssl/SSLException'}
+  JSSLException = class(JIOException)
+  end;
+
+  {$JAVA 'javax/net/ssl/SSLParameters'}
+  JSSLParameters = class(JObject)
+  public
+    { 'HTTPS': the server's certificate checked against the host's name }
+    procedure setEndpointIdentificationAlgorithm(Name: string);
+  end;
+
+  {$JAVA 'javax/net/ssl/SSLSocket'}
+  JSSLSocket = class(JSocket)
+  public
+    procedure startHandshake;
+    function getSSLParameters: JSSLParameters;
+    procedure setSSLParameters(Params: JSSLParameters);
+  end;
+
+  {$JAVA 'javax/net/SocketFactory'}
+  JSocketFactory = class(JObject)
+  end;
+
+  {$JAVA 'javax/net/ssl/SSLSocketFactory'}
+  JSSLSocketFactory = class(JSocketFactory)
+  public
+    class function getDefault: JSocketFactory;
+    { TLS over the connected Plain to Host's Port; AutoClose: closing it closes Plain }
+    function createSocket(Plain: JSocket; Host: string; Port: Integer; AutoClose: Boolean): JSocket;
+  end;
+
+  {$JAVA 'java/net/Proxy$Type'}
+  JProxyType = class(JObject)
+  public
+    class function valueOf(Name: string): JProxyType;
+  end;
+
+  {$JAVA 'java/net/Proxy'}
+  JProxy = class(JObject)
+  public
+    constructor Create(Kind: JProxyType; Addr: JSocketAddress);
+  end;
+
+  {$JAVA 'java/net/URLConnection'}
+  JURLConnection = class(JObject)
+  public
+    procedure setConnectTimeout(Millis: Integer);
+    procedure setReadTimeout(Millis: Integer);
+    procedure setDoOutput(On: Boolean);
+    procedure setUseCaches(On: Boolean);
+    procedure setRequestProperty(Key, Value: string);
+    procedure addRequestProperty(Key, Value: string);
+    function getOutputStream: JOutputStream;
+    function getInputStream: JInputStream;
+    { the response's header Index: 0 the status line (no key); '' past the last }
+    function getHeaderFieldKey(Index: Integer): string;
+    function getHeaderField(Index: Integer): string;
+  end;
+
+  {$JAVA 'java/net/HttpURLConnection'}
+  JHttpURLConnection = class(JURLConnection)
+  public
+    procedure setRequestMethod(Method: string);
+    procedure setInstanceFollowRedirects(On: Boolean);
+    procedure setFixedLengthStreamingMode(Length: Integer);
+    function getResponseCode: Integer;
+    function getResponseMessage: string;
+    { the body of an error's response (nil: none) }
+    function getErrorStream: JInputStream;
+    procedure disconnect;
+  end;
+
+  {$JAVA 'java/net/URL'}
+  JURL = class(JObject)
+  public
+    constructor Create(Spec: string);
+    function openConnection: JURLConnection; overload;
+    function openConnection(Through: JProxy): JURLConnection; overload;
+  end;
+
+  {$JAVA 'java/net/CookieHandler'}
+  JCookieHandler = class(JObject)
+  public
+    class function getDefault: JCookieHandler;
+    class procedure setDefault(Handler: JCookieHandler);
+  end;
+
+  {$JAVA 'java/net/CookieManager'}
+  JCookieManager = class(JCookieHandler)
+  public
+    constructor Create;
+  end;
+
+  {$JAVA 'java/net/URLEncoder'}
+  JURLEncoder = class(JObject)
+  public
+    class function encode(S, Charset: string): string;
+  end;
+
+  {$JAVA 'java/net/URLDecoder'}
+  JURLDecoder = class(JObject)
+  public
+    class function decode(S, Charset: string): string;
+  end;
+
+  {$JAVA 'android/util/Base64'}
+  JBase64 = class(JObject)
+  public
+    { Flags: 2 (NO_WRAP) one line }
+    class function encodeToString(Input: TBytes; Flags: Integer): string;
+    class function decode(S: string; Flags: Integer): TBytes;
+  end;
+
   {$JAVA 'android/os/StrictMode$ThreadPolicy'}
   JThreadPolicy = class(JObject)
   end;
@@ -226,6 +362,8 @@ type
     constructor Create;
     function add(O: JObject): Boolean;
     procedure clear;
+    function size: Integer;
+    function get(Index: Integer): JObject;
   end;
   { java/io/File and java/io/RandomAccessFile: System's JFile and JRandomAccessFile (its files) }
 
@@ -241,17 +379,71 @@ type
 
   TJStringArray = array of string;
 
+  {$JAVA 'android/database/Cursor'}
+  JCursor = interface
+    function moveToNext: Boolean;
+    function getColumnCount: Integer;
+    function getColumnName(I: Integer): string;
+    function getType(I: Integer): Integer;
+    function getLong(I: Integer): Int64;
+    function getDouble(I: Integer): Double;
+    function getString(I: Integer): string;
+    function getBlob(I: Integer): TBytes;
+    { the column Name's index (-1: none), the first row }
+    function getColumnIndex(Name: string): Integer;
+    function moveToFirst: Boolean;
+    procedure close;
+  end;
+
+  {$JAVA 'android/content/ClipData$Item'}
+  JClipDataItem = class(JObject)
+  public
+    function coerceToText(Ctx: JContext): JCharSequence;
+    function getUri: JUri;
+  end;
+
+  {$JAVA 'android/content/ClipData'}
+  JClipData = class(JObject)
+  public
+    class function newPlainText(LabelText, Text: JCharSequence): JClipData;
+    function getItemCount: Integer;
+    function getItemAt(Index: Integer): JClipDataItem;
+  end;
+
+  {$JAVA 'android/os/Bundle'}
+  JBundle = class(JObject)
+  end;
+
+  {$JAVA 'android/content/ComponentName'}
+  JComponentName = class(JObject)
+  end;
+
+  {$JAVA 'android/app/Notification'}
+  JNotification = class(JObject, JParcelable)
+  end;
+
   {$JAVA 'android/content/Intent'}
   JIntent = class(JObject, JParcelable)
   public
     constructor Create(Action: string); overload;
     constructor Create(Action: string; Data: JUri); overload;
+    { an intent of the program's own class Cls - a service's }
+    constructor Create(Ctx: JContext; Cls: JClass); overload;
     function putExtra(Name: string; Value: string): JIntent; overload;
     function putExtra(Name: string; Value: JParcelable): JIntent; overload;
+    function putExtra(Name: string; Value: Boolean): JIntent; overload;
+    function putExtra(Name: string; Value: TJStringArray): JIntent; overload;
+    { the documents of a choice of several (nil: one, getData's) }
+    function getClipData: JClipData;
     function setType(MimeType: string): JIntent;
     function addCategory(Category: string): JIntent;
     function addFlags(Flags: Integer): JIntent;
     function getData: JUri;
+    function getAction: string;
+    { an extra's value (nil, '': none) - a share's text, subject, document or documents }
+    function getStringExtra(Name: string): string;
+    function getParcelableExtra(Name: string): JParcelable;
+    function getParcelableArrayListExtra(Name: string): JArrayList;
     { the system's sheet that lets the user choose an app for Target }
     class function createChooser(Target: JIntent; Title: JCharSequence): JIntent;
   end;
@@ -267,6 +459,10 @@ type
   JContentResolver = class(JObject)
   public
     function openInputStream(Uri: JUri): JInputStream;
+    { Mode 'w', 'wt' (truncated), 'wa' (appended) }
+    function openOutputStream(Uri: JUri; Mode: string): JOutputStream; overload;
+    { Projection's columns of the rows Selection chooses (nil: Uri's) }
+    function query(Uri: JUri; Projection: TJStringArray; Selection: JString; Args: TJStringArray; SortOrder: JString): JCursor;
     function insert(Uri: JUri; Values: JContentValues): JUri;
     { the entries Where selects (nil: Uri's own) }
     function delete(Uri: JUri; Where: JString; Args: TJStringArray): Integer;
@@ -277,6 +473,23 @@ type
   public
     { the program's launcher icon's resource }
     icon: Integer;
+    { FLAG_DEBUGGABLE (2) ... }
+    flags: Integer;
+  end;
+
+  {$JAVA 'java/lang/ClassLoader'}
+  JClassLoader = class(JObject)
+  public
+    { the class of the Java name Name ('a.b.C'), the parent's first }
+    function loadClass(Name: string): JClass;
+  end;
+
+  {$JAVA 'dalvik/system/DexClassLoader'}
+  JDexClassLoader = class(JClassLoader)
+  public
+    { the classes of the DEX or APK files of DexPath (read only on Android 14 and later) over Parent's; Optimized: a
+      folder of the program's own (Android 7 uses it), Libraries the native libraries' folders }
+    constructor Create(DexPath, Optimized, Libraries: string; Parent: JClassLoader);
   end;
 
   {$JAVA 'android/content/pm/PackageManager'}
@@ -289,9 +502,15 @@ type
   JContext = class(JObject)
   public
     function getResources: JResources;
+    { the values of the theme's attributes Attrs (android.R.attr's ids); of the style ResId }
+    function obtainStyledAttributes(Attrs: TIntegerDynArray): JTypedArray; overload;
+    function obtainStyledAttributes(ResId: Integer; Attrs: TIntegerDynArray): JTypedArray; overload;
     { a colour resource's colour (Android 6 and later) }
     function getColor(Id: Integer): Integer;
     function getFilesDir: JFile;
+    function getCacheDir: JFile;
+    function getCodeCacheDir: JFile;
+    function getClassLoader: JClassLoader;
     function getAssets: JAssetManager;
     { one of the system's services by its name ('vibrator', 'clipboard', 'location' ...) }
     function getSystemService(Name: string): JObject;
@@ -301,6 +520,9 @@ type
     function getApplicationInfo: JApplicationInfo;
     { 0: granted (PackageManager.PERMISSION_GRANTED), -1 denied }
     function checkSelfPermission(Permission: string): Integer;
+    { a service of the program started in the foreground (Android 8 and later), stopped }
+    function startForegroundService(Service: JIntent): JComponentName;
+    function stopService(Service: JIntent): Boolean;
   end;
 
   {$JAVA 'android/util/DisplayMetrics'}
@@ -326,6 +548,33 @@ type
     function getIdentifier(Name, DefType, DefPackage: string): Integer;
   end;
 
+  { the top app bar: the form's caption, its menu }
+  {$JAVA 'android/app/ActionBar'}
+  JActionBar = class(JObject)
+  public
+    procedure setBackgroundDrawable(D: JDrawable);
+    procedure setSubtitle(Subtitle: JCharSequence);
+    procedure setElevation(Elevation: Single);
+    procedure setDisplayHomeAsUpEnabled(Show: Boolean);
+    procedure setHomeAsUpIndicator(Indicator: JDrawable);
+    { a context in the bar's own theme: its title's colour }
+    function getThemedContext: JContext;
+    function getElevation: Single;
+    { a view of the program's in the bar - a centred title - in place of its own title (DisplayShowCustom, DisplayShowTitle) }
+    procedure setCustomView(V: JView; Params: JActionBarLayoutParams);
+    procedure setDisplayShowCustomEnabled(Show: Boolean);
+    procedure setDisplayShowTitleEnabled(Show: Boolean);
+    procedure show;
+    procedure hide;
+  end;
+
+  {$JAVA 'android/text/SpannableString'}
+  JSpannableString = class(JObject, JCharSequence)
+  public
+    constructor Create(Source: JCharSequence);
+    procedure setSpan(What: JObject; Start, Stop, Flags: Integer);
+  end;
+
   {$JAVA 'android/app/Activity'}
   JActivity = class(JContext)
   public
@@ -344,11 +593,20 @@ type
     procedure startActivityForResult(Intent: JIntent; RequestCode: Integer);
     { the user's answer comes to onRequestPermissionsResult (System's _PermissionsResult) }
     procedure requestPermissions(Permissions: TJStringArray; RequestCode: Integer);
+    { the activity's top app bar (nil: none) }
+    function getActionBar: JActionBar;
+    { the intent that started the activity, or brought it back (onNewIntent's) }
+    function getIntent: JIntent;
   end;
 
   {$JAVA 'android/view/View$OnClickListener'}
   JOnClickListener = interface
     procedure onClick(V: JView);
+  end;
+
+  {$JAVA 'android/view/View$OnFocusChangeListener'}
+  JOnFocusChangeListener = interface
+    procedure onFocusChange(V: JView; HasFocus: Boolean);
   end;
 
   {$JAVA 'android/view/ViewTreeObserver$OnGlobalLayoutListener'}
@@ -546,6 +804,15 @@ type
     procedure setAlpha(Alpha: Integer);
     procedure setColorFilter(Filter: JColorFilter);
     function getOpacity: Integer;
+    { its own size (-1: none) - a drawable of a Pascal class may give one }
+    function getIntrinsicWidth: Integer;
+    function getIntrinsicHeight: Integer;
+  end;
+
+  {$JAVA 'android/graphics/drawable/ColorDrawable'}
+  JColorDrawable = class(JDrawable)
+  public
+    constructor Create(Color: Integer);
   end;
 
   {$JAVA 'android/graphics/drawable/GradientDrawable'}
@@ -556,6 +823,7 @@ type
     procedure setStroke(Width, Color: Integer);
     procedure setCornerRadius(Radius: Single);
     procedure setShape(Shape: Integer);
+    procedure setSize(Width, Height: Integer);
   end;
 
   { a drawable per state of its view: the first whose states the view has (an empty list: any) }
@@ -592,6 +860,21 @@ type
     function isMutable: Boolean;
     function copy(Config: JBitmapConfig; Mutable: Boolean): JBitmap;
     procedure eraseColor(Color: Integer);
+    { the picture written to S as Format ('PNG', 'JPEG', 'WEBP' of Bitmap.CompressFormat) }
+    function compress(Format: JBitmapCompressFormat; Quality: Integer; S: JOutputStream): Boolean;
+  end;
+
+  {$JAVA 'android/graphics/Bitmap$CompressFormat'}
+  JBitmapCompressFormat = class(JObject)
+  public
+    class function valueOf(Name: string): JBitmapCompressFormat;
+  end;
+
+  {$JAVA 'java/io/ByteArrayOutputStream'}
+  JByteArrayOutputStream = class(JOutputStream)
+  public
+    constructor Create;
+    function toByteArray: TBytes;
   end;
 
   { how BitmapFactory reads a picture: its size only (inJustDecodeBounds), or every inSampleSize-th pixel }
@@ -611,6 +894,7 @@ type
     class function decodeStream(S: JInputStream): JBitmap; overload;
     class function decodeStream(S: JInputStream; OutPadding: JRect; Opts: JBitmapFactoryOptions): JBitmap; overload;
     class function decodeFile(Path: string): JBitmap;
+    class function decodeByteArray(Data: TBytes; Off, Len: Integer): JBitmap;
   end;
 
   {$JAVA 'android/content/res/AssetManager'}
@@ -619,12 +903,30 @@ type
     function open(Name: string): JInputStream;
   end;
 
+  {$JAVA 'android/content/res/TypedArray'}
+  JTypedArray = class(JObject)
+  public
+    function getColor(Index, DefValue: Integer): Integer;
+    function getResourceId(Index, DefValue: Integer): Integer;
+    function getDrawable(Index: Integer): JDrawable;
+    procedure recycle;
+  end;
+
+  {$JAVA 'android/app/ActionBar$LayoutParams'}
+  JActionBarLayoutParams = class(JObject)
+  public
+    constructor Create(Width, Height, Gravity: Integer);
+  end;
+
   {$JAVA 'android/view/MenuItem'}
   JMenuItem = interface
     function getItemId: Integer;
     function setCheckable(Value: Boolean): JMenuItem;
     function setChecked(Value: Boolean): JMenuItem;
     function setEnabled(Value: Boolean): JMenuItem;
+    function setIcon(Icon: JDrawable): JMenuItem;
+    { on the app bar or in its overflow menu: SHOW_AS_ACTION_NEVER 0, IF_ROOM 1, ALWAYS 2 }
+    procedure setShowAsAction(ActionEnum: Integer);
   end;
 
   {$JAVA 'android/view/SubMenu'}
@@ -638,6 +940,7 @@ type
     function add(GroupId, ItemId, Order: Integer; Title: JCharSequence): JMenuItem;
     function addSubMenu(GroupId, ItemId, Order: Integer; Title: JCharSequence): JSubMenu;
     procedure clear;
+    procedure removeItem(Id: Integer);
   end;
 
   {$JAVA 'android/widget/PopupMenu$OnMenuItemClickListener'}
@@ -662,6 +965,11 @@ type
     function getActionMasked: Integer;
     function getX: Single;
     function getY: Single;
+    { on the screen, in its pixels }
+    function getRawX: Single;
+    function getRawY: Single;
+    { ACTION_CANCEL 3: the views that had the touch told it is taken from them }
+    procedure setAction(Action: Integer);
   end;
 
   {$JAVA 'android/view/View$OnTouchListener'}
@@ -689,6 +997,52 @@ type
   {$JAVA 'android/text/Editable'}
   JEditable = interface(JCharSequence)
     function replace(Start, Stop: Integer; Text: JCharSequence): JEditable;
+    procedure setSpan(What: JObject; Start, Stop, Flags: Integer);
+    procedure removeSpan(What: JObject);
+  end;
+
+  {$JAVA 'android/text/style/BackgroundColorSpan'}
+  JBackgroundColorSpan = class(JObject)
+  public
+    constructor Create(Color: Integer);
+  end;
+
+  { the spans of a rich edit's text: its colour, its style (1 bold, 2 italic, 3 both), underlined, struck out, its size in
+    pixels, its font's family }
+  {$JAVA 'android/text/style/ForegroundColorSpan'}
+  JForegroundColorSpan = class(JObject)
+  public
+    constructor Create(Color: Integer);
+  end;
+
+  {$JAVA 'android/text/style/StyleSpan'}
+  JStyleSpan = class(JObject)
+  public
+    constructor Create(Style: Integer);
+  end;
+
+  {$JAVA 'android/text/style/UnderlineSpan'}
+  JUnderlineSpan = class(JObject)
+  public
+    constructor Create;
+  end;
+
+  {$JAVA 'android/text/style/StrikethroughSpan'}
+  JStrikethroughSpan = class(JObject)
+  public
+    constructor Create;
+  end;
+
+  {$JAVA 'android/text/style/AbsoluteSizeSpan'}
+  JAbsoluteSizeSpan = class(JObject)
+  public
+    constructor Create(Size: Integer);
+  end;
+
+  {$JAVA 'android/text/style/TypefaceSpan'}
+  JTypefaceSpan = class(JObject)
+  public
+    constructor Create(Family: string);
   end;
 
   {$JAVA 'android/text/TextWatcher'}
@@ -721,6 +1075,8 @@ type
     constructor Create(Ctx: JContext; Anchor: JView);
     function getMenu: JMenu;
     procedure setOnMenuItemClickListener(L: JOnMenuItemClickListener);
+    { Android 10 and later: the items' icons shown }
+    procedure setForceShowIcon(Show: Boolean);
     procedure show;
   end;
 
@@ -729,6 +1085,8 @@ type
   public
     width: Integer;
     height: Integer;
+    { MATCH_PARENT -1, WRAP_CONTENT -2, else pixels }
+    constructor Create(AWidth, AHeight: Integer);
   end;
 
   {$JAVA 'android/view/ViewGroup$MarginLayoutParams'}
@@ -753,7 +1111,9 @@ type
     procedure setEnabled(Enabled: Boolean);
     procedure setBackgroundColor(Color: Integer);
     procedure setOnClickListener(L: JOnClickListener);
+    procedure setOnFocusChangeListener(L: JOnFocusChangeListener);
     procedure setOnLongClickListener(L: JOnLongClickListener);
+    procedure setTooltipText(Text: JCharSequence);
     procedure setPadding(Left, Top, Right, Bottom: Integer);
     procedure setFitsSystemWindows(Fits: Boolean);
     function getContext: JContext;
@@ -775,6 +1135,17 @@ type
     function getPaddingTop: Integer;
     function getPaddingBottom: Integer;
     procedure setBackground(D: JDrawable);
+    function getBackground: JDrawable;
+    { measured as its parent measures it: the specs a size or'ed with a mode (MEASURE_EXACTLY, MEASURE_UNSPECIFIED) }
+    procedure measure(WidthSpec, HeightSpec: Integer);
+    function getMeasuredHeight: Integer;
+    function getMinimumHeight: Integer;
+    { its place in the drawing order above its siblings (and their elevation), in pixels }
+    procedure setTranslationX(X: Single);
+    { JRects of the view where the system's gestures - Back's swipe from the edge - give way to the program's (Android 10
+      and later; at most 200 dp of each edge) }
+    procedure setSystemGestureExclusionRects(Rects: JList);
+    procedure setTranslationZ(Z: Single);
     { the view's top left corner on the screen, in the screen's pixels, into Loc[0], Loc[1] }
     procedure getLocationOnScreen(Loc: TIntegerDynArray);
     { its content scrolled to L, T from OldL, OldT - a class of the program's overrides it }
@@ -789,12 +1160,15 @@ type
     { the view the focus goes to from this one in Direction (FOCUS_*; nil: none) }
     function focusSearch(Direction: Integer): JView;
     function requestFocus: Boolean;
+    function isFocused: Boolean;
+    function isFocusable: Boolean;
   end;
 
   {$JAVA 'android/view/ViewGroup'}
   JViewGroup = class(JView)
   public
-    procedure addView(Child: JView);
+    procedure addView(Child: JView); overload;
+    procedure addView(Child: JView; Params: JLayoutParams); overload;
     procedure removeView(Child: JView);
     procedure removeAllViews;
   end;
@@ -817,6 +1191,12 @@ type
     constructor Create(Ctx: JContext);
   end;
 
+  { the keyboard's action key (Done, Search ...) in a text view: ActionId EditorInfo's IME_ACTION_..., E the key's event (nil from a soft keyboard); True: taken }
+  {$JAVA 'android/widget/TextView$OnEditorActionListener'}
+  JOnEditorActionListener = interface
+    function onEditorAction(V: JTextView; ActionId: Integer; E: JKeyEvent): Boolean;
+  end;
+
   {$JAVA 'android/widget/TextView'}
   JTextView = class(JView)
   public
@@ -825,6 +1205,8 @@ type
     function getText: JCharSequence;
     procedure setTextSize(AUnit: Integer; Size: Single);
     procedure setTextColor(Color: Integer);
+    { a style's text appearance (Android 6 and later) }
+    procedure setTextAppearance(ResId: Integer);
     procedure setGravity(Gravity: Integer);
     procedure setSingleLine(Single_: Boolean);
     procedure setAllCaps(AllCaps: Boolean);
@@ -844,6 +1226,11 @@ type
     procedure setFilters(Filters: TInputFilterArray);
     function getSelectionStart: Integer;
     function getSelectionEnd: Integer;
+    { the colour Android selects text in }
+    function getHighlightColor: Integer;
+    { the keyboard's action key: what it shows (Options, EditorInfo's IME_ACTION_...), what it does }
+    procedure setImeOptions(Options: Integer);
+    procedure setOnEditorActionListener(L: JOnEditorActionListener);
   end;
 
   {$JAVA 'android/widget/Button'}
@@ -857,6 +1244,8 @@ type
   public
     constructor Create(Ctx: JContext);
     procedure selectAll;
+    procedure setSelection(Index: Integer); overload;
+    procedure setSelection(Start, Stop: Integer); overload;
   end;
 
   { a check box's or radio button's check changed - by a tap or by setChecked }
@@ -940,6 +1329,12 @@ type
   end;
 
   { a key in a dialog's window that its views did not take (Back among them) }
+  { a dialog gone - its button chosen, cancelled or dismissed }
+  {$JAVA 'android/content/DialogInterface$OnDismissListener'}
+  JDialogOnDismissListener = interface
+    procedure onDismiss(D: JDialogInterface);
+  end;
+
   {$JAVA 'android/content/DialogInterface$OnKeyListener'}
   JDialogOnKeyListener = interface
     function onKey(D: JDialogInterface; KeyCode: Integer; E: JKeyEvent): Boolean;
@@ -951,6 +1346,8 @@ type
     procedure setLayout(Width, Height: Integer);
     procedure setBackgroundDrawable(D: JDrawable);
     procedure setSoftInputMode(Mode: Integer);
+    procedure addFlags(Flags: Integer);
+    procedure clearFlags(Flags: Integer);
   end;
 
   { a window over the activity's: a floating form's (Forms) }
@@ -963,6 +1360,7 @@ type
     procedure setCancelable(Flag: Boolean);
     procedure setCanceledOnTouchOutside(Cancel: Boolean);
     procedure setOnKeyListener(L: JDialogOnKeyListener);
+    procedure setOnDismissListener(L: JDialogOnDismissListener);
     function getWindow: JWindow;
     function getCurrentFocus: JView;
     procedure show;
@@ -1033,11 +1431,25 @@ type
     function show: JAlertDialog;
   end;
 
+  { what a message queue calls when it has nothing more to do for now: True, called again the next time }
+  {$JAVA 'android/os/MessageQueue$IdleHandler'}
+  JIdleHandler = interface
+    function queueIdle: Boolean;
+  end;
+
+  {$JAVA 'android/os/MessageQueue'}
+  JMessageQueue = class(JObject)
+  public
+    procedure addIdleHandler(H: JIdleHandler);
+    procedure removeIdleHandler(H: JIdleHandler);
+  end;
+
   { the thread's message loop: Forms' modal loops run it again inside a message (ShowModal, the dialogs) }
   {$JAVA 'android/os/Looper'}
   JLooper = class(JObject)
   public
     class procedure loop;
+    class function myQueue: JMessageQueue;
   end;
 
   {$JAVA 'android/widget/LinearLayout'}
@@ -1066,6 +1478,9 @@ const
   GRAVITY_TOP_LEFT = 51;
   CHOICE_MODE_SINGLE = 1;
   PAINT_ANTI_ALIAS = 1;
+  { a text's glyphs at their exact advances, also on a scaled canvas (unhinted, at fractions of a pixel) }
+  PAINT_LINEAR_TEXT = 64;
+  PAINT_SUBPIXEL_TEXT = 128;
   SHAPE_OVAL = 1;
   OPACITY_TRANSLUCENT = -3;
   { android.R.attr's states, for JStateListDrawable }
@@ -1090,12 +1505,35 @@ const
   { Configuration.uiMode's night bits }
   UI_MODE_NIGHT_MASK = $30;
   UI_MODE_NIGHT_YES = $20;
+  { View.MeasureSpec's modes }
+  MEASURE_UNSPECIFIED = 0;
+  MEASURE_EXACTLY = $40000000;
 { the program's Activity }
 function AndroidActivity: JActivity;
 { one of Android's own layouts (android.R.layout's Name) }
 function AndroidLayout(const Name: string): Integer;
+{ Android's API level on the device (Build.VERSION.SDK_INT, read once): AndroidDevice's ApiLevel, and the runtime's
+  test before a call an older Android does not have }
+function AndroidSdkLevel: Integer;
 
 implementation
+
+type
+  {$JAVA 'java/lang/reflect/Field'}
+  JField = class(JObject)
+  public
+    function getInt(Obj: JObject): Integer;
+  end;
+
+  {$JAVA 'java/lang/Class'}
+  JReflectClass = class(JObject)
+  public
+    class function forName(Name: string): JReflectClass;
+    function getField(Name: string): JField;
+  end;
+
+var
+  SdkLevel: Integer;
 
 function AndroidActivity: JActivity;
 begin
@@ -1105,6 +1543,13 @@ end;
 function AndroidLayout(const Name: string): Integer;
 begin
   Result := AndroidActivity.getResources.getIdentifier(Name, 'layout', 'android');
+end;
+
+function AndroidSdkLevel: Integer;
+begin
+  if SdkLevel = 0 then
+    SdkLevel := JReflectClass.forName('android.os.Build$VERSION').getField('SDK_INT').getInt(nil);
+  Result := SdkLevel;
 end;
 
 end.

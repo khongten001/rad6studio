@@ -106,6 +106,32 @@ object DeviceForm: TDeviceForm
         TabOrder = 6
         OnClick = ButtonNotifyClick
       end
+      object ButtonSpeak: TButton
+        Left = 8
+        Top = 172
+        Width = 156
+        Height = 25
+        Caption = 'Speak the text'
+        TabOrder = 7
+        OnClick = ButtonSpeakClick
+      end
+      object ButtonBackground: TButton
+        Left = 172
+        Top = 172
+        Width = 156
+        Height = 25
+        Caption = 'Work in the background'
+        TabOrder = 8
+        OnClick = ButtonBackgroundClick
+      end
+      object LabelWork: TLabel
+        Left = 8
+        Top = 208
+        Width = 320
+        Height = 13
+        AutoSize = False
+        Caption = 'No work in the background.'
+      end
     end
     object SheetSensors: TTabSheet
       Caption = 'Sensors'
@@ -197,5 +223,65 @@ object DeviceForm: TDeviceForm
         OnClick = ButtonPickClick
       end
     end
+    object SheetConnect: TTabSheet
+      Caption = 'Connect'
+      ImageIndex = 3
+      object LabelBluetooth: TLabel
+        Left = 8
+        Top = 44
+        Width = 320
+        Height = 13
+        AutoSize = False
+        Caption = 'Bluetooth:'
+      end
+      object LabelTag: TLabel
+        Left = 8
+        Top = 320
+        Width = 320
+        Height = 13
+        AutoSize = False
+        Caption = 'NFC:'
+      end
+      object ButtonPaired: TButton
+        Left = 8
+        Top = 8
+        Width = 320
+        Height = 25
+        Caption = 'Paired Bluetooth devices'
+        TabOrder = 0
+        OnClick = ButtonPairedClick
+      end
+      object ListDevices: TListBox
+        Left = 8
+        Top = 64
+        Width = 320
+        Height = 200
+        ItemHeight = 13
+        TabOrder = 1
+      end
+      object ButtonNfc: TButton
+        Left = 8
+        Top = 284
+        Width = 320
+        Height = 25
+        Caption = 'Read NFC tags'
+        TabOrder = 2
+        OnClick = ButtonNfcClick
+      end
+      object MemoTag: TMemo
+        Left = 8
+        Top = 340
+        Width = 320
+        Height = 120
+        ReadOnly = True
+        TabOrder = 3
+      end
+    end
+  end
+  object TimerWork: TTimer
+    Enabled = False
+    OnTimer = TimerWorkTimer
+    Left = 320
+    Top = 8
   end
 end

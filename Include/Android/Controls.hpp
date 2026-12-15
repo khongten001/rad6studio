@@ -18,8 +18,6 @@ const mrNo = 7;
 const mrAll = 8;
 const mrNoToAll = 9;
 const mrYesToAll = 10;
-enum TThemeRole { trPrimary, trOnPrimary, trOutline, trOutlineVariant, trOnSurface, trOnSurfaceVariant, trSecondaryContainer, trOnSecondaryContainer };
-
 enum TAnchorKind { akLeft, akTop, akRight, akBottom };
 
 typedef Set<TAnchorKind> TAnchors;
@@ -45,11 +43,15 @@ class TPaintView : public JFrameLayout
   virtual void onDraw(JCanvas Canvas);
 };
 
+class TControlActionLink;
 class TControl : public TComponent
 {
   public:
   private:
   TWinControl FParent;
+  TControlActionLink FActionLink;
+  String FHint;
+  bool FShowHint, FParentShowHint;
   int FLeft, FTop, FWidth, FHeight;
   bool FVisible, FEnabled;
   String FCaption;
@@ -85,16 +87,26 @@ class TControl : public TComponent
   void SetOnMouseMove(TMouseMoveEvent Value);
   void SetOnMouseUp(TMouseEvent Value);
   TClickHandler Clicks();
-  void WatchTouches();
   TControl Previewer();
   void DoKey(unsigned &Key, TShiftState Shift, bool Up);
+  TBasicAction GetAction();
+  void SetAction(TBasicAction Value);
+  void DoActionChange(TObject Sender);
+  void SetHint(const String &Value);
+  void SetShowHint(bool Value);
+  bool HintShown();
   protected:
+  virtual void ActionChange(TObject Sender, bool CheckDefaults);
+  virtual TActionLinkClass GetActionLinkClass();
   virtual void SetCaption(const String &Value);
   virtual JView CreateView(JContext Ctx);
   virtual void UpdateView();
   void UpdateBounds();
   virtual int ViewWidth();
   int Px(int Value);
+  virtual int DeviceHeight();
+  int NaturalHeight();
+  int FormPixels(int DevicePixels);
   void SetView(JView V);
   virtual void Refresh();
   virtual void KeepAnchors();
@@ -104,6 +116,7 @@ class TControl : public TComponent
   virtual void Paint();
   TCanvas GetCanvas();
   virtual bool WantsTouches();
+  void WatchTouches();
   virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
   virtual void MouseMove(TShiftState Shift, int X, int Y);
   virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
@@ -117,9 +130,13 @@ class TControl : public TComponent
   virtual bool DialogKey(unsigned Key);
   virtual bool DoKeyEvent(JKeyEvent E);
   public:
+  virtual void SetFocus();
+  virtual bool Focused();
+  virtual bool CanFocus();
   virtual TControl(TComponent AOwner);
-  void SetBounds(int ALeft, int ATop, int AWidth, int AHeight);
+  virtual void SetBounds(int ALeft, int ATop, int AWidth, int AHeight);
   virtual void Click();
+  virtual void InitiateAction();
   void Show();
   void Hide();
   void Invalidate();
@@ -145,6 +162,11 @@ class TControl : public TComponent
   __property TAnchors Anchors;
   __property bool ParentFont;
   __property TPopupMenu PopupMenu;
+  __property TBasicAction Action;
+  __property TControlActionLink ActionLink;
+  __property String Hint;
+  __property bool ShowHint;
+  __property bool ParentShowHint;
   __property TNotifyEvent OnClick;
   __property TMouseEvent OnMouseDown;
   __property TMouseMoveEvent OnMouseMove;
@@ -183,6 +205,23 @@ class TWinControl : public TControl
   __property unsigned Handle;
 };
 
+class TControlActionLink : public TActionLink
+{
+  public:
+  protected:
+  TControl FClient;
+  virtual void AssignClient(TObject AClient);
+  virtual bool IsCaptionLinked();
+  virtual bool IsEnabledLinked();
+  virtual bool IsHintLinked();
+  virtual bool IsVisibleLinked();
+  virtual void SetCaption(const String &Value);
+  virtual void SetEnabled(bool Value);
+  virtual void SetHint(const String &Value);
+  virtual void SetVisible(bool Value);
+};
+
+typedef TControlActionLink * TControlActionLinkClass;
 class TImageList : public TCustomImageList
 {
   public:
@@ -198,10 +237,25 @@ class TDrawnControl : public TControl
   __property TCanvas Canvas;
 };
 
+class TGraphicControl : public TDrawnControl
+{
+  public:
+};
+
+class TCustomControl : public TWinControl
+{
+  public:
+  protected:
+  virtual JView CreateView(JContext Ctx);
+  public:
+  __property TCanvas Canvas;
+};
+
 JFrameLayoutParams LayoutAt(int X, int Y, int W, int H);
 int ThemeColor(TThemeRole Role);
 void ThemeChanged();
 int Faded(int Argb, int Percent);
 const FieldRadius = 4;
 JGradientDrawable RoundBox(TControl Control, int Fill, int Stroke, float StrokeWidth, float Radius);
+bool DeviceLook();
 JDrawable Pressable(JDrawable D, int Ripple);

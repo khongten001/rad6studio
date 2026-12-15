@@ -177,3 +177,67 @@ class TRadioGroup : public TGroupBox
   __property int Columns;
 };
 
+enum TLabelPosition { lpAbove, lpBelow, lpLeft, lpRight };
+
+class TLabeledEdit;
+class TBoundLabel : public TLabel
+{
+  public:
+  virtual void SetBounds(int ALeft, int ATop, int AWidth, int AHeight);
+};
+
+class TLabeledEdit : public TEdit
+{
+  public:
+  private:
+  TBoundLabel FEditLabel;
+  TLabelPosition FLabelPosition;
+  int FLabelSpacing;
+  bool FPlacing;
+  void SetLabelPosition(TLabelPosition Value);
+  void SetLabelSpacing(int Value);
+  protected:
+  virtual void UpdateView();
+  public:
+  virtual TLabeledEdit(TComponent AOwner);
+  virtual void SetBounds(int ALeft, int ATop, int AWidth, int AHeight);
+  void PlaceLabel();
+  __property TBoundLabel EditLabel;
+  __property TLabelPosition LabelPosition;
+  __property int LabelSpacing;
+};
+
+enum TColorBoxStyles { cbStandardColors, cbExtendedColors, cbSystemColors, cbIncludeNone, cbIncludeDefault, cbCustomColor, cbPrettyNames };
+
+typedef Set<TColorBoxStyles> TColorBoxStyle;
+class TColorBox : public TComboBox
+{
+  public:
+  private:
+  TColorBoxStyle FStyle;
+  DynamicArray<TColor> FColors;
+  TColor FSelected;
+  TColor FDefaultColorColor, FNoneColorColor;
+  TColor FAdding;
+  void AddName(const String &S);
+  void Populate();
+  void SetStyle(TColorBoxStyle Value);
+  void SetSelected(TColor Value);
+  TColor GetColor(int Index);
+  String GetColorName(int Index);
+  JGradientDrawable Swatch(TColor C, int Size);
+  TColor Shown(TColor C);
+  protected:
+  virtual void ShowItems();
+  virtual void Chosen(int Index);
+  public:
+  virtual TColorBox(TComponent AOwner);
+  virtual void Click();
+  __property TColorBoxStyle Style;
+  __property TColor Selected;
+  __property TColor Colors;
+  __property String ColorNames;
+  __property TColor DefaultColorColor;
+  __property TColor NoneColorColor;
+};
+

@@ -1357,6 +1357,8 @@ end;
 procedure UISetScrollBar(Wnd: HWND; Bar, Size, Page, Pos: Integer; KeepWhenFull: Boolean);
 var
   SI: TScrollInfo;
+  Flag: Longint;
+  Had: Boolean;
 begin
   FillChar(SI, SizeOf(SI), 0);
   SI.cbSize := SizeOf(SI);
@@ -1365,7 +1367,13 @@ begin
   if Size > 1 then SI.nMax := Size - 1;
   if Page > 0 then SI.nPage := Page;
   SI.nPos := Pos;
+  if Bar = SB_VERT then Flag := WS_VSCROLL else Flag := WS_HSCROLL;
+  Had := GetWindowLong(Wnd, GWL_STYLE) and Flag <> 0;
   SetScrollInfo(Wnd, Bar, SI, True);
+  { the bar shown or hidden: the window's frame made again around it - Windows leaves it as it was when the bar comes
+    while the window is not drawn (WM_SETREDRAW off), and the client area then covers the bar }
+  if (Bar <> SB_CTL) and (Had <> (GetWindowLong(Wnd, GWL_STYLE) and Flag <> 0)) then
+    SetWindowPos(Wnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE);
 end;
 
 function UIScrollPos(Wnd: HWND; Bar, Code, Pos, Line, Page, Last: Integer): Integer;

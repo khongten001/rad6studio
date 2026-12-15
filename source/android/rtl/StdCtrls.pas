@@ -21,16 +21,23 @@ unit StdCtrls;
 interface
 
 uses
-  Types, Classes, Graphics, Controls, Forms, AndroidApi, SysUtils;
+  Types, Windows, Classes, Graphics, Controls, Forms, AndroidApi, SysUtils, ActnList, Clipbrd, MaterialRoles;
 
 type
   { the marks: a check box's, a radio button's; Material's triangles - a combo box's drop-down arrow (mkArrow, down),
     an up-down control's -; Material's icons for a bitmap button's kind (a tick, two ticks, a cross, a question mark, a
-    circular arrow, a skip arrow); a bitmap of the program's (a glyph) }
+    circular arrow, a skip arrow); a media player's (play, pause, stop, record, eject, fast forward and rewind); the app
+    bar's back arrow; a bitmap of the program's (a glyph) }
   TMarkKind = (mkCheck, mkGrayed, mkRadio, mkArrow, mkArrowUp, mkArrowLeft, mkArrowRight, mkTick, mkTicks, mkCross,
-    mkQuestion, mkRetry, mkSkip, mkBitmap);
+    mkQuestion, mkRetry, mkSkip, mkFirst, mkLast, mkPlus, mkMinus, mkPlay, mkPause, mkStop, mkRecord, mkEject,
+    mkForward, mkRewind, mkBack, mkBitmap);
   TCheckBoxState = (cbUnchecked, cbChecked, cbGrayed);
   TScrollStyle = (ssNone, ssHorizontal, ssVertical, ssBoth);
+  TTextLayout = (tlTop, tlCenter, tlBottom);
+  TStaticBorderStyle = (sbsNone, sbsSingle, sbsSunken);
+  TScrollBarKind = (sbHorizontal, sbVertical);
+  TScrollCode = (scLineUp, scLineDown, scPageUp, scPageDown, scPosition, scTrack, scTop, scBottom, scEndScroll);
+  TScrollEvent = procedure(Sender: TObject; ScrollCode: TScrollCode; var ScrollPos: Integer) of object;
 
   { a mark as Material 3 draws it, in its bounds (a square in their middle; mkBitmap fills them) }
   TMarkDrawable = class(JDrawable)
@@ -41,7 +48,10 @@ type
     Border: Integer;          // an unchecked mark's frame
     Tick: Integer;            // the check box's tick
     Bitmap: JBitmap;          // mkBitmap's
+    Size: Integer;            // its own size in pixels, for a place that asks for it (0: none)
     procedure draw(Canvas: JCanvas); override;
+    function getIntrinsicWidth: Integer; override;
+    function getIntrinsicHeight: Integer; override;
     procedure setAlpha(Alpha: Integer); override;
     procedure setColorFilter(Filter: JColorFilter); override;
     function getOpacity: Integer; override;
@@ -61,9 +71,14 @@ type
 
   TLabel = class(TTextControl)
   private
-    FAutoSize, FWordWrap: Boolean;
+    FAutoSize, FWordWrap, FTransparent: Boolean;
+    FAlignment: TAlignment;
+    FLayout: TTextLayout;
+    FFocusControl: TControl;
     procedure SetAutoSize(Value: Boolean);
     procedure SetWordWrap(Value: Boolean);
+    procedure SetAlignment(Value: TAlignment);
+    procedure SetLayout(Value: TTextLayout);
   protected
     function CreateView(Ctx: JContext): JView; override;
     function ViewWidth: Integer; override;
@@ -75,6 +90,66 @@ type
     property WordWrap: Boolean read FWordWrap write SetWordWrap;
     { the caption's & a shortcut's mark (True, as the VCL's), or shown as it is }
     property ShowAccelChar: Boolean read GetShowAccelChar write SetShowAccelChar;
+    { the text's place across (Alignment) and down (Layout) the label }
+    property Alignment: TAlignment read FAlignment write SetAlignment;
+    property Layout: TTextLayout read FLayout write SetLayout;
+    property Transparent: Boolean read FTransparent write FTransparent;
+    property FocusControl: TControl read FFocusControl write FFocusControl;
+  end;
+
+  { as the VCL's: a label in a window of its own - its BorderStyle's frame (Material's outline), the text inside it }
+  TStaticText = class(TLabel)
+  private
+    FBorderStyle: TStaticBorderStyle;
+    procedure SetBorderStyle(Value: TStaticBorderStyle);
+  protected
+    procedure UpdateView; override;
+  public
+    property BorderStyle: TStaticBorderStyle read FBorderStyle write SetBorderStyle;
+  end;
+
+  { as the VCL's: a scroll bar of its own - its arrows a line (SmallChange), the track a page (LargeChange), the thumb
+    dragged (scTrack, then scPosition); OnScroll may change the position, OnChange tells it changed. Drawn in
+    Material's colours where Windows draws its parts: the arrows' squares at the ends, the thumb as long as PageSize
+    makes it }
+  TScrollBar = class(TDrawnControl)
+  private
+    FKind: TScrollBarKind;
+    FMin, FMax, FPosition, FPageSize, FSmallChange, FLargeChange: Integer;
+    FDragging: Boolean;
+    FDragFrom, FDragPos: Integer;
+    FOnChange: TNotifyEvent;
+    FOnScroll: TScrollEvent;
+    procedure SetKind(Value: TScrollBarKind);
+    procedure SetMin(Value: Integer);
+    procedure SetMax(Value: Integer);
+    procedure SetPosition(Value: Integer);
+    procedure SetPageSize(Value: Integer);
+    { the arrows' size; the track's start and length; the thumb's start and length, in form pixels along the bar }
+    function ArrowSize: Integer;
+    procedure Track(var Start, Len: Integer);
+    procedure Thumb(var Start, Len: Integer);
+    function Highest: Integer;
+    procedure DoScroll(Code: TScrollCode; Pos: Integer);
+  protected
+    procedure Paint; override;
+    function WantsTouches: Boolean; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure Change; virtual;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure SetParams(APosition, AMin, AMax: Integer);
+    property Kind: TScrollBarKind read FKind write SetKind;
+    property Min: Integer read FMin write SetMin;
+    property Max: Integer read FMax write SetMax;
+    property Position: Integer read FPosition write SetPosition;
+    property PageSize: Integer read FPageSize write SetPageSize;
+    property SmallChange: Integer read FSmallChange write FSmallChange;
+    property LargeChange: Integer read FLargeChange write FLargeChange;
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
+    property OnScroll: TScrollEvent read FOnScroll write FOnScroll;
   end;
 
   { as the VCL's: a click sets its form's ModalResult to the button's first (a modal form then closes); Enter clicks
@@ -91,6 +166,7 @@ type
     function DialogKey(Key: Word): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
+    function DeviceHeight: Integer; override;
     procedure Click; override;
     property ModalResult: TModalResult read FModalResult write SetModalResult;
     property Default: Boolean read FDefault write FDefault;
@@ -99,28 +175,70 @@ type
 
   { an edit or a memo: OnChange when its text changes - typed or set -; its typed characters, from either keyboard, to
     OnKeyPress, which may change them or take them (#0) }
-  TCustomEdit = class(TTextControl, JTextWatcher, JInputFilter)
+  TCustomEdit = class(TTextControl, JTextWatcher, JInputFilter, JOnFocusChangeListener)
   private
     FText: string;
-    FQuiet: Boolean;               // the program sets the view's text: no OnKeyPress
+    FReadOnly, FHideSelection: Boolean;
+    FSelMark: JBackgroundColorSpan; // the selection shown while unfocused (HideSelection off)
+    FMaxLength: Integer;
     FOnChange: TNotifyEvent;
+    FBorderStyle: TBorderStyle;
+    FOnEnter, FOnExit: TNotifyEvent;
     function GetText: string;
     procedure SetText(const Value: string);
+    procedure SetBorderStyle(Value: TBorderStyle);
   protected
+    FQuiet: Boolean;               // the program sets the view's text: no OnKeyPress
     function TextOf: string; override;
     function EditView(Ctx: JContext; SingleLine: Boolean): JView;
     procedure UpdateView; override;
     procedure Change; virtual;
     function TakesText: Boolean; override;
     procedure TextKey(Key: Word; Ch: Char); override;
+    function GetSelStart: Integer;
+    procedure SetSelStart(Value: Integer);
+    function GetSelLength: Integer;
+    procedure SetSelLength(Value: Integer);
+    function GetSelText: string;
+    procedure SetSelText(const Value: string);
+    procedure SetHideSelection(Value: Boolean);
+  public
+    function DeviceHeight: Integer; override;
+  protected
+    { the selection shown in the colour Android selects in while the edit has no focus, when HideSelection is off
+      (Android shows a selection only in the focused edit) }
+    procedure MarkSelection;
   public
     constructor Create(AOwner: TComponent); override;
+    { as the VCL's: the selection - its start, length and text -, all of it chosen, the clipboard's commands }
+    procedure SelectAll;
+    procedure ClearSelection;
+    procedure Clear;
+    procedure CopyToClipboard;
+    procedure CutToClipboard;
+    procedure PasteFromClipboard;
+    property SelStart: Integer read GetSelStart write SetSelStart;
+    property SelLength: Integer read GetSelLength write SetSelLength;
+    property SelText: string read GetSelText write SetSelText;
+    { as the VCL's: the selection hidden while another control has the focus (True), or shown }
+    property HideSelection: Boolean read FHideSelection write SetHideSelection;
+    procedure onFocusChange(V: JView; HasFocus: Boolean);
     procedure beforeTextChanged(S: JCharSequence; Start, Count, After: Integer);
     procedure onTextChanged(S: JCharSequence; Start, Before, Count: Integer);
     procedure afterTextChanged(S: JEditable);
     function filter(Source: JCharSequence; Start, Stop: Integer; Dest: JSpanned; DStart, DEnd: Integer): JCharSequence;
+      virtual;
     property Text: string read GetText write SetText;
+    { as the VCL's: what is typed is refused (the program may still set the text); the text typed kept to MaxLength
+      characters (0: any) }
+    property ReadOnly: Boolean read FReadOnly write FReadOnly;
+    property MaxLength: Integer read FMaxLength write FMaxLength;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
+    { as the VCL's: bsSingle the field's frame, bsNone none - the text on its parent's ground, its padding taken off }
+    property BorderStyle: TBorderStyle read FBorderStyle write SetBorderStyle;
+    { as the VCL's: the edit took the keyboard's focus, it lost it }
+    property OnEnter: TNotifyEvent read FOnEnter write FOnEnter;
+    property OnExit: TNotifyEvent read FOnExit write FOnExit;
   end;
 
   TEdit = class(TCustomEdit)
@@ -141,6 +259,8 @@ type
     function WantsKey(Key: Word): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
+    { a memo grows to the widget's minimum only: its lines would make it as tall as its text }
+    function DeviceHeight: Integer; override;
     property Lines: TStrings read FLines;
     { Enter a new line (True, as the VCL's), else the form's Default button's }
     property WantReturns: Boolean read FWantReturns write FWantReturns;
@@ -154,13 +274,26 @@ type
     function GetChecked: Boolean;
   protected
     procedure SetChecked(Value: Boolean); virtual;
+    { its checked state changed - by a tap, or set -: a data-aware check box's }
+    procedure Toggled; virtual;
     function MarkView(B: JCompoundButton; Kind: TMarkKind): JView;
     procedure UpdateView; override;
+    { as the VCL's: the action's Checked too }
+    procedure ActionChange(Sender: TObject; CheckDefaults: Boolean); override;
+    function GetActionLinkClass: TActionLinkClass; override;
   public
     constructor Create(AOwner: TComponent); override;
+    function DeviceHeight: Integer; override;
     { a tap changed it: its mark drawn again }
     procedure onCheckedChanged(B: JCompoundButton; Checked: Boolean);
     property Checked: Boolean read GetChecked write SetChecked;
+  end;
+
+  { as the VCL's: a check box's or radio button's link to its action - its Checked too }
+  TButtonActionLink = class(TControlActionLink)
+  protected
+    function IsCheckedLinked: Boolean; override;
+    procedure SetChecked(Value: Boolean); override;
   end;
 
   TCheckBox = class(TButtonControl)
@@ -244,15 +377,16 @@ type
   TComboBox = class(TCustomListControl, JOnMenuItemClickListener)
   private
     FText: string;
-    FField: TArrowField;
     function GetText: string;
     procedure SetText(const Value: string);
   protected
+    FField: TArrowField;
     function CreateView(Ctx: JContext): JView; override;
     function NeedsClicks: Boolean; override;
     procedure ShowItems; override;
   public
     constructor Create(AOwner: TComponent); override;
+    function DeviceHeight: Integer; override;
     { a tap: the items in Android's popup menu }
     procedure Click; override;
     function onMenuItemClick(Item: JMenuItem): Boolean;
@@ -372,13 +506,24 @@ begin
           Canvas.drawCircle(X + S / 2, Y + S / 2, S * 5 / 20, P);
         end;
       end;
-    mkArrow, mkArrowUp, mkArrowLeft, mkArrowRight:
+    mkArrow, mkArrowUp, mkArrowLeft, mkArrowRight, mkFirst, mkLast:
       begin
-        { Material's drop-down arrow: a triangle 10 x 5 of 24, turned for the other directions }
+        { Material's drop-down arrow: a triangle 10 x 5 of 24, turned for the other directions; the first's and the
+          last's (a navigator's) a triangle against a bar }
         P.setColor(Accent);
         Path := JPath.Create;
         case Kind of
           mkArrow: Poly(Path, X, Y, S, [7, 10, 17, 10, 12, 15]);
+          mkFirst:
+            begin
+              Poly(Path, X, Y, S, [17, 7, 17, 17, 10, 12]);
+              Poly(Path, X, Y, S, [7, 7, 9, 7, 9, 17, 7, 17]);
+            end;
+          mkLast:
+            begin
+              Poly(Path, X, Y, S, [7, 7, 7, 17, 14, 12]);
+              Poly(Path, X, Y, S, [15, 7, 17, 7, 17, 17, 15, 17]);
+            end;
           mkArrowUp: Poly(Path, X, Y, S, [7, 14, 17, 14, 12, 9]);
           mkArrowLeft: Poly(Path, X, Y, S, [14, 7, 14, 17, 9, 12]);
         else
@@ -386,7 +531,7 @@ begin
         end;
         Canvas.drawPath(Path, P);
       end;
-    mkTick, mkTicks, mkCross, mkRetry, mkSkip:
+    mkTick, mkTicks, mkCross, mkRetry, mkSkip, mkPlus, mkMinus:
       begin
         { Material's icons of 24, their strokes 2 wide with round ends }
         P.setColor(Accent);
@@ -407,6 +552,12 @@ begin
               Poly(Path, X, Y, S, [6.5, 6.5, 17.5, 17.5]);
               Poly(Path, X, Y, S, [17.5, 6.5, 6.5, 17.5]);
             end;
+          mkPlus:
+            begin
+              Poly(Path, X, Y, S, [12, 5.5, 12, 18.5]);
+              Poly(Path, X, Y, S, [5.5, 12, 18.5, 12]);
+            end;
+          mkMinus: Poly(Path, X, Y, S, [5.5, 12, 18.5, 12]);
           mkRetry:
             begin
               Path.arcTo(X + S * 5 / 24, Y + S * 5 / 24, X + S * 19 / 24, Y + S * 19 / 24, -60, 300, True);
@@ -417,6 +568,50 @@ begin
             Poly(Path, X, Y, S, [4, 12, 16, 12]);
             Poly(Path, X, Y, S, [11.5, 7.5, 16, 12, 11.5, 16.5]);
             Poly(Path, X, Y, S, [19.5, 6.5, 19.5, 17.5]);
+          end;
+        end;
+        Canvas.drawPath(Path, P);
+      end;
+    mkBack:
+      begin
+        { Material's arrow_back of 24, filled }
+        P.setColor(Accent);
+        Path := JPath.Create;
+        Poly(Path, X, Y, S, [20, 11, 7.83, 11, 13.42, 5.41, 12, 4, 4, 12, 12, 20, 13.41, 18.59, 7.83, 13, 20, 13]);
+        Canvas.drawPath(Path, P);
+      end;
+    mkPlay, mkPause, mkStop, mkRecord, mkEject, mkForward, mkRewind:
+      begin
+        { Material's media icons of 24, filled }
+        P.setColor(Accent);
+        Path := JPath.Create;
+        case Kind of
+          mkPlay: Poly(Path, X, Y, S, [8, 5, 8, 19, 19, 12]);
+          mkPause:
+            begin
+              Poly(Path, X, Y, S, [6, 5, 10, 5, 10, 19, 6, 19]);
+              Poly(Path, X, Y, S, [14, 5, 18, 5, 18, 19, 14, 19]);
+            end;
+          mkStop: Poly(Path, X, Y, S, [6, 6, 18, 6, 18, 18, 6, 18]);
+          mkRecord:
+            begin
+              Path.arcTo(X + S * 6 / 24, Y + S * 6 / 24, X + S * 18 / 24, Y + S * 18 / 24, 0, 180, True);
+              Path.arcTo(X + S * 6 / 24, Y + S * 6 / 24, X + S * 18 / 24, Y + S * 18 / 24, 180, 180, False);
+            end;
+          mkEject:
+            begin
+              Poly(Path, X, Y, S, [12, 5, 18.7, 15, 5.3, 15]);
+              Poly(Path, X, Y, S, [5, 17, 19, 17, 19, 19, 5, 19]);
+            end;
+          mkForward:
+            begin
+              Poly(Path, X, Y, S, [4, 6, 12.5, 12, 4, 18]);
+              Poly(Path, X, Y, S, [13, 6, 21.5, 12, 13, 18]);
+            end;
+        else
+          begin
+            Poly(Path, X, Y, S, [11, 6, 2.5, 12, 11, 18]);
+            Poly(Path, X, Y, S, [20, 6, 11.5, 12, 20, 18]);
           end;
         end;
         Canvas.drawPath(Path, P);
@@ -436,6 +631,16 @@ begin
         Canvas.drawBitmap(Bitmap, nil, R, P);
       end;
   end;
+end;
+
+function TMarkDrawable.getIntrinsicWidth: Integer;
+begin
+  if Size > 0 then Result := Size else Result := -1;
+end;
+
+function TMarkDrawable.getIntrinsicHeight: Integer;
+begin
+  if Size > 0 then Result := Size else Result := -1;
 end;
 
 procedure TMarkDrawable.setAlpha(Alpha: Integer);
@@ -549,6 +754,255 @@ begin
   UpdateBounds;
 end;
 
+const
+  AlignGravity: array[TAlignment] of Integer = (3, 5, 1);      // Gravity.LEFT, RIGHT, CENTER_HORIZONTAL
+  LayoutGravity: array[TTextLayout] of Integer = (48, 16, 80); // Gravity.TOP, CENTER_VERTICAL, BOTTOM
+
+procedure TLabel.SetAlignment(Value: TAlignment);
+begin
+  FAlignment := Value;
+  FGravity := AlignGravity[FAlignment] or LayoutGravity[FLayout];
+  UpdateView;
+end;
+
+procedure TLabel.SetLayout(Value: TTextLayout);
+begin
+  FLayout := Value;
+  FGravity := AlignGravity[FAlignment] or LayoutGravity[FLayout];
+  UpdateView;
+end;
+
+{ ---- TStaticText ---- }
+
+procedure TStaticText.SetBorderStyle(Value: TStaticBorderStyle);
+begin
+  FBorderStyle := Value;
+  UpdateView;
+end;
+
+{ the frame Windows draws inside the bounds - single 1 px, sunken 2 px -, the text inside it }
+procedure TStaticText.UpdateView;
+var
+  B: Integer;
+begin
+  inherited UpdateView;
+  if View = nil then Exit;
+  case FBorderStyle of
+    sbsSingle: B := 1;
+    sbsSunken: B := 2;
+  else
+    B := 0;
+  end;
+  if B > 0 then
+  begin
+    View.setBackground(RoundBox(Self, ColorToArgb(Color), ThemeColor(trOutline), 1, 0));
+    View.setPadding(Px(B), Px(B), Px(B), Px(B));
+  end
+  else
+    View.setPadding(0, 0, 0, 0);
+end;
+
+{ ---- TScrollBar ---- }
+
+constructor TScrollBar.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Width := 121;
+  Height := 17;
+  FMax := 100;
+  FSmallChange := 1;
+  FLargeChange := 1;
+end;
+
+procedure TScrollBar.SetKind(Value: TScrollBarKind);
+begin
+  FKind := Value;
+  Changed;
+end;
+
+procedure TScrollBar.SetMin(Value: Integer);
+begin
+  SetParams(FPosition, Value, FMax);
+end;
+
+procedure TScrollBar.SetMax(Value: Integer);
+begin
+  SetParams(FPosition, FMin, Value);
+end;
+
+procedure TScrollBar.SetPosition(Value: Integer);
+begin
+  SetParams(Value, FMin, FMax);
+end;
+
+procedure TScrollBar.SetPageSize(Value: Integer);
+begin
+  FPageSize := Value;
+  SetParams(FPosition, FMin, FMax);
+end;
+
+{ as the VCL's: the position kept between Min and the highest a page leaves; OnChange when it moves }
+procedure TScrollBar.SetParams(APosition, AMin, AMax: Integer);
+var
+  Old: Integer;
+begin
+  FMin := AMin;
+  FMax := AMax;
+  Old := FPosition;
+  FPosition := APosition;
+  if FPosition > Highest then FPosition := Highest;
+  if FPosition < FMin then FPosition := FMin;
+  Changed;
+  if FPosition <> Old then Change;
+end;
+
+function TScrollBar.Highest: Integer;
+begin
+  if FPageSize > 0 then Result := FMax - FPageSize + 1 else Result := FMax;
+  if Result < FMin then Result := FMin;
+end;
+
+procedure TScrollBar.Change;
+begin
+  if Assigned(FOnChange) then FOnChange(Self);
+end;
+
+function TScrollBar.ArrowSize: Integer;
+begin
+  if FKind = sbHorizontal then Result := Height else Result := Width;
+  if FKind = sbHorizontal then
+  begin
+    if 2 * Result > Width then Result := Width div 2;
+  end
+  else if 2 * Result > Height then Result := Height div 2;
+end;
+
+procedure TScrollBar.Track(var Start, Len: Integer);
+begin
+  Start := ArrowSize;
+  if FKind = sbHorizontal then Len := Width - 2 * Start else Len := Height - 2 * Start;
+  if Len < 0 then Len := 0;
+end;
+
+{ Windows' thumb: as long as the page is of the range (as long as an arrow without a page, 8 px at least) }
+procedure TScrollBar.Thumb(var Start, Len: Integer);
+var
+  TS, TL, Range: Integer;
+begin
+  Track(TS, TL);
+  Range := FMax - FMin + 1;
+  if FPageSize > 0 then Len := MulDiv(TL, FPageSize, Range) else Len := ArrowSize;
+  if Len < 8 then Len := 8;
+  if Len > TL then Len := TL;
+  if Highest > FMin then Start := TS + MulDiv(TL - Len, FPosition - FMin, Highest - FMin) else Start := TS;
+end;
+
+procedure TScrollBar.Paint;
+var
+  A, TS, TL, S, L, W, H, M: Integer;
+  Fore: TColor;
+begin
+  W := Width;
+  H := Height;
+  A := ArrowSize;
+  Track(TS, TL);
+  Thumb(S, L);
+  if Enabled then Fore := ArgbToColor(ThemeColor(trOnSurfaceVariant))
+  else Fore := ArgbToColor(Faded(ThemeColor(trOnSurface), 38));
+  Canvas.Pen.Style := psClear;
+  { the track: the secondary container's, round at its ends }
+  Canvas.Brush.Color := ArgbToColor(ThemeColor(trSecondaryContainer));
+  if FKind = sbHorizontal then Canvas.RoundRect(TS, 0, TS + TL, H, H, H)
+  else Canvas.RoundRect(0, TS, W, TS + TL, W, W);
+  { the thumb: the primary colour, inset 2 px }
+  if Enabled then Canvas.Brush.Color := ArgbToColor(ThemeColor(trPrimary))
+  else Canvas.Brush.Color := ArgbToColor(ThemeColor(trOutlineVariant));
+  if FKind = sbHorizontal then Canvas.RoundRect(S + 2, 2, S + L - 2, H - 2, H - 4, H - 4)
+  else Canvas.RoundRect(2, S + 2, W - 2, S + L - 2, W - 4, W - 4);
+  { the arrows: Material's triangles in the ends' squares }
+  Canvas.Brush.Color := Fore;
+  M := A div 4;
+  if FKind = sbHorizontal then
+  begin
+    Canvas.Polygon([Point(M + A div 8, H div 2), Point(A - M, H div 2 - M), Point(A - M, H div 2 + M)]);
+    Canvas.Polygon([Point(W - M - A div 8, H div 2), Point(W - A + M, H div 2 - M), Point(W - A + M, H div 2 + M)]);
+  end
+  else
+  begin
+    Canvas.Polygon([Point(W div 2, M + A div 8), Point(W div 2 - M, A - M), Point(W div 2 + M, A - M)]);
+    Canvas.Polygon([Point(W div 2, H - M - A div 8), Point(W div 2 - M, H - A + M), Point(W div 2 + M, H - A + M)]);
+  end;
+end;
+
+function TScrollBar.WantsTouches: Boolean;
+begin
+  Result := True;
+end;
+
+{ ScrollPos to OnScroll with Code, then the position it leaves }
+procedure TScrollBar.DoScroll(Code: TScrollCode; Pos: Integer);
+var
+  P: Integer;
+begin
+  P := Pos;
+  if P > Highest then P := Highest;
+  if P < FMin then P := FMin;
+  if Assigned(FOnScroll) then FOnScroll(Self, Code, P);
+  SetPosition(P);
+end;
+
+procedure TScrollBar.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  At, Len, A, S, L: Integer;
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  if not Enabled then Exit;
+  if FKind = sbHorizontal then
+  begin
+    At := X;
+    Len := Width;
+  end
+  else
+  begin
+    At := Y;
+    Len := Height;
+  end;
+  A := ArrowSize;
+  Thumb(S, L);
+  if At < A then DoScroll(scLineUp, FPosition - FSmallChange)
+  else if At >= Len - A then DoScroll(scLineDown, FPosition + FSmallChange)
+  else if At < S then DoScroll(scPageUp, FPosition - FLargeChange)
+  else if At >= S + L then DoScroll(scPageDown, FPosition + FLargeChange)
+  else
+  begin
+    FDragging := True;
+    FDragFrom := At;
+    FDragPos := FPosition;
+  end;
+end;
+
+procedure TScrollBar.MouseMove(Shift: TShiftState; X, Y: Integer);
+var
+  At, TS, TL, S, L: Integer;
+begin
+  inherited MouseMove(Shift, X, Y);
+  if not FDragging then Exit;
+  if FKind = sbHorizontal then At := X else At := Y;
+  Track(TS, TL);
+  Thumb(S, L);
+  if TL - L > 0 then DoScroll(scTrack, FDragPos + MulDiv(At - FDragFrom, Highest - FMin, TL - L));
+end;
+
+procedure TScrollBar.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseUp(Button, Shift, X, Y);
+  if FDragging then
+  begin
+    FDragging := False;
+    DoScroll(scPosition, FPosition);
+  end;
+  if Enabled then DoScroll(scEndScroll, FPosition);
+end;
 constructor TButton.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
@@ -587,15 +1041,21 @@ var
 begin
   B := JButton.Create(Ctx);
   B.setAllCaps(False);
-  CompactView(B);
+  if not DeviceLook then CompactView(B);
   Result := B;
+end;
+
+function TButton.DeviceHeight: Integer;
+begin
+  Result := NaturalHeight;
 end;
 
 { Material's filled button: the primary colour, its corners fully round, the text in the colour on it }
 procedure TButton.UpdateView;
 begin
   inherited UpdateView;
-  if View = nil then Exit;
+  { the device's look: its own button, as its theme draws it }
+  if (View = nil) or DeviceLook then Exit;
   if Enabled then
   begin
     View.setBackground(Pressable(RoundBox(Self, ThemeColor(trPrimary), 0, 0, Height / 2),
@@ -615,6 +1075,8 @@ constructor TCustomEdit.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FGravity := GRAVITY_LEFT_CENTER;
+  FHideSelection := True;
+  FBorderStyle := bsSingle;
   Color := clWindow;
   Width := 121;
   Height := 21;
@@ -654,12 +1116,17 @@ var
 begin
   E := JEditText.Create(Ctx);
   E.setSingleLine(SingleLine);
-  CompactView(E);
-  if SingleLine then E.setPadding(Px(3), Px(2), Px(3), Px(2)) else E.setPadding(Px(3), Px(3), Px(3), Px(2));
+  { the device's look keeps the field's own padding and minimum height }
+  if not DeviceLook then
+  begin
+    CompactView(E);
+    if SingleLine then E.setPadding(Px(3), Px(2), Px(3), Px(2)) else E.setPadding(Px(3), Px(3), Px(3), Px(2));
+  end;
   SetLength(Filters, 1);
   Filters[0] := Self;
   E.setFilters(Filters);
   E.addTextChangedListener(Self);
+  E.setOnFocusChangeListener(Self);
   Result := E;
 end;
 
@@ -671,7 +1138,24 @@ begin
   finally
     FQuiet := False;
   end;
-  if View <> nil then View.setBackground(FieldFrame(Self, ColorToArgb(Color)));
+  if View = nil then Exit;
+  if FBorderStyle = bsNone then
+  begin
+    View.setBackground(nil);
+    View.setPadding(0, 0, 0, 0);
+  end
+  else if not DeviceLook then View.setBackground(FieldFrame(Self, ColorToArgb(Color)));
+end;
+
+procedure TCustomEdit.SetBorderStyle(Value: TBorderStyle);
+begin
+  FBorderStyle := Value;
+  UpdateView;
+end;
+
+function TCustomEdit.DeviceHeight: Integer;
+begin
+  Result := NaturalHeight;
 end;
 
 function TCustomEdit.TakesText: Boolean;
@@ -685,7 +1169,7 @@ var
   S, E, T: Integer;
   Typed: string;
 begin
-  if View = nil then Exit;
+  if (View = nil) or FReadOnly then Exit;
   TV := JTextView(View);
   S := TV.getSelectionStart;
   E := TV.getSelectionEnd;
@@ -722,6 +1206,114 @@ begin
   end;
 end;
 
+function TCustomEdit.GetSelStart: Integer;
+begin
+  if View = nil then Result := 0 else Result := JTextView(View).getSelectionStart;
+  if Result < 0 then Result := 0;
+end;
+
+procedure TCustomEdit.SetSelStart(Value: Integer);
+begin
+  if View <> nil then JEditText(View).setSelection(Value);
+  MarkSelection;
+end;
+
+function TCustomEdit.GetSelLength: Integer;
+begin
+  if View = nil then Result := 0
+  else Result := Abs(JTextView(View).getSelectionEnd - JTextView(View).getSelectionStart);
+end;
+
+procedure TCustomEdit.SetSelLength(Value: Integer);
+begin
+  if View <> nil then JEditText(View).setSelection(GetSelStart, GetSelStart + Value);
+  MarkSelection;
+end;
+
+function TCustomEdit.GetSelText: string;
+begin
+  Result := Copy(GetText, GetSelStart + 1, GetSelLength);
+end;
+
+{ the selection replaced by Value, as typed text is (OnChange) - not refused by the keys' events }
+procedure TCustomEdit.SetSelText(const Value: string);
+var
+  S: Integer;
+begin
+  if View = nil then Exit;
+  S := GetSelStart;
+  FQuiet := True;
+  try
+    JEditable(JTextView(View).getText).replace(S, S + GetSelLength, Value);
+  finally
+    FQuiet := False;
+  end;
+  JEditText(View).setSelection(S + Length(Value));
+  MarkSelection;
+end;
+
+procedure TCustomEdit.SelectAll;
+begin
+  if View <> nil then JEditText(View).selectAll;
+  MarkSelection;
+end;
+
+procedure TCustomEdit.SetHideSelection(Value: Boolean);
+begin
+  FHideSelection := Value;
+  MarkSelection;
+end;
+
+procedure TCustomEdit.MarkSelection;
+var
+  T: JEditable;
+begin
+  if View = nil then Exit;
+  T := JEditable(JTextView(View).getText);
+  if FSelMark <> nil then T.removeSpan(FSelMark);
+  FSelMark := nil;
+  if FHideSelection or View.isFocused or (GetSelLength = 0) then Exit;
+  FSelMark := JBackgroundColorSpan.Create(JTextView(View).getHighlightColor);
+  { Spanned.SPAN_EXCLUSIVE_EXCLUSIVE }
+  T.setSpan(FSelMark, GetSelStart, GetSelStart + GetSelLength, 33);
+end;
+
+procedure TCustomEdit.onFocusChange(V: JView; HasFocus: Boolean);
+begin
+  MarkSelection;
+  if HasFocus then
+  begin
+    if Assigned(FOnEnter) then FOnEnter(Self);
+  end
+  else if Assigned(FOnExit) then FOnExit(Self);
+end;
+
+procedure TCustomEdit.ClearSelection;
+begin
+  SetSelText('');
+end;
+
+procedure TCustomEdit.Clear;
+begin
+  SetText('');
+end;
+
+procedure TCustomEdit.CopyToClipboard;
+begin
+  Clipboard.AsText := GetSelText;
+end;
+
+procedure TCustomEdit.CutToClipboard;
+begin
+  CopyToClipboard;
+  ClearSelection;
+end;
+
+procedure TCustomEdit.PasteFromClipboard;
+begin
+  SetSelText(Clipboard.AsText);
+end;
+
 procedure TCustomEdit.beforeTextChanged(S: JCharSequence; Start, Count, After: Integer);
 begin
 end;
@@ -755,6 +1347,12 @@ begin
   if FQuiet then Exit;
   New := Source.subSequence(Start, Stop).toString;
   Old := Dest.subSequence(DStart, DEnd).toString;
+  { a read-only edit keeps what it had }
+  if FReadOnly then
+  begin
+    Result := Old;
+    Exit;
+  end;
   P := 0;
   while (P < Length(Old)) and (P < Length(New)) and (Old[P + 1] = New[P + 1]) do Inc(P);
   Kept := Copy(New, 1, P);
@@ -765,6 +1363,12 @@ begin
     if Ch >= ' ' then DoKeyPress(Ch);
     if Ch <> New[I] then Changed := True;
     if Ch <> #0 then Kept := Kept + Ch;
+  end;
+  { no more than MaxLength characters in all }
+  if (FMaxLength > 0) and (Length(Dest.toString) - (DEnd - DStart) + Length(Kept) > FMaxLength) then
+  begin
+    Kept := Copy(Kept, 1, FMaxLength - (Length(Dest.toString) - (DEnd - DStart)));
+    Changed := True;
   end;
   if Changed then Result := Kept;
 end;
@@ -811,6 +1415,12 @@ begin
   Result := EditView(Ctx, False);
 end;
 
+function TMemo.DeviceHeight: Integer;
+begin
+  Result := 0;
+  if View <> nil then Result := FormPixels(View.getMinimumHeight);
+end;
+
 { the lines as far apart as Windows sets them }
 procedure TMemo.UpdateView;
 var
@@ -836,13 +1446,20 @@ end;
 { B with Android's own mark taken off and Material's put at its left (UpdateView) }
 function TButtonControl.MarkView(B: JCompoundButton; Kind: TMarkKind): JView;
 begin
+  B.setOnCheckedChangeListener(Self);
+  Result := B;
+  { the device's look: Android's own mark, no FMark }
+  if DeviceLook then Exit;
   CompactView(B);
   B.setButtonDrawable(nil);
   B.setBackground(nil);
   FMark := TMarkDrawable.Create;
   FMark.Kind := Kind;
-  B.setOnCheckedChangeListener(Self);
-  Result := B;
+end;
+
+function TButtonControl.DeviceHeight: Integer;
+begin
+  Result := NaturalHeight;
 end;
 
 { the mark MarkSize square at the left, centred on the height, the text MarkGap after it, in the state's colours. The
@@ -895,9 +1512,38 @@ end;
 procedure TButtonControl.onCheckedChanged(B: JCompoundButton; Checked: Boolean);
 begin
   FChecked := Checked;
-  if FMark = nil then Exit;
-  FMark.Checked := Checked;
-  FMark.invalidateSelf;
+  if FMark <> nil then
+  begin
+    FMark.Checked := Checked;
+    FMark.invalidateSelf;
+  end;
+  Toggled;
+end;
+
+procedure TButtonControl.Toggled;
+begin
+end;
+
+function TButtonControl.GetActionLinkClass: TActionLinkClass;
+begin
+  Result := TButtonActionLink;
+end;
+
+procedure TButtonControl.ActionChange(Sender: TObject; CheckDefaults: Boolean);
+begin
+  inherited ActionChange(Sender, CheckDefaults);
+  if Sender is TCustomAction then
+    if not CheckDefaults or not Checked then Checked := TCustomAction(Sender).Checked;
+end;
+
+function TButtonActionLink.IsCheckedLinked: Boolean;
+begin
+  Result := inherited IsCheckedLinked and (TButtonControl(FClient).Checked = (Action as TCustomAction).Checked);
+end;
+
+procedure TButtonActionLink.SetChecked(Value: Boolean);
+begin
+  if IsCheckedLinked then TButtonControl(FClient).Checked := Value;
 end;
 
 function TButtonControl.GetChecked: Boolean;
@@ -1097,12 +1743,18 @@ begin
   Shown.setIncludeFontPadding(False);
   Shown.setGravity(GRAVITY_LEFT_CENTER);
   F.addView(Shown);
+  Result := F;
+  { the device's look: its drop-down field - a spinner's background, its arrow and padding with it -, no Arrow }
+  if DeviceLook then
+  begin
+    F.setBackground(JSpinner.Create(Ctx).getBackground);
+    Exit;
+  end;
   Arrow := JView.Create(Ctx);
   Mark := TMarkDrawable.Create;
   Mark.Kind := mkArrow;
   Arrow.setBackground(Mark);
   F.addView(Arrow);
-  Result := F;
 end;
 
 procedure TArrowField.Show(Control: TControl; const Text: string);
@@ -1110,6 +1762,14 @@ var
   W, H, A: Integer;
 begin
   if Shown = nil then Exit;
+  if Arrow = nil then
+  begin
+    { the device's look: the text inside the background's padding }
+    Shown.setText(Text);
+    Control.ApplyFont(Shown);
+    Shown.setLayoutParams(LayoutAt(0, 0, -1, -1));
+    Exit;
+  end;
   Control.View.setBackground(Pressable(FieldFrame(Control, ColorToArgb(Control.Color)), Faded(ThemeColor(trOnSurface), 12)));
   W := Round(Control.Width * Control.Scale);
   H := Round(Control.Height * Control.Scale);
@@ -1128,6 +1788,11 @@ function TComboBox.CreateView(Ctx: JContext): JView;
 begin
   FField := TArrowField.Create;
   Result := FField.Make(Ctx);
+end;
+
+function TComboBox.DeviceHeight: Integer;
+begin
+  Result := NaturalHeight;
 end;
 
 { a tap opens the list }

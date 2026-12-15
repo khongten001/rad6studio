@@ -28,11 +28,12 @@ class TNetSocket
   int FCount;
   bool FEnded;
   int FError;
-  String FHost, FBoundIP;
+  String FHost, FBoundIP, FErrorText;
   int FPort, FBoundPort, FTimeout, FResult;
   void Attach(JSocket S);
   void Append(const TBytes &B, int Count);
   void DoConnect();
+  void DoStartTls();
   void DoFill();
   void Fail(JObject E);
   public:
@@ -40,6 +41,7 @@ class TNetSocket
   TNetSocket(JSocket S);
   virtual ~TNetSocket();
   int Connect(const String &Host, int Port, int Timeout, const String &BoundIP, int BoundPort);
+  int StartTls(const String &Host);
   int Fill(int Timeout);
   int Poll();
   int Send(const TBytes &B, int Off, int Count);
@@ -57,6 +59,7 @@ class TNetSocket
   __property int Count;
   __property bool Ended;
   __property int Error;
+  __property String ErrorText;
 };
 
 class TNetListener
@@ -96,6 +99,38 @@ class TNetDatagram
   bool Active();
   int LocalPort();
   __property int Error;
+};
+
+class TNetHttp
+{
+  public:
+  private:
+  JHttpURLConnection FConn;
+  JInputStream FIn;
+  String FMethod, FURL, FStatus, FErrorText;
+  TStrings FHeaders;
+  TBytes FBody, FChunk;
+  bool FHasBody;
+  int FCode, FError, FChunkLen;
+  TStringList FResponseHeaders;
+  void DoExecute();
+  void DoRead();
+  void Fail(JThrowable E);
+  public:
+  int ConnectTimeout;
+  int ReadTimeout;
+  String ProxyHost;
+  int ProxyPort;
+  TNetHttp();
+  virtual ~TNetHttp();
+  int Execute(const String &Method, const String &URL, TStrings Headers, const TBytes &Body, bool HasBody);
+  int Read(TBytes &Data);
+  void Close();
+  __property int Code;
+  __property String Status;
+  __property TStringList ResponseHeaders;
+  __property int Error;
+  __property String ErrorText;
 };
 
 void NetLocalAddresses(TStrings Into);

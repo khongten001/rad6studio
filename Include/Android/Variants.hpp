@@ -12,6 +12,7 @@ bool VarIsFloat(const Variant &V);
 bool VarIsStr(const Variant &V);
 String VarToStr(const Variant &V);
 String VarToStrDef(const Variant &V, const String &ADefault);
+String VarToWideStr(const Variant &V);
 Variant VarAsType(const Variant &V, TVarType AVarType);
 void VarClear(Variant &V);
 Variant Null();

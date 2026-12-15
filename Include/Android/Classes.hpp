@@ -12,6 +12,7 @@ const fmShareExclusive = 0x0010;
 const fmShareDenyWrite = 0x0020;
 const fmShareDenyNone = 0x0040;
 typedef void (__closure *)() TNotifyEvent;
+typedef void (__closure *)() TGetStrProc;
 typedef int TShiftState;
 enum TDuplicates { dupIgnore, dupAccept, dupError };
 
@@ -63,6 +64,57 @@ class TComponent : public TPersistent
 };
 
 typedef TComponent * TComponentClass;
+typedef Low TShortCut;
+typedef int THelpContext;
+enum THelpType { htKeyword, htContext };
+
+class TBasicAction;
+class TBasicActionLink : public TObject
+{
+  public:
+  private:
+  TNotifyEvent FOnChange;
+  protected:
+  TBasicAction FAction;
+  virtual void AssignClient(TObject AClient);
+  virtual void Change();
+  virtual void SetAction(TBasicAction Value);
+  public:
+  virtual TBasicActionLink(TObject AClient);
+  virtual ~TBasicActionLink();
+  virtual bool Execute(TComponent AComponent);
+  virtual bool Update();
+  __property TBasicAction Action;
+  __property TNotifyEvent OnChange;
+};
+
+typedef TBasicActionLink * TBasicActionLinkClass;
+class TBasicAction : public TComponent
+{
+  public:
+  private:
+  TNotifyEvent FOnExecute, FOnUpdate, FOnChange;
+  TComponent FActionComponent;
+  protected:
+  TList FClients;
+  virtual void Change();
+  virtual void SetOnExecute(TNotifyEvent Value);
+  public:
+  virtual TBasicAction(TComponent AOwner);
+  virtual ~TBasicAction();
+  virtual bool HandlesTarget(TObject Target);
+  virtual void UpdateTarget(TObject Target);
+  virtual void ExecuteTarget(TObject Target);
+  virtual bool Execute();
+  virtual bool Update();
+  void RegisterChanges(TBasicActionLink Value);
+  void UnRegisterChanges(TBasicActionLink Value);
+  __property TComponent ActionComponent;
+  __property TNotifyEvent OnExecute;
+  __property TNotifyEvent OnUpdate;
+};
+
+typedef TBasicAction * TBasicActionClass;
 class TList : public TObject
 {
   public:
@@ -127,8 +179,8 @@ class TCollection : public TPersistent
   TList FItems;
   int FUpdateCount, FNextID;
   int GetCount();
-  TCollectionItem GetItem(int Index);
   protected:
+  TCollectionItem GetItem(int Index);
   virtual void Update(TCollectionItem Item);
   void Changed();
   public:

@@ -34,6 +34,27 @@ type
   { the sections of Tools | Options, and Project | Options }
   TOptionsSection = (osEnvironment, osEditor, osDebugger, osFormatter, osProject);
 
+  { the Options dialog's tree of pages, the same for Tools | Options and Project | Options. A container - a section's
+    node, or a group's that a page's caption 'Group\Page' asks for - holds no page: chosen, it opens and shows its first
+    page; a group is closed until it is chosen or opened. A page's node holds its sheet. The top nodes show their buttons only when one of
+    them is a container. Owned by the tree }
+  TOptionsTree = class(TComponent)
+  private
+    FTree: TTreeView;
+  public
+    constructor CreateFor(Tree: TTreeView);
+    { a container under Parent (nil: at the top); Later: its pages come when it is first opened }
+    function AddContainer(Parent: TTreeNode; const Text: string; Later: Boolean): TTreeNode;
+    { Sheet's node under Parent - under its group's when its caption names one -, its text the page's own name }
+    procedure AddPage(Parent: TTreeNode; Sheet: TTabSheet);
+    { a page's node (nil: not in the tree) }
+    function NodeOf(Sheet: TTabSheet): TTreeNode;
+    { the page Node shows: its own, a container's first one (nil: none there yet) }
+    function SheetOf(Node: TTreeNode): TTabSheet;
+    function IsContainer(Node: TTreeNode): Boolean;
+    procedure ShowButtons;
+  end;
+
   TOptionsDlg = class(TForm, ISdHelpKey)
     pnlTree: TPanel;
     PageTree: TTreeView;
@@ -54,6 +75,7 @@ type
   private
     FFrames: array[TOptionsSection] of TCustomFrame;   // nil: the section is not made yet
     FRoots: array[TOptionsSection] of TTreeNode;      // nil: its pages are the tree's top nodes
+    FPages: TOptionsTree;
     FShown: TOptionsSection;
     FAnyShown: Boolean;
     FReady: Boolean;
@@ -173,6 +195,96 @@ begin
   Result := F.FindComponent('PageControl') as TPageControl;
 end;
 
+{ a page's caption 'Group\Page' puts it under a node Group of its section (GroupOf), the page's own name after the last \
+  (PageOf); its title shows both (PageTitle) }
+function GroupOf(const Caption: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := Length(Caption) downto 1 do
+    if Caption[I] = '\' then
+    begin
+      Result := Copy(Caption, 1, I - 1);
+      Exit;
+    end;
+end;
+
+function PageOf(const Caption: string): string;
+var
+  G: string;
+begin
+  G := GroupOf(Caption);
+  if G = '' then Result := Caption else Result := Copy(Caption, Length(G) + 2, MaxInt);
+end;
+
+function PageTitle(const Caption: string): string;
+begin
+  Result := UIPathText(GroupOf(StripHotkey(Caption)), PageOf(StripHotkey(Caption)));
+end;
+
+{ ---- TOptionsTree ---- }
+
+constructor TOptionsTree.CreateFor(Tree: TTreeView);
+begin
+  inherited Create(Tree);
+  FTree := Tree;
+end;
+
+function TOptionsTree.AddContainer(Parent: TTreeNode; const Text: string; Later: Boolean): TTreeNode;
+begin
+  Result := FTree.Items.AddChild(Parent, Text);
+  Result.HasChildren := Later;
+end;
+
+procedure TOptionsTree.AddPage(Parent: TTreeNode; Sheet: TTabSheet);
+var
+  G: string;
+  Under: TTreeNode;
+begin
+  G := GroupOf(StripHotkey(Sheet.Caption));
+  Under := Parent;
+  if G <> '' then
+  begin
+    if Parent = nil then Under := FTree.Items.GetFirstNode else Under := Parent.getFirstChild;
+    while (Under <> nil) and not (IsContainer(Under) and (Under.Text = G)) do Under := Under.getNextSibling;
+    if Under = nil then Under := AddContainer(Parent, G, False);
+  end;
+  FTree.Items.AddChildObject(Under, PageOf(StripHotkey(Sheet.Caption)), Sheet);
+end;
+
+function TOptionsTree.NodeOf(Sheet: TTabSheet): TTreeNode;
+begin
+  Result := FTree.Items.GetFirstNode;
+  while (Result <> nil) and ((Sheet = nil) or (Result.Data <> Sheet)) do Result := Result.GetNext;
+end;
+
+function TOptionsTree.SheetOf(Node: TTreeNode): TTabSheet;
+begin
+  while (Node <> nil) and IsContainer(Node) do Node := Node.getFirstChild;
+  if Node = nil then Result := nil else Result := TTabSheet(Node.Data);
+end;
+
+function TOptionsTree.IsContainer(Node: TTreeNode): Boolean;
+begin
+  Result := Node.Data = nil;
+end;
+
+procedure TOptionsTree.ShowButtons;
+var
+  N: TTreeNode;
+  Any: Boolean;
+begin
+  Any := False;
+  N := FTree.Items.GetFirstNode;
+  while N <> nil do
+  begin
+    if N.HasChildren then Any := True;
+    N := N.getNextSibling;
+  end;
+  FTree.ShowRoot := Any;
+end;
+
 { The frame's form resource as text: its PageControl's tab sheets are the objects one level below
   it, each sheet's Caption a line one level below the sheet (Delphi's form text indents a level by
   two spaces). TTabSheet does not store PageIndex: the sheets come in the pages' order. The controls
@@ -224,7 +336,7 @@ var
 
   procedure AddSheet;
   begin
-    if InSheet and (Names <> nil) then Names.Add(StripHotkey(Caption));
+    if InSheet and (Names <> nil) then Names.Add(PageTitle(Caption));
     InSheet := False;
   end;
 
@@ -494,12 +606,10 @@ begin
   D := TOptionsDlg.Create(AOwner);
   try
     for S := osEnvironment to osFormatter do
-    begin
-      D.FRoots[S] := D.PageTree.Items.AddChild(nil, SectionCaptions[S]);
-      D.FRoots[S].HasChildren := True;
-    end;
+      D.FRoots[S] := D.FPages.AddContainer(nil, SectionCaptions[S], True);
     D.FReady := True;
     D.Choose(Section, Page);
+    D.FPages.ShowButtons;
     Result := D.ShowModal = mrOK;
     if Result then D.SaveSections;
   finally
@@ -526,9 +636,9 @@ begin
   try
     D.FProject := Project;
     D.FDprSource := DprSource;
-    D.PageTree.ShowRoot := False;
     D.FReady := True;
     D.Choose(osProject, Page);
+    D.FPages.ShowButtons;
     D.Caption := TProjOptionsFrame(D.FFrames[osProject]).Title;
     Result := D.ShowModal = mrOK;
     if Result then
@@ -545,6 +655,7 @@ end;
 procedure TOptionsDlg.FormCreate(Sender: TObject);
 begin
   UIPrepareForm(Self);
+  FPages := TOptionsTree.CreateFor(PageTree);
   { the title's two parts at 5/3 of the UI font, which UIPrepareForm gives every label }
   lblSection.Font.Height := MulDiv(Font.Height, 5, 3);
   lblPage.Font.Height := lblSection.Font.Height;
@@ -570,7 +681,7 @@ begin
       program (TProjOptionsFrame.PageShown) }
     for I := 0 to P.PageCount - 1 do
       if (S <> osProject) or TProjOptionsFrame(Result).PageShown(P.Pages[I], FProject) then
-        PageTree.Items.AddChildObject(FRoots[S], StripHotkey(P.Pages[I].Caption), P.Pages[I]);
+        FPages.AddPage(FRoots[S], P.Pages[I]);
     case S of
       osEnvironment: TEnvOptionsFrame(Result).LoadOptions;
       osEditor: TEditorOptionsFrame(Result).LoadOptions;
@@ -610,7 +721,7 @@ begin
     PagesOf(FFrames[S]).ActivePage := Sheet;
     { the title above the page, one line: its section in grey, then the page }
     lblSection.Caption := TrimRight(UIPathText(SectionCaptions[S], ''));
-    lblPage.Caption := StripHotkey(Sheet.Caption);
+    lblPage.Caption := PageTitle(Sheet.Caption);
     lblPage.Left := lblSection.Left + lblSection.Width + lblSection.Canvas.TextWidth(' ');
     if Other then
     begin
@@ -635,56 +746,52 @@ begin
   if P <> nil then Result := FFrames[FShown].ClassName + '.' + P.Name;
 end;
 
-{ the section of a node: a section's node, or a page's (Data: its sheet, owned by the frame) }
+{ the section of a node: a section's node, or the frame that owns the page it shows }
 function TOptionsDlg.NodeSection(Node: TTreeNode): TOptionsSection;
 var
   S: TOptionsSection;
+  Sheet: TTabSheet;
 begin
   Result := FShown;
+  Sheet := FPages.SheetOf(Node);
   for S := Low(S) to High(S) do
-    if (Node = FRoots[S]) or ((Node.Data <> nil) and (FFrames[S] <> nil) and
-      (TTabSheet(Node.Data).Owner = FFrames[S])) then Result := S;
+    if (Node = FRoots[S]) or ((Sheet <> nil) and (FFrames[S] <> nil) and (Sheet.Owner = FFrames[S])) then Result := S;
 end;
 
-{ a page's node shows it; a section's node opens and shows its first page }
+{ a page's node shows it; a container - a section's, a group's - opens and shows its first page }
 procedure TOptionsDlg.PageTreeChange(Sender: TObject; Node: TTreeNode);
 var
   S: TOptionsSection;
+  Sheet: TTabSheet;
 begin
   if not FReady or (Node = nil) then Exit;
   S := NodeSection(Node);
   Section(S);
-  if Node.Data = nil then
-  begin
-    Node.Expand(False);
-    Node := Node.getFirstChild;
-  end;
-  if (Node <> nil) and (Node.Data <> nil) then ShowPage(S, TTabSheet(Node.Data));
+  if FPages.IsContainer(Node) then Node.Expand(False);
+  Sheet := FPages.SheetOf(Node);
+  if Sheet <> nil then ShowPage(S, Sheet);
 end;
 
 { a section opened in the tree is made: its pages are its nodes }
 procedure TOptionsDlg.PageTreeExpanding(Sender: TObject; Node: TTreeNode; var AllowExpansion: Boolean);
 begin
-  if FReady and (Node.Data = nil) then Section(NodeSection(Node));
+  if FReady and FPages.IsContainer(Node) then Section(NodeSection(Node));
 end;
 
 procedure TOptionsDlg.Choose(S: TOptionsSection; Page: Integer);
 var
   P: TPageControl;
   N: TTreeNode;
-  Sheet: TTabSheet;
 begin
   P := PagesOf(Section(S));
   if (Page < 0) or (Page >= P.PageCount) then Page := 0;
-  Sheet := P.Pages[Page];
-  if FRoots[S] <> nil then N := FRoots[S].getFirstChild else N := PageTree.Items.GetFirstNode;
-  while (N <> nil) and (N.Data <> Sheet) do N := N.getNextSibling;
+  N := FPages.NodeOf(P.Pages[Page]);
   { a page not shown (the default options have no Forms page): the section's first page }
-  if N = nil then
-    if FRoots[S] <> nil then N := FRoots[S].getFirstChild else N := PageTree.Items.GetFirstNode;
+  if N = nil then N := FPages.NodeOf(FPages.SheetOf(FRoots[S]));
+  if N = nil then N := FPages.NodeOf(FPages.SheetOf(PageTree.Items.GetFirstNode));
   if FRoots[S] <> nil then FRoots[S].Expand(False);
   PageTree.Selected := N;
-  ShowPage(S, TTabSheet(N.Data));
+  ShowPage(S, FPages.SheetOf(N));
   FocusSetting(S);
 end;
 

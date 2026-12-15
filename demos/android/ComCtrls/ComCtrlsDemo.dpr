@@ -1,16 +1,16 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
 
 program ComCtrlsDemo;
 
-{ An Android program made with D6 Studio: the common controls of ComCtrls (README.md). Its target platform, Android, is
+{ An Android program made with RAD Studio: the common controls of ComCtrls (README.md). Its target platform, Android, is
   in ComCtrlsDemo.dof. }
 
 uses

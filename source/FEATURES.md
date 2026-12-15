@@ -83,6 +83,8 @@ modernized RTL/VCL in full is in [MODERNIZATION.md](MODERNIZATION.md).
 - **Back where you left off.** D6 Studio opens the project that was open when it closed (or the
   files named on its command line), and no new Project1 is made. Its start-up screen shows what it
   is loading.
+- **A Reopen list that stays clean.** _File ▸ Reopen_ takes an entry off the list when its file is gone or cannot
+  be read, and _Clear Recent Items_ at its end empties it, after a question.
 - **The window's place** is kept at every close and restored, on its monitor.
 - **The Components view in place of the palette.** _View ▸Components_ lists the installed
   components of one palette page, or of all, as the Component Bar expert does. Its bold header shows the page
@@ -720,22 +722,24 @@ Delphi 6 has none of them.
   64-bit compiler, a C++Builder project (bcc64 first came with XE3).
 - **Android.** _Project ▸ Options ▸ Application ▸ Target platform_ Android builds the program with D6 Studio's own
   compiler, Delphi 6 Pascal to Android's bytecode, into a signed `.apk` - no RAD Studio, Free Pascal or Android SDK;
-  _File ▸ New ▸ Other ▸ Android Application_ makes one. Its forms are designed with Delphi 6's components and run as
+  _File ▸ New ▸ Android Application_ makes one. Its forms are designed with Delphi 6's components and run as
   Android's own views - lists, combo boxes, radio groups, images, main and popup menus, timers, page controls, progress and
   track bars, status bars, report list views, speed and bitmap buttons, up-downs, date and time pickers, tree views, check
   list boxes, string and draw grids, splitters, shapes, scroll boxes, image lists, Align and Anchors among them -, each text, mark and frame where the designer draws it, in Material 3's look and the phone's own
-  colours; the palette offers only what the Android runtime has; the runtime brings `SysUtils`, `Classes`,
+  colours - or, with *Controls* The device's (*Project ▸ Options ▸ Android ▸ Appearance*), buttons, edits, check boxes, radio buttons and
+  drop-downs in the device's own look, each grown to its height and the controls below moved down; the palette offers only what the Android runtime has, and its page _Material Controls_ Material 3's own controls - switch, slider, text field, search bar, card, chips, segmented button, floating action button, progress circle, list, badges, bottom navigation, tab bar, snackbar, navigation drawer, bottom sheet, and date and time pickers -, drawn in the designer as on the device in the phone's colours or their own, an app bar component that gives a form's top app bar its own title, colours, icons and actions, and controls of your own derived from their base, which the palette offers too; an Android form shows no form positioner; the runtime brings `SysUtils`, `Classes`,
   `Math`, `StrUtils`, `DateUtils`, `IniFiles` and `Contnrs`; pointers to records and objects, `goto`, addresses (`@`,
-  `PChar` and SysUtils' `Str*` routines, `absolute`, `@` of fields, memory read as another type - `PByte(@I)^`, `absolute` over another type -), `GetMem` / `FreeMem`, `FillChar`, `Move` and `CompareMem` through Delphi 6's bytes, untyped parameters, `Windows`' routines that need no Windows, `Variant`, `object` types with `TypeOf` and `New(P, Init)`, several forms - dialog forms floating - with `ShowModal`, `MessageDlg` and `InputQuery` that wait for their answer, a canvas to draw on, touches and keys as the mouse and key events, `TThread` with `Synchronize`, `threadvar` and `SyncObjs`, `ScktComp`'s sockets and Indy's TCP and UDP clients and servers, the clipboard, `ShellExecute`, notifications, sensors, the location, the camera and photos with Android's permission prompts, text and typed files and variant records work as in Delphi 6, records in Delphi 6's layout - a data file of a Windows program reads on
-  the phone, a variant part's fields overlay one another at Delphi 6's offsets. Run installs the package on the device `adb` reaches and
+  `PChar` and SysUtils' `Str*` routines, `absolute`, `@` of fields, memory read as another type - `PByte(@I)^`, `absolute` over another type -), `GetMem` / `FreeMem`, `FillChar`, `Move` and `CompareMem` through Delphi 6's bytes, untyped parameters, `Windows`' routines that need no Windows, `Variant`, `object` types with `TypeOf` and `New(P, Init)`, several forms - dialog forms floating - with `ShowModal`, `MessageDlg` and `InputQuery` that wait for their answer, a canvas to draw on, touches and keys as the mouse and key events, `TThread` with `Synchronize`, `threadvar` and `SyncObjs`, `ScktComp`'s sockets and Indy's TCP and UDP clients and servers, Indy's `TIdHTTP` over http:// and https:// and TLS for its TCP clients - on Android's own TLS -, ADO's components on Android's SQLite with `TDataSet`'s fields, filters and lookups, the data-aware controls and `TDBGrid`, actions (`TActionList`), `TScrollBar`, `TStaticText`, `TLabeledEdit`, `TColorBox`, tool bars, `TTabControl`, `THeaderControl`, `TMonthCalendar`, `TRichEdit`, `TMaskEdit`, `TValueListEditor`, the open, save, colour, font, find and replace dialogs, `TMediaPlayer`, `TWebBrowser`, frames, `XMLDoc`'s `TXMLDocument` reading and writing files as MSXML does, interfaces with `Supports` and `as`, the clipboard, `ShellExecute`, notifications, speech, a place in Android's share sheet, work in the background, Bluetooth, NFC tags, sensors, the location, the camera and photos with Android's permission prompts, text and typed files and variant records work as in Delphi 6, records in Delphi 6's layout - a data file of a Windows program reads on
+  the phone, a variant part's fields overlay one another at Delphi 6's offsets. Run installs the package on the device chosen in _Run ▸ Android Device_ (or the one attached) and
   starts it under the debugger - breakpoints with conditions and pass counts, steps, Pause, the call stack, local
   variables, watches, Evaluate/Modify and changed values, stops at exceptions with Delphi's message, the program's
-  `Writeln` lines in the Event Log, breakpoints in a thread's code with its `threadvar`s. _Project ▸ Options ▸ Android_
-  sets the package's name, label, versions, SDK levels, theme (the device's light or dark one, or either), permissions
-  and a release keystore, and writes an App Bundle (`.aab`) for Google Play beside the package when asked; d6build builds
-  it with `-platform Android`. Code insight reads the Android runtime's units for it - the Java classes' members complete, and
+  `Writeln` lines in the Event Log, breakpoints in a thread's code with its `threadvar`s, the Threads view's threads by their Java names, data breakpoints on a global variable or an object's field; _View ▸ Debug Windows ▸ Logcat_ shows the device's log, the program's lines alone or everyone's, errors and warnings alone. While it runs, _Run ▸ Apply Form Changes_ gives it what you changed on its forms in seconds, without building and installing it again, its state kept. _Project ▸ Options ▸ Android_
+  sets the package's name, label, versions, SDK levels, permissions and a release keystore on its _General_ page, the theme
+  (the device's light or dark one, or either) and the top app bar - its colours, subtitle and shadow, or none - on
+  _Appearance_; a form shown over the main one gets a back arrow in the bar, and writes an App Bundle (`.aab`) for Google Play beside the package when asked; a `library`
+  builds an Android library (`.aar`) whose exports an app made with Android Studio calls; d6build builds them with `-platform Android`. Code insight reads the Android runtime's units for it - the Java classes' members complete, and
   Error Insight leaves the runtime's own units out of its unused-unit hints - and the code inspections' _Android_ tab
-  warns of what its compiler refuses. _Help ▸ Android Programs with D6 Studio_ opens the whole guide, [ANDROID.md](ANDROID.md).
+  warns of what its compiler refuses. _Help ▸ Android Programs_ opens the whole guide, [ANDROID.md](ANDROID.md), also a book of the help.
 - **Build events.** _Project ▸ Options ▸ Build Events_ runs commands of your own around a compile: pre-build
   commands before the compiler, post-build commands after the program is built - to generate a file,
   copy or pack the program. Macros give the program's and the project's names and folders, the configuration and the
@@ -764,6 +768,10 @@ Delphi 6 has none of them.
   42)` - from a table of the program's routines and lines that D6 Studio puts into the program when it
   builds it, so no map file has to go with it. D6 Studio links the code in at the compile; your sources
   do not change, and Delphi 6 builds the project without it. Win64 programs get the same reports.
+  _View ▸ Analysis Windows ▸ Crash Reports_ reads them back - the active project's program's and report files you open or
+  drop -, the same crash's reports as one row with their count, versions and last time, each report's stacks and threads,
+  Go to Code, Copy, Save As and Delete; D6 Studio keeps each build's map in a build archive, so the frames a report left
+  without a name - a library's, a package's - are named from exactly the build that wrote it.
 - **A hint about antivirus programs**: when one blocks or removes the program you have just built,
   the message says so and suggests excluding the output folder.
 
@@ -983,7 +991,8 @@ among them, and Delphi 1-3's experts and version control managers. What is new:
   mode that only explains and plans; *Explain*, *Fix*, *Review*, *Document* and *Write Tests* in the code
   editor's menu and *Fix with AI Assistant* in the Messages view's. It uses code insight and Error Insight to find declarations, references and errors, proposes renames in the
   Refactorings view, runs your DUnit tests in the Test Explorer, compiles, builds and runs Android programs - on the
-  device, under the debugger too - with their own runtime's units in mind, sets event handlers, sees the designed form
+  device, under the debugger too - with their own runtime's units and D6 Studio's guide to them in mind, reading the
+  device's log after a run, sets event handlers, sees the designed form
   and pictures you paste, reads the project's Git history and stages and commits its changes when you allow it
   (`/commit`, branches and stashes too, never a push), runs command lines - build scripts, generators, console tools - with
   rules of your own for what runs without asking or never and hooks that run your formatter, checks or tests (a

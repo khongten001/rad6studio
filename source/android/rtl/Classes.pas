@@ -36,6 +36,7 @@ const
 
 type
   TNotifyEvent = procedure(Sender: TObject) of object;
+  TGetStrProc = procedure(const S: string) of object;
   TShiftState = set of (ssShift, ssAlt, ssCtrl, ssLeft, ssRight, ssMiddle, ssDouble);
   TDuplicates = (dupIgnore, dupAccept, dupError);
   TAlignment = (taLeftJustify, taRightJustify, taCenter);
@@ -92,6 +93,59 @@ type
   end;
 
   TComponentClass = class of TComponent;
+
+  TShortCut = Low(Word)..High(Word);
+  THelpContext = -2147483647..2147483647;
+  THelpType = (htKeyword, htContext);
+
+  TBasicAction = class;
+
+  { as Delphi 7's: what ties a client - a control, a menu item - to its action, which tells it of a change }
+  TBasicActionLink = class(TObject)
+  private
+    FOnChange: TNotifyEvent;
+  protected
+    FAction: TBasicAction;
+    procedure AssignClient(AClient: TObject); virtual;
+    procedure Change; virtual;
+    procedure SetAction(Value: TBasicAction); virtual;
+  public
+    constructor Create(AClient: TObject); virtual;
+    destructor Destroy; override;
+    function Execute(AComponent: TComponent): Boolean; virtual;
+    function Update: Boolean; virtual;
+    property Action: TBasicAction read FAction write SetAction;
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
+  end;
+
+  TBasicActionLinkClass = class of TBasicActionLink;
+
+  { as Delphi 7's: a command - its OnExecute when it runs, its OnUpdate when its clients are brought up to date (Forms:
+    the application idle) - and the clients told of its changes }
+  TBasicAction = class(TComponent)
+  private
+    FOnExecute, FOnUpdate, FOnChange: TNotifyEvent;
+    FActionComponent: TComponent;
+  protected
+    FClients: TList;               // the links of its clients (TBasicActionLink)
+    procedure Change; virtual;
+    procedure SetOnExecute(Value: TNotifyEvent); virtual;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    function HandlesTarget(Target: TObject): Boolean; virtual;
+    procedure UpdateTarget(Target: TObject); virtual;
+    procedure ExecuteTarget(Target: TObject); virtual;
+    function Execute: Boolean; virtual;
+    function Update: Boolean; virtual;
+    procedure RegisterChanges(Value: TBasicActionLink);
+    procedure UnRegisterChanges(Value: TBasicActionLink);
+    property ActionComponent: TComponent read FActionComponent write FActionComponent;
+    property OnExecute: TNotifyEvent read FOnExecute write SetOnExecute;
+    property OnUpdate: TNotifyEvent read FOnUpdate write FOnUpdate;
+  end;
+
+  TBasicActionClass = class of TBasicAction;
 
   { a list of pointers: any object or pointer (System's TPtr), cast back as in Delphi }
   TList = class(TObject)
@@ -156,8 +210,9 @@ type
     FItems: TList;
     FUpdateCount, FNextID: Integer;
     function GetCount: Integer;
-    function GetItem(Index: Integer): TCollectionItem;
   protected
+    { the item at Index (Items; protected as Delphi 7's: a descendant's typed Items calls it) }
+    function GetItem(Index: Integer): TCollectionItem;
     { an item changed (nil: the items themselves): what shows them shown again }
     procedure Update(Item: TCollectionItem); virtual;
     procedure Changed;
@@ -574,6 +629,116 @@ end;
 function TComponent.GetComponent(Index: Integer): TComponent;
 begin
   Result := TComponent(FComponents[Index]);
+end;
+
+{ ---- TBasicActionLink, TBasicAction ---- }
+
+constructor TBasicActionLink.Create(AClient: TObject);
+begin
+  inherited Create;
+  AssignClient(AClient);
+end;
+
+destructor TBasicActionLink.Destroy;
+begin
+  if FAction <> nil then FAction.UnRegisterChanges(Self);
+  inherited Destroy;
+end;
+
+procedure TBasicActionLink.AssignClient(AClient: TObject);
+begin
+end;
+
+procedure TBasicActionLink.Change;
+begin
+  if Assigned(FOnChange) then FOnChange(FAction);
+end;
+
+function TBasicActionLink.Execute(AComponent: TComponent): Boolean;
+begin
+  FAction.ActionComponent := AComponent;
+  try
+    Result := FAction.Execute;
+  finally
+    if FAction <> nil then FAction.ActionComponent := nil;
+  end;
+end;
+
+procedure TBasicActionLink.SetAction(Value: TBasicAction);
+begin
+  if Value = FAction then Exit;
+  if FAction <> nil then FAction.UnRegisterChanges(Self);
+  FAction := Value;
+  if Value <> nil then Value.RegisterChanges(Self);
+end;
+
+function TBasicActionLink.Update: Boolean;
+begin
+  Result := FAction.Update;
+end;
+
+constructor TBasicAction.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FClients := TList.Create;
+end;
+
+destructor TBasicAction.Destroy;
+begin
+  while FClients.Count > 0 do UnRegisterChanges(TBasicActionLink(FClients.Last));
+  FClients.Free;
+  inherited Destroy;
+end;
+
+procedure TBasicAction.Change;
+var
+  I: Integer;
+begin
+  if Assigned(FOnChange) then FOnChange(Self);
+  for I := 0 to FClients.Count - 1 do TBasicActionLink(FClients[I]).Change;
+end;
+
+procedure TBasicAction.SetOnExecute(Value: TNotifyEvent);
+begin
+  FOnExecute := Value;
+  Change;
+end;
+
+function TBasicAction.HandlesTarget(Target: TObject): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TBasicAction.UpdateTarget(Target: TObject);
+begin
+end;
+
+procedure TBasicAction.ExecuteTarget(Target: TObject);
+begin
+end;
+
+function TBasicAction.Execute: Boolean;
+begin
+  Result := Assigned(FOnExecute);
+  if Result then FOnExecute(Self);
+end;
+
+function TBasicAction.Update: Boolean;
+begin
+  Result := Assigned(FOnUpdate);
+  if Result then FOnUpdate(Self);
+end;
+
+procedure TBasicAction.RegisterChanges(Value: TBasicActionLink);
+begin
+  Value.FAction := Self;
+  FClients.Add(Value);
+end;
+
+procedure TBasicAction.UnRegisterChanges(Value: TBasicActionLink);
+begin
+  FClients.Remove(Value);
+  Value.FAction := nil;
 end;
 
 { ---- TList ---- }

@@ -14,7 +14,8 @@ param(
   [Parameter(Mandatory=$true)][string]$IdeOutDir,
   [Parameter(Mandatory=$true)][string]$Adb,
   [string]$Serial = '',
-  [string]$ExtraUnitDirs = ''
+  [string]$ExtraUnitDirs = '',
+  [string]$CompiledDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,8 +23,10 @@ $rtl  = Join-Path $root 'source\android\rtl'
 $dcc  = 'C:\Program Files (x86)\Borland\CBuilder6\Bin\dcc32.exe'
 if (-not (Test-Path -LiteralPath $dcc)) { throw "dcc32 not found at $dcc" }
 if (-not (Test-Path -LiteralPath $Adb)) { throw "adb not found at $Adb" }
-$unitPath = $IdeOutDir
-if ($ExtraUnitDirs -ne '') { $unitPath = $unitPath + ';' + $ExtraUnitDirs }
+. (Join-Path $PSScriptRoot 'IdeUnitPath.ps1')
+$ide = Get-IdeUnitPath -IdeOutDir $IdeOutDir -ExtraUnitDirs $ExtraUnitDirs -CompiledDir $CompiledDir -Dcc $dcc
+$unitPath = $ide.UnitPath
+$pkgArgs = $ide.PackageArgs
 $adbArgs = @()
 if ($Serial -ne '') { $adbArgs = @('-s', $Serial) }
 function Adb { param([string[]]$A) & $Adb @adbArgs @A }
@@ -34,12 +37,12 @@ $apk = Join-Path $tmp 'DebugDemo.apk'
 try {
   # build the debug app
   Push-Location $tmp
-  & $dcc -Q "-U$unitPath" "-I$unitPath" "-E$tmp" (Join-Path $root 'tests\android\mixed\TestMixedDebugRun.dpr') 2>&1 | Out-Null
+  & $dcc @pkgArgs -Q "-U$unitPath" "-I$unitPath" "-R$($ide.ResPath)" "-E$tmp" (Join-Path $root 'tests\android\mixed\TestMixedDebugRun.dpr') 2>&1 | Out-Null
   if (-not (Test-Path (Join-Path $tmp 'TestMixedDebugRun.exe'))) { throw 'TestMixedDebugRun did not build' }
   & (Join-Path $tmp 'TestMixedDebugRun.exe') $rtl $apk (Join-Path $tmp 'k.key') 2>&1 | Out-Null
   if (-not (Test-Path $apk)) { throw 'debug APK did not build' }
   # build the JDWP table tool
-  & $dcc -Q "-U$unitPath" "-I$unitPath" "-E$tmp" (Join-Path $root 'tests\android\mixed\TestJdwpTables.dpr') 2>&1 | Out-Null
+  & $dcc @pkgArgs -Q "-U$unitPath" "-I$unitPath" "-R$($ide.ResPath)" "-E$tmp" (Join-Path $root 'tests\android\mixed\TestJdwpTables.dpr') 2>&1 | Out-Null
   if (-not (Test-Path (Join-Path $tmp 'TestJdwpTables.exe'))) { throw 'TestJdwpTables did not build' }
   Pop-Location
 

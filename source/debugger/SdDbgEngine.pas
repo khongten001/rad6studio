@@ -84,6 +84,8 @@ type
     ThreadId: Cardinal;
     Location: string;
     IsCurrent: Boolean;
+    Name: string;            // '' none (a Java thread's name: main, Thread-2 ...)
+    Status: string;          // what it does while the program stands ('' the Windows engine's: Runnable)
   end;
   TDbgThreadArray = array of TDbgThreadInfo;
 
@@ -808,9 +810,11 @@ type
     function Modify(const Expr, Value: string; out Err: string; Calls: Boolean = True): Boolean; virtual; abstract;
     { the program's process id (0: none yet) }
     function ProcessId: Cardinal; virtual; abstract;
-    { the program's threads, without their places (while it stands), and the one inspected (0: none) }
-    function GetThreads(out Threads: TDbgThreadArray): Boolean; virtual; abstract;
+    { the program's threads while it stands - Places: with their places (the Thread Status view's) -, and the one
+      inspected (0: none); SelectThread: another one inspected - its call stack, locals, place }
+    function GetThreads(out Threads: TDbgThreadArray; Places: Boolean = False): Boolean; virtual; abstract;
     function CurrentThreadId: Cardinal; virtual; abstract;
+    function SelectThread(ThreadId: Cardinal): Boolean; virtual; abstract;
     { counts the times the program stood: what was read of it while it stands holds while the count stays }
     function StandCount: Integer; virtual; abstract;
   end;
@@ -839,7 +843,8 @@ type
     function GetChildren(const Expr: string; out Vars: TDbgVarArray; Calls, Visualize: Boolean): Boolean; override;
     function Modify(const Expr, Value: string; out Err: string; Calls: Boolean = True): Boolean; override;
     function ProcessId: Cardinal; override;
-    function GetThreads(out Threads: TDbgThreadArray): Boolean; override;
+    function GetThreads(out Threads: TDbgThreadArray; Places: Boolean = False): Boolean; override;
+    function SelectThread(ThreadId: Cardinal): Boolean; override;
     function CurrentThreadId: Cardinal; override;
     function StandCount: Integer; override;
   end;
@@ -957,9 +962,14 @@ begin
   Result := FEngine.ProcessId;
 end;
 
-function TEngineSession.GetThreads(out Threads: TDbgThreadArray): Boolean;
+function TEngineSession.SelectThread(ThreadId: Cardinal): Boolean;
 begin
-  Result := FEngine.GetThreads(Threads, False);
+  Result := FEngine.SelectThread(ThreadId);
+end;
+
+function TEngineSession.GetThreads(out Threads: TDbgThreadArray; Places: Boolean): Boolean;
+begin
+  Result := FEngine.GetThreads(Threads, Places);
 end;
 
 function TEngineSession.CurrentThreadId: Cardinal;

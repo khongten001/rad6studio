@@ -54,6 +54,7 @@ type
     Interfaces: TList;             // a class's interfaces (TDType)
     IsJava: Boolean;               // declared after the directive $JAVA: a Java class; members by their Java names
     JavaRoot: Boolean;             // a class of the program whose root is a Java class (not TObject)
+    Guid: string;                  // an interface's identification, '{...}' ('' none)
     Abstract: Boolean;
     Forward: Boolean;              // declared 'class;', its body to come
     EnumNames: TStringList;        // an enumeration's values
@@ -148,6 +149,9 @@ type
     function Param(I: Integer): TDSym;
     { the JVM prototype: '(params)Result', with 'this' left out }
     function Proto: string;
+    { Other takes the same parameters by their Pascal types: its prototype, and Integer apart from Cardinal, Byte from
+      ShortInt ... - which the JVM's int holds alike }
+    function SameHeading(Other: TDSym): Boolean;
     function IsMethod: Boolean;
   end;
 
@@ -316,6 +320,26 @@ begin
   Result := Params[I];
 end;
 
+function TDSym.SameHeading(Other: TDSym): Boolean;
+var
+  I: Integer;
+  A, B: TDType;
+begin
+  Result := Proto = Other.Proto;
+  if Result then
+    for I := 0 to ParamCount - 1 do
+    begin
+      A := Param(I).Typ;
+      B := Other.Param(I).Typ;
+      if (A <> B) and (A <> nil) and (B <> nil) and ((A.Kind <> B.Kind) or (A.Bits <> B.Bits) or
+        (A.Unsigned <> B.Unsigned)) then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+end;
+
 function TDSym.Proto: string;
 var
   I: Integer;
@@ -369,6 +393,8 @@ function TDScope.Add(S: TDSym): Boolean;
 var
   Old: TObject;
   O: TDSym;
+  K: Integer;
+  Clash: Boolean;
 begin
   Result := True;
   if FMap.Find(S.Name, Old) then
@@ -376,7 +402,17 @@ begin
     O := TDSym(Old);
     if (O.Kind = dsRoutine) and (S.Kind = dsRoutine) then
     begin
-      while O.Overloads <> nil do O := O.Overloads;
+      { overloads the JVM would take for one method (Integer's and Cardinal's var parameters: int[]) get names of
+        their own }
+      K := 1;
+      Clash := False;
+      repeat
+        if (O.Proto = S.Proto) and not O.SameHeading(S) then Clash := True;
+        if O.Overloads = nil then Break;
+        O := O.Overloads;
+        Inc(K);
+      until False;
+      if Clash then S.JavaName := S.JavaName + '$' + IntToStr(K);
       O.Overloads := S;
     end
     else

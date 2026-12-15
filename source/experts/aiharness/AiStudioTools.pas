@@ -14,7 +14,8 @@ unit AiStudioTools;
   KitStudio.inc, which D6 Studio's BorlandIDEServices answers): find_declaration and find_references
   (code insight), get_diagnostics (Error Insight, without a compile), rename_symbol (D6 Studio's Rename,
   shown in its Refactorings view for the user to apply) and run_tests (the Test Explorer); D6 Studio's Android
-  programs for the other tools (IKitStudioAndroid: compile_project, run_program, the units' folders). In Delphi 6's
+  programs for the other tools (IKitStudioAndroid: compile_project, run_program, the units' folders) and two of their
+  own (read_android_log, the device's log; read_android_guide, the developers' guide). In Delphi 7's
   IDE there are no such services, and the tools are left out (AddStudioTools adds none). A place is a file,
   a line and the name on it. }
 
@@ -116,6 +117,26 @@ type
     procedure Execute(Context: TAiToolContext; Input: TJson; Res: TAiToolResult); override;
   end;
 
+  { the log of the device an Android program runs on }
+  TAndroidLogTool = class(TAiTool)
+  public
+    function Name: string; override;
+    function Description: string; override;
+    procedure DefineInput(Schema: TJson); override;
+    function Summarize(Input: TJson): string; override;
+    procedure Execute(Context: TAiToolContext; Input: TJson; Res: TAiToolResult); override;
+  end;
+
+  { the developers' guide to Android programs: its headings, or a section }
+  TAndroidGuideTool = class(TAiTool)
+  public
+    function Name: string; override;
+    function Description: string; override;
+    procedure DefineInput(Schema: TJson); override;
+    function Summarize(Input: TJson): string; override;
+    procedure Execute(Context: TAiToolContext; Input: TJson; Res: TAiToolResult); override;
+  end;
+
 function StudioServices(out S: IKitStudioServices): Boolean;
 begin
   Result := (BorlandIDEServices <> nil) and Supports(BorlandIDEServices, IKitStudioServices, S);
@@ -146,10 +167,17 @@ begin
   if StudioAndroid(S) then Result := S.AndroidRuntime else Result := '';
 end;
 
+
 procedure AddStudioTools(List: TAiToolList);
 var
   S: IKitStudioServices;
+  A: IKitStudioAndroid;
 begin
+  if StudioAndroid(A) then
+  begin
+    List.Add(TAndroidLogTool.Create);
+    List.Add(TAndroidGuideTool.Create);
+  end;
   if not StudioServices(S) then Exit;
   List.Add(TDeclarationTool.Create);
   List.Add(TReferencesTool.Create);
@@ -561,6 +589,171 @@ begin
   finally
     Parts.Free;
     B.Free;
+  end;
+end;
+
+{ ---------------------------------------------------------------- read_android_log }
+
+function TAndroidLogTool.Name: string;
+begin
+  Result := 'read_android_log';
+end;
+
+function TAndroidLogTool.Description: string;
+begin
+  Result := 'Reads the log of the Android device a Run goes to (adb''s logcat, as the Logcat view shows it): its last ' +
+    'lines, by default only those of the active project''s running program - its exceptions with their Java stack, ' +
+    'what it wrote, why it stopped. Use it after run_program on an Android program, or when it misbehaves on the device.';
+end;
+
+procedure TAndroidLogTool.DefineInput(Schema: TJson);
+begin
+  SchemaProp(Schema, 'max_lines', 'integer', 'How many of the last lines (default 200, at most 2000).', False);
+  SchemaProp(Schema, 'all', 'boolean', 'Every process''s lines, not only the program''s (default false; the program ' +
+    'need not be running then).', False);
+end;
+
+function TAndroidLogTool.Summarize(Input: TJson): string;
+begin
+  if Input.Bool('all', False) then Result := 'the device' else Result := 'the program';
+end;
+
+procedure TAndroidLogTool.Execute(Context: TAiToolContext; Input: TJson; Res: TAiToolResult);
+var
+  S: IKitStudioAndroid;
+  Lines: TStringList;
+  Max: Integer;
+  Error: string;
+begin
+  if not StudioAndroid(S) then
+  begin
+    Res.Fail('The IDE has no Android programs.');
+    Exit;
+  end;
+  Max := Input.Int('max_lines', 200);
+  if Max < 1 then Max := 1;
+  if Max > 2000 then Max := 2000;
+  Lines := TStringList.Create;
+  try
+    if not S.AndroidLog(Lines, Max, not Input.Bool('all', False), Error) then
+    begin
+      Res.Fail(IdeToUtf8(Error));
+      Exit;
+    end;
+    if Lines.Count = 0 then Res.Ok('The log has no lines.', 'no lines')
+    else Res.Ok(IdeToUtf8(Lines.Text), Format('%d lines', [Lines.Count]));
+  finally
+    Lines.Free;
+  end;
+end;
+
+{ ---------------------------------------------------------------- read_android_guide }
+
+{ the heading Line's level (0: no heading) and its text }
+function HeadingOf(const Line: string; out Text: string): Integer;
+begin
+  Result := 0;
+  while (Result < Length(Line)) and (Line[Result + 1] = '#') do Inc(Result);
+  if (Result = 0) or (Result >= Length(Line)) or (Line[Result + 1] <> ' ') then
+  begin
+    Result := 0;
+    Exit;
+  end;
+  Text := Trim(Copy(Line, Result + 2, MaxInt));
+end;
+
+function TAndroidGuideTool.Name: string;
+begin
+  Result := 'read_android_guide';
+end;
+
+function TAndroidGuideTool.Description: string;
+begin
+  Result := 'Reads D6 Studio''s guide to Android programs: without a section its headings, with one that section - ' +
+    'the options, forms and controls, the language and what the Android compiler refuses, the runtime''s units, ' +
+    'sockets, HTTP, databases, XML, the device''s features, libraries, debugging, releasing. Read the section that ' +
+    'concerns a task on an Android program before you write its code.';
+end;
+
+procedure TAndroidGuideTool.DefineInput(Schema: TJson);
+begin
+  SchemaProp(Schema, 'section', 'string', 'A heading of the guide, or a word of it (default: the list of headings).',
+    False);
+end;
+
+function TAndroidGuideTool.Summarize(Input: TJson): string;
+begin
+  Result := Input.Str('section');
+  if Result = '' then Result := 'the headings';
+end;
+
+procedure TAndroidGuideTool.Execute(Context: TAiToolContext; Input: TJson; Res: TAiToolResult);
+var
+  S: IKitStudioAndroid;
+  F, Want, Text: string;
+  L, B: TStringList;
+  I, Level, At, AtLevel, Found: Integer;
+begin
+  if not StudioAndroid(S) then
+  begin
+    Res.Fail('The IDE has no Android programs.');
+    Exit;
+  end;
+  F := S.AndroidGuide;
+  if F = '' then
+  begin
+    Res.Fail('The guide to Android programs is not installed.');
+    Exit;
+  end;
+  Want := Input.Str('section');
+  L := TStringList.Create;
+  B := TStringList.Create;
+  try
+    L.Text := ReadFileBytes(F);
+    At := -1;
+    AtLevel := 0;
+    Found := 0;
+    for I := 0 to L.Count - 1 do
+    begin
+      Level := HeadingOf(L[I], Text);
+      if Level = 0 then Continue;
+      if Want = '' then B.Add(L[I])
+      else if (At < 0) or (Found = 1) then
+        { a heading of that name first, else the first that contains the words }
+        if SameText(Text, Want) then
+        begin
+          At := I;
+          AtLevel := Level;
+          Found := 2;
+        end
+        else if (At < 0) and (Pos(LowerCase(Want), LowerCase(Text)) > 0) then
+        begin
+          At := I;
+          AtLevel := Level;
+          Found := 1;
+        end;
+    end;
+    if Want = '' then
+    begin
+      Res.Ok(B.Text, Format('%d headings', [B.Count]));
+      Exit;
+    end;
+    if At < 0 then
+    begin
+      Res.Fail('The guide has no section "' + Want + '". Call read_android_guide without a section for its headings.');
+      Exit;
+    end;
+    B.Add(L[At]);
+    for I := At + 1 to L.Count - 1 do
+    begin
+      Level := HeadingOf(L[I], Text);
+      if (Level > 0) and (Level <= AtLevel) then Break;
+      B.Add(L[I]);
+    end;
+    Res.Ok(B.Text, Format('%d lines', [B.Count]));
+  finally
+    B.Free;
+    L.Free;
   end;
 end;
 

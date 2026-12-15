@@ -40,6 +40,10 @@ These are not covered by the MIT License above; each keeps its own license.
   which Setup installs (Copyright 2020 The JetBrains Mono Project Authors), is
   licensed under the SIL Open Font License, Version 1.1. The license is in
   THIRD-PARTY-NOTICES.md, beside this file.
+- Roboto, Android's typeface, in which the Material controls draw their texts
+  on Windows, which Setup installs with them (Copyright 2011 The Roboto Project
+  Authors), is licensed under the SIL Open Font License, Version 1.1. The
+  license is in THIRD-PARTY-NOTICES.md, beside this file.
 - Scintilla and Lexilla, D6 Studio's editing component (Copyright Neil
   Hodgson; D6 Studio's Scintilla.dll is built with changes of its own: texts
   shown inside a line), under their own license: Scintilla-License.txt,

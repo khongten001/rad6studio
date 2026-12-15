@@ -68,6 +68,7 @@ class TCustomGrid : public TDrawnControl
   int ColAt(int X);
   int RowAt(int Y);
   void Edit(int ACol, int ARow);
+  void Select(int C, int R);
   protected:
   virtual void UpdateView();
   virtual void Paint();

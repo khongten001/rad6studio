@@ -116,9 +116,10 @@ procedure ShareExpertSettings;
   it opens, and the monitor of the start-up screen }
 function MainWindowRect: TRect;
 { a list of recent entries (File | Reopen's files and projects, IDE Insight's picks): [Section] File0.. newest
-  first, at most MaxCount; AddRecent puts FileName first, once (case does not count); SetRecent writes List as the
-  whole of it (an empty List clears it) }
+  first, at most MaxCount; AddRecent puts FileName first, once (case does not count); RemoveRecent takes it out;
+  SetRecent writes List as the whole of it (an empty List clears it) }
 procedure AddRecent(const Section, FileName: string; MaxCount: Integer = 10);
+procedure RemoveRecent(const Section, FileName: string; MaxCount: Integer = 10);
 procedure GetRecent(const Section: string; List: TStrings; MaxCount: Integer = 10);
 procedure SetRecent(const Section: string; List: TStrings);
 { a list as Delphi keeps its history lists: Section with Count and Item0 ... (Ini nil: none); written,
@@ -776,6 +777,29 @@ begin
     GetRecent(Section, L, MaxCount);
     PushHistory(L, FileName, MaxCount);
     SetRecent(Section, L);
+  finally
+    L.Free;
+  end;
+end;
+
+procedure RemoveRecent(const Section, FileName: string; MaxCount: Integer = 10);
+var
+  L: TStringList;
+  I: Integer;
+  Found: Boolean;
+begin
+  if Settings = nil then Exit;
+  L := TStringList.Create;
+  try
+    GetRecent(Section, L, MaxCount);
+    Found := False;
+    for I := L.Count - 1 downto 0 do
+      if SameText(L[I], FileName) then
+      begin
+        L.Delete(I);
+        Found := True;
+      end;
+    if Found then SetRecent(Section, L);
   finally
     L.Free;
   end;

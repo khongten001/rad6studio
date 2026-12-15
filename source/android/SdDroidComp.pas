@@ -32,7 +32,12 @@ unit SdDroidComp;
 interface
 
 uses
-  SysUtils, Classes, SdPasLex, SdPasCheck, SdDex, SdDroidSyms, SdHash, SdDroidForms, SdFileNames, SdDroidRules;
+  SysUtils, Classes, SdPasLex, SdPasCheck, SdDex, SdDroidSyms, SdHash, SdDroidForms, SdFileNames, SdDroidRules, SdCompat;
+
+const
+  { the unit of Run | Apply Form Changes, and its Java package }
+  ReloadUnit = 'D6SFormReload';
+  ReloadPackage = 'd6sformreload';
 
 type
   EDroid = class(Exception)
@@ -85,6 +90,9 @@ type
     FTypeSyms: TList;              // the signatures of procedural types (freed with the compiler)
     FPendingPointers: TList;       // pointer types whose pointee is not declared yet (TDType, dtPointer)
     FTotalLines: Integer;          // the lines of the units read so far
+    FLibrary: Boolean;             // the program is a library (an Android library, .aar)
+    FExportNode: Integer;          // its exports clause's node (-1 none)
+    FReloadFile, FReloadText: string; // the unit of Apply Form Changes, made by ReloadUnitText
     procedure MakeBuiltins;
     function NewType(Kind: TDTypeKind; const Name, Desc: string): TDType;
     { T = type Base: a type of its own, Base's representation }
@@ -114,6 +122,15 @@ type
     procedure GenerateThreadVars(U: TDroidUnit; Cls: TDexClass);
     procedure GenerateClass(U: TDroidUnit; T: TDType);
     procedure GenerateMain;
+    { a library's exports clause into LibExports, each routine checked: Java calls it }
+    procedure ResolveExports;
+    { a library's class D7Exports: init - the units' initialization and the library's block, once - and a static method
+      for each export that calls its routine }
+    procedure GenerateExports;
+    { the unit of Apply Form Changes: for each form or frame of FormTexts that ReloadFrom's text differs from, a routine
+      that gives a running one the changes, ApplyForms calling them through Forms.ApplyFormChanges; '' when nothing
+      changed or ReloadWhy says why the program must be built and run again }
+    function ReloadUnitText: string;
   public
     SearchPath: TStringList;
     { the texts of the sources the program that compiles holds (nil: the files) }
@@ -124,15 +141,33 @@ type
     Assets: TStringList;
     Defines: TStringList;
     AppPackage: string;            // the Java package of the program's Activity
+    { a library's exports, after a compile: the name Java calls it by = its routine's method reference ('Lpkg/Unit;->
+      name(..)R') }
+    LibExports: TStringList;
     ThemeMode: Integer;            // the program's theme: 0 the device's, 1 light, 2 dark (System.ThemeMode)
+    ControlsLook: Integer;         // the controls' look: 0 as designed, 1 the device's widgets (System.ControlsLook)
+    { the top app bar (System._SetAppBar): its ground (0 the theme's, 1 the primary colour, 2 AppBarColor, 3 none), the
+      title's colour (a TColor, clDefault: the ground's), the shadow in dp (-1 the theme's), the subtitle }
+    AppBarKind, AppBarColor, AppBarTitleColor, AppBarElevation: Integer;
+    AppBarSubtitle: string;
     { the error of the last compile }
     ErrorText: string;
     ErrorFile: string;
     ErrorLine, ErrorCol: Integer;
+    { the program's forms and frames after a compile: unit names, their .dfm texts as TDroidAsset objects (owned), in the
+      order their units were read }
+    FormTexts: TStringList;
+    { Run | Apply Form Changes: the texts of FormTexts the running program was built with (nil: a program is compiled).
+      CompileProgram's Dex is then a part loaded beside the running program - the package ReloadPackage, its unit's
+      ApplyForms -, or '' when ReloadCount is 0: no change, or ReloadWhy }
+    ReloadFrom: TStrings;
+    ReloadWhy: string;
+    ReloadCount: Integer;           // the forms and frames changed
     { true types the generated code needs }
     TInt, TCard, TInt64, TByte, TWord, TShortInt, TSmallInt, TBool, TChar, TDouble, TSingle, TStr, TNil, TPChar, TVariant, TUntyped,
       TJObject, TJClass, TJThrowable, TObj: TDType;
     TFile, TText: TDType;          // file, TextFile (Text): System's TFileVar
+    TIntf, TGuid: TDType;          // System's IInterface - the root of the program's interfaces - and TGUID
     constructor Create;
     destructor Destroy; override;
     { the program's classes.dex; False: ErrorText says why }
@@ -157,6 +192,16 @@ type
     { Into: the permissions the units compiled ask Android for - a unit names one with the directive
       PERMISSION 'android.permission.X' (AndroidNet's the network) -, each once }
     procedure UnitPermissions(Into: TStrings);
+    { the last compile's source was a library; the Java class of its exports (D7Exports), its descriptor }
+    property IsLibrary: Boolean read FLibrary;
+    function ExportsClass: string;
+    { the program's or library's name, as its source names it }
+    function ProgramName: string;
+    { Into: the arguments of the directive Name in the units compiled, the program's too, each once, quotes taken out -
+      PERMISSION's, INTENTFILTER's (an intent the program takes: its action and MIME type, AndroidShare's), QUERY's (an
+      intent of other apps the program looks for: AndroidSpeech's speech engine), SERVICE's (a class of the program
+      Android makes as a service: its Java name and foreground type, AndroidService's) }
+    procedure UnitDirectives(const Name: string; Into: TStrings);
   end;
 
 implementation
@@ -199,6 +244,8 @@ type
     SelfReg: Integer;              // ikRoutine: the object a method is called on (-1 none)
     Super: Boolean;                // ikRoutine: inherited
     ClassRef: Boolean;             // ikType used as a class reference (TFoo.Create)
+    ClassReg: Integer;             // a constructor called through a class reference's value (C.Create): the register of
+                                   // its java.lang.Class (-1: the class named)
     StrLoc: PItem;                 // lkStrChar: the string's own place
     PropArgs: array of Integer;    // lkProp of an array property: its index arguments' registers, a wide one's two
     PropIndexed: Boolean;          // ... given (its brackets read)
@@ -537,12 +584,16 @@ begin
   FUnits := TStringList.Create;
   FUnits.Sorted := True;
   FUnits.CaseSensitive := False;
+  AppBarTitleColor := $20000000;
+  AppBarElevation := -1;
   FOrder := TList.Create;
   FTypes := TList.Create;
   FTypeSyms := TList.Create;
   FPendingPointers := TList.Create;
   SearchPath := TStringList.Create;
+  LibExports := TStringList.Create;
   Assets := TStringList.Create;
+  FormTexts := TStringList.Create;
   Defines := TStringList.Create;
   Defines.Add('ANDROID');
   Defines.Add('D7DROID');
@@ -563,10 +614,13 @@ begin
   for I := 0 to FTypeSyms.Count - 1 do TObject(FTypeSyms[I]).Free;
   FTypeSyms.Free;
   FPendingPointers.Free;
+  LibExports.Free;
   FDex.Free;
   SearchPath.Free;
   for I := 0 to Assets.Count - 1 do Assets.Objects[I].Free;
   Assets.Free;
+  for I := 0 to FormTexts.Count - 1 do FormTexts.Objects[I].Free;
+  FormTexts.Free;
   Defines.Free;
   inherited;
 end;
@@ -582,6 +636,11 @@ begin
 end;
 
 procedure TDroidCompiler.UnitPermissions(Into: TStrings);
+begin
+  UnitDirectives('PERMISSION', Into);
+end;
+
+procedure TDroidCompiler.UnitDirectives(const Name: string; Into: TStrings);
 var
   I, J: Integer;
   T: TPasCheck;
@@ -593,7 +652,7 @@ begin
     T := UnitAt(I).Tree;
     if T = nil then Continue;
     for J := 0 to T.DirectiveCount - 1 do
-      if SameText(T.Directives[J].Name, 'PERMISSION') then
+      if SameText(T.Directives[J].Name, Name) then
       begin
         S := Trim(StringReplace(T.Directives[J].Arg, '''', '', [rfReplaceAll]));
         if (S <> '') and (Into.IndexOf(S) < 0) then Into.Add(S);
@@ -783,6 +842,11 @@ end;
 
 function TDroidCompiler.SourceText(const FileName: string): string;
 begin
+  if (FReloadFile <> '') and SameText(FileName, FReloadFile) then
+  begin
+    Result := FReloadText;
+    Exit;
+  end;
   if not Assigned(SourceFunc) or not SourceFunc(FileName, Result) then Result := ReadFileU(FileName);
   { the IDE's text is UTF-8: a BOM goes }
   if Copy(Result, 1, 3) = #$EF#$BB#$BF then Delete(Result, 1, 3);
@@ -818,6 +882,8 @@ begin
           RaiseAt(U, U.Tree.Directives[I].Token, 'The form is saved in binary: save it as text (the form''s menu, Text DFM)');
         Loader := DfmLoaderText(Arg, Assets, U.DfmClass, Err);
         if Err <> '' then RaiseAt(U, U.Tree.Directives[I].Token, ExtractFileName(Dfm) + ': ' + Err);
+        FormTexts.AddObject(U.Name, TDroidAsset.Create);
+        TDroidAsset(FormTexts.Objects[FormTexts.Count - 1]).Data := Arg;
         Impl := U.Tree.Nodes[U.Tree.Nodes[0].Child].Next;
         if U.Tree.Nodes[Impl].Last >= U.Tree.Nodes[Impl].First then
           Ofs := U.Tree.Token(U.Tree.Nodes[Impl].Last).Start + U.Tree.Token(U.Tree.Nodes[Impl].Last).Len
@@ -857,7 +923,8 @@ begin
   if InPath <> '' then
   begin
     F := InPath;
-    if not FileExists(F) and not (Assigned(SourceFunc) and SourceFunc(F, Held)) then F := '';
+    if not FileExists(F) and not (Assigned(SourceFunc) and SourceFunc(F, Held)) and not SameText(F, FReloadFile) then
+      F := '';
   end;
   if F = '' then F := FindFile(Name);
   if F = '' then RaiseAt(FCur, Tok, Format('File not found: ''%s.pas''', [Name]));
@@ -1295,7 +1362,7 @@ end;
 
 function TDecl.TypeOf(N: Integer; const Name: string): TDType;
 var
-  K, Lo, Hi: Integer;
+  K, Lo: Integer;
   E: TDSym;
   V1, V2: TDConstValue;
   Idx: TList;
@@ -1381,6 +1448,7 @@ begin
               Result.Unsigned := Elem.Kind = dtEnum;
               Inner := Result;
             end;
+            Result := Inner;
             Result.Name := Name;
           end;
         finally
@@ -1788,7 +1856,7 @@ begin
   if (Owner <> nil) and (rfOverride in Result.Flags) then
   begin
     Over := FindMember(Owner.Parent, Name);
-    while (Over <> nil) and ((Over.Kind <> dsRoutine) or (Over.Proto <> Result.Proto)) do Over := Over.Overloads;
+    while (Over <> nil) and ((Over.Kind <> dsRoutine) or not Over.SameHeading(Result)) do Over := Over.Overloads;
     if Over = nil then Error(T.Nodes[N].First, Format('Method ''%s'' not found in base class', [Name]));
     Result.Overridden := Over;
     Result.JavaName := Over.JavaName;
@@ -1798,7 +1866,7 @@ begin
     { a method that hides an ancestor's (Delphi's static methods, a new virtual one of the name): a Java name of its
       own, else Java would take it for an override - TThread's private Run called a descendant's Run }
     Over := FindMember(Owner.Parent, Name);
-    while (Over <> nil) and ((Over.Kind <> dsRoutine) or (Over.Proto <> Result.Proto)) do Over := Over.Overloads;
+    while (Over <> nil) and ((Over.Kind <> dsRoutine) or not Over.SameHeading(Result)) do Over := Over.Overloads;
     { an object type's virtual method of a virtual one's name overrides it, as in Turbo Pascal }
     if (Over <> nil) and (Over.Owner <> nil) and not Over.Owner.IsJava and not Over.Owner.JavaRoot and
       (Over.JavaName <> '<init>') and not (Owner.ObjectType and (rfVirtual in Result.Flags) and
@@ -1845,6 +1913,16 @@ begin
     end;
     K := Self.T.Nodes[K].Next;
   end;
+  { a Pascal interface without an ancestor descends from System's IInterface, as in Delphi 7 }
+  if (T.Kind = dtInterface) and not T.IsJava then
+    if (U = C.FSystem) and SameText(T.Name, 'IInterface') then
+      C.TIntf := T
+    else if (T.Parent = nil) and (C.TIntf <> nil) then
+    begin
+      T.Parent := C.TIntf;
+      if T.Interfaces = nil then T.Interfaces := TList.Create;
+      T.Interfaces.Add(C.TIntf);
+    end;
   { the root: TObject, or Java's Object for the classes of the import units }
   if (T.Kind = dtClass) and (T.Parent = nil) and not (SameText(T.Name, 'TObject') and (U = C.FSystem)) and
     not (T.IsJava and (T.Desc = 'Ljava/lang/Object;')) then
@@ -1874,6 +1952,9 @@ begin
           end;
         pnProperty:
           PropertyDecl(T, K);
+      else
+        { an interface's identification, its GUID in brackets }
+        if T.Kind = dtInterface then T.Guid := ConstValue(K).S;
       end;
       K := Self.T.Nodes[K].Next;
     end;
@@ -1882,14 +1963,15 @@ begin
   end;
 end;
 
-{ the form's _DfmLoad: an override of TCustomForm's, its body the one ParseUnit wrote from the .dfm }
+{ the form's or frame's _DfmLoad: an override of TCustomForm's or TCustomFrame's, its body the one ParseUnit wrote from the
+  .dfm }
 procedure TDecl.FormLoader(T: TDType);
 var
   R, Over: TDSym;
 begin
   Over := FindMember(T.Parent, '_DfmLoad');
   if (Over = nil) or (Over.Kind <> dsRoutine) then
-    Error(-1, Format('The class of the form, %s, must descend from TForm (the unit Forms)', [T.Name]));
+    Error(-1, Format('The class of the form, %s, must descend from TForm or TFrame (the unit Forms)', [T.Name]));
   R := TDSym.Create(dsRoutine, '_DfmLoad');
   R.Owner := T;
   R.UnitName := U.Name;
@@ -1920,10 +2002,7 @@ begin
   end;
   if (K >= 0) and (NodeKind(K) = pnTypeName) and (Self.T.Nodes[K].First > I) and
     (Tok(Self.T.Nodes[K].First - 1).Kind = tkSymbol) and (Tok(Self.T.Nodes[K].First - 1).Symbol = syColon) then
-  begin
-    P.Typ := TypeOf(K, '');
-    K := Self.T.Nodes[K].Next;
-  end
+    P.Typ := TypeOf(K, '')
   else
   begin
     { a property redeclared with another visibility: the ancestor's }
@@ -2009,7 +2088,7 @@ begin
     R.Name := TokStr(I + 2);
     Decl := Cls.Typ.Members.FindHere(R.Name);
     while (Decl <> nil) and ((Decl.Kind <> dsRoutine) or ((R.ParamCount > 0) or (R.ResultType <> nil)) and
-      (Decl.Proto <> R.Proto)) do
+      not Decl.SameHeading(R)) do
       Decl := Decl.Overloads;
     if Decl = nil then Error(I + 2, Format('Undeclared identifier: ''%s''', [R.Name]));
     if Decl.Body >= 0 then Error(I + 2, Format('Method ''%s'' already has a body', [R.Name]));
@@ -2025,7 +2104,7 @@ begin
   begin
     Decl := U.Intf.FindHere(Name);
     while (Decl <> nil) and ((Decl.Kind <> dsRoutine) or (Decl.Body >= 0) or
-      ((R.ParamCount > 0) or (R.ResultType <> nil)) and (Decl.Proto <> R.Proto)) do
+      ((R.ParamCount > 0) or (R.ResultType <> nil)) and not Decl.SameHeading(R)) do
       Decl := Decl.Overloads;
     if (Decl <> nil) and (Decl.Kind = dsRoutine) then
     begin
@@ -2070,7 +2149,10 @@ begin
         pnRoutine: D.DeclRoutine(N);
         { a program's labels: its main block's, made when named (TGen.LabelOf) }
         pnLabels: ;
-        pnExports: RaiseAt(U, U.Tree.Nodes[N].First, DroidRefusalMsgs[arExports]);
+        { a library's: Java calls its routines (ResolveExports); a unit's or a program's: no DLL to export from }
+        pnExports:
+          if U.IsProgram and FLibrary then FExportNode := N
+          else RaiseAt(U, U.Tree.Nodes[N].First, DroidRefusalMsgs[arExports]);
       end;
       N := U.Tree.Nodes[N].Next;
     end;
@@ -2203,6 +2285,7 @@ begin
     TJObject := U.Intf.FindHere('JObject').Typ;
     TJClass := U.Intf.FindHere('JClass').Typ;
     TJThrowable := U.Intf.FindHere('JThrowable').Typ;
+    TGuid := U.Intf.FindHere('TGUID').Typ;
   end;
 end;
 
@@ -2503,14 +2586,11 @@ end;
 function TGen.Lookup(const Name: string): TDSym;
 var
   Sc: TDScope;
-  Outer: Boolean;
 begin
   Result := nil;
   Sc := Locals;
-  Outer := False;
   while (Sc <> nil) and (Result = nil) do
   begin
-    if Sc = OuterLocals then Outer := True;
     Result := Sc.FindHere(Name);
     Sc := Sc.Parent;
   end;
@@ -2540,6 +2620,7 @@ begin
   Result.IdxReg := -1;
   Result.PtrReg := -1;
   Result.PtrIdx := -1;
+  Result.ClassReg := -1;
 end;
 
 function TGen.ExprType(N: Integer): TDType;
@@ -2595,7 +2676,7 @@ end;
 function TGen.Expr(N: Integer; Want: TDType): TItem;
 var
   Opnds, Ops: TIntArray;
-  K, Cnt: Integer;
+  Cnt: Integer;
 begin
   if NodeKind(N) <> pnExpr then
   begin
@@ -2753,6 +2834,21 @@ begin
   end;
   A := Binary(N, Ops, Opnds, Lo, Split, nil);
   B := Binary(N, Ops, Opnds, Split + 1, Hi, nil);
+  { X as T: X checked to be a T (nil stays nil) - Java's ClassCastException where Delphi 7 raises EInvalidCast }
+  if (Op.Kind = tkKeyword) and (Op.Keyword = kwAs) then
+  begin
+    if (B.Kind <> ikType) or not (B.Typ.Kind in [dtClass, dtInterface]) then
+      Error(Opnds[Split + 1], 'Class or interface type required');
+    if not (A.Typ.Kind in [dtClass, dtInterface, dtNil]) then
+      Error(Opnds[Lo], 'Operator not applicable to this operand type');
+    Result := NewItem(ikValue, B.Typ);
+    if not Emit then Exit;
+    A := Load(A, Opnds[Lo]);
+    Result.Reg := Alloc(B.Typ);
+    Move(Result.Reg, A.Reg, B.Typ);
+    Code.I21c(OP_CHECK_CAST, Result.Reg, drType, B.Typ.Desc);
+    Exit;
+  end;
   if (A.Typ.Kind = dtVariant) or (B.Typ.Kind = dtVariant) then
   begin
     Result := VarBinary(A, B, Op, Opnds[Lo], Opnds[Split + 1]);
@@ -3017,10 +3113,17 @@ begin
       begin
         Result := Expr(Child(N, 0), Want);
         K := T.Nodes[Child(N, 0)].Next;
-        while K >= 0 do
+        if K >= 0 then
         begin
-          ApplyPart(Result, K, T.Nodes[K].Next < 0, False);
-          K := T.Nodes[K].Next;
+          while K >= 0 do
+          begin
+            ApplyPart(Result, K, T.Nodes[K].Next < 0, False);
+            K := T.Nodes[K].Next;
+          end;
+          { (X).Method: called, as a designator's last method is (Desig) }
+          if Result.Kind = ikRoutine then
+            if (Want <> nil) and (Want.Kind = dtProc) then Result := MethodPtr(Result, Want, N)
+            else Result := CallItem(Result, -1, False);
         end;
       end;
     pnNot:
@@ -3119,6 +3222,13 @@ begin
     Result := S.Owner.Desc + '->' + S.JavaName + S.Proto
   else
     Result := UnitDescOf(C, S.UnitName) + '->' + S.JavaName + S.Proto;
+end;
+
+{ the call of a property's reader or writer S: an interface's through invoke-interface }
+function PropInvoke(S: TDSym): Integer;
+begin
+  if (S.Owner <> nil) and (S.Owner.Kind = dtInterface) then Result := OP_INVOKE_INTERFACE
+  else Result := OP_INVOKE_VIRTUAL;
 end;
 
 function TGen.SymItem(S: TDSym; N: Integer): TItem;
@@ -3287,6 +3397,7 @@ begin
   begin
     Name := TokStr(I);
     { the members of the with statements' objects first }
+    S := nil;
     for Last := High(Withs) downto 0 do
     begin
       S := FindMember(Withs[Last].Typ, Name);
@@ -3340,7 +3451,7 @@ end;
 function TGen.AddrOf(D: Integer; Want: TDType; N: Integer): TItem;
 var
   It: TItem;
-  A, I, R: Integer;
+  A, I: Integer;
 begin
   if (Want <> nil) and (Want.Kind = dtProc) then
   begin
@@ -3628,6 +3739,44 @@ begin
               { P.X: the record or object P points at (Delphi's extended syntax) }
               if (It.Typ <> nil) and (It.Typ.Kind = dtPointer) then It := Deref(It, P);
               Cls := It.Typ;
+              { a class reference's value: its class's constructor - an instance of the class it holds, the constructor
+                called virtually, as Delphi's virtual constructors - or class method }
+              if (Cls <> nil) and (Cls.Kind = dtClassRef) and (Cls.Elem <> nil) then
+              begin
+                S := FindMember(Cls.Elem, Name);
+                if S = nil then Error(P, Format('Undeclared identifier: ''%s''', [Name]));
+                if (S.Kind = dsRoutine) and (rfConstructor in S.Flags) then
+                begin
+                  if Cls.Elem.IsJava or Cls.Elem.JavaRoot then
+                    Error(P, 'A Java class''s constructor is not called through a class reference');
+                  if Emit then Obj := Load(It, P) else Obj := NewItem(ikValue, Cls);
+                  It := SymItem(S, P);
+                  It.SelfReg := -1;
+                  It.ClassRef := True;
+                  It.Typ := Cls.Elem;
+                  It.ClassReg := Obj.Reg;
+                  Exit;
+                end;
+                if (S.Kind = dsRoutine) and (rfStatic in S.Flags) then
+                begin
+                  { a virtual class method would be the class's own: Java's static methods have no such dispatch }
+                  if (rfVirtual in S.Flags) or (rfOverride in S.Flags) then
+                    Error(P, 'A virtual class method called through a class reference is not available on Android');
+                  It := SymItem(S, P);
+                  It.SelfReg := -1;
+                  Exit;
+                end;
+                { ClassName of the class it holds: the java.lang.Class's simple name, the Pascal class's name }
+                if SameText(Name, 'ClassName') then
+                begin
+                  S := UnitLookup(C, C.FSystem, 'JClass');
+                  if S <> nil then S := FindMember(S.Typ, 'getSimpleName');
+                  if S = nil then Error(P, 'Method needs an object');
+                  if Emit then It := MemberItem(S, Load(It, P).Reg) else It := MemberItem(S, 0);
+                  Exit;
+                end;
+                Error(P, 'Method needs an object');
+              end;
               if not (Cls.Kind in [dtClass, dtInterface, dtString, dtRecord]) then
                 Error(P, 'Record, object or class type required');
               if Cls.Kind = dtString then Cls := C.TStr;
@@ -3657,7 +3806,7 @@ begin
     pnIndex:
       begin
         if It.Kind = ikRoutine then It := CallItem(It, -1, False);
-        if IsArrayProp(It) or ((It.Typ <> nil) and (It.Typ.Kind = dtClass)) then
+        if IsArrayProp(It) or ((It.Typ <> nil) and (It.Typ.Kind in [dtClass, dtInterface])) then
           K := -1                       // an array property: below
         else
           K := T.Nodes[P].Child;
@@ -3716,6 +3865,8 @@ begin
                   Inc(Cnt);
                   J := T.Nodes[J].Next;
                 end;
+                Arr := -1;
+                Pos := -1;
                 if Emit then
                 begin
                   Arr := Alloc(C.TNil);
@@ -3849,7 +4000,10 @@ begin
       if (From.Kind = dtEnum) and ((From.EnumNames = nil) or (Dest.EnumNames = nil) or
         (From.EnumNames.Text = Dest.EnumNames.Text)) then Result := 2;
     dtClass, dtInterface:
-      if From.Kind = dtNil then Result := 1
+      { nil: a reference before a string (TXMLDocument.Create(nil): its owner, not a file name) }
+      if From.Kind = dtNil then Result := 2
+      { an object for an interface it implements: a conversion, after a class it descends from }
+      else if (From.Kind = dtClass) and (Dest.Kind = dtInterface) and From.InheritsFrom(Dest) then Result := 1
       else if (From.Kind in [dtClass, dtInterface]) and From.InheritsFrom(Dest) then Result := 2
       else if (Dest.Desc = 'Ljava/lang/Object;') and From.IsObject then Result := 1
       else if (From.Kind = dtString) and ((Dest.Desc = 'Ljava/lang/String;') or
@@ -3868,7 +4022,10 @@ begin
     dtSet:
       if From.Kind = dtSet then Result := 2;
     dtRecord:
-      if (From.Kind = dtRecord) and From.ObjectType and From.InheritsFrom(Dest) then Result := 2;
+      if (From.Kind = dtRecord) and From.ObjectType and From.InheritsFrom(Dest) then Result := 2
+      { an interface type for a TGUID: its identification (Convert) }
+      else if (From.Kind = dtClassRef) and (From.Elem <> nil) and (From.Elem.Kind = dtInterface) and
+        (C.TGuid <> nil) and (Dest.Desc = C.TGuid.Desc) then Result := 2;
     dtProc:
       if From.Kind in [dtProc, dtNil] then Result := 2;
     dtNil:
@@ -3898,6 +4055,22 @@ begin
       end;
 end;
 
+{ one of First's overloads takes a procedural value as its parameter I }
+function ProcParamAt(First: TDSym; I: Integer): Boolean;
+var
+  S: TDSym;
+begin
+  Result := True;
+  S := First;
+  while S <> nil do
+  begin
+    if (S.Kind = dsRoutine) and (I < S.ParamCount) and (S.Param(I).Typ <> nil) and (S.Param(I).Typ.Kind = dtProc) then
+      Exit;
+    S := S.Overloads;
+  end;
+  Result := False;
+end;
+
 function TGen.ChooseOverload(First: TDSym; ArgsNode: Integer; out Err: string): TDSym;
 var
   Args: TList;
@@ -3914,7 +4087,16 @@ begin
   try
     { a constructor [a, b ...] has no type of its own: an open array's or a set's, by the parameter }
     for I := 0 to Args.Count - 1 do
-      if IsBracketList(Integer(Args[I])) then Types.Add(nil) else Types.Add(ExprType(Integer(Args[I])));
+      if IsBracketList(Integer(Args[I])) then Types.Add(nil)
+      else
+        try
+          Types.Add(ExprType(Integer(Args[I])));
+        except
+          { a method that takes parameters named for a procedural parameter (NewLink(Self, DataChange)): no call of it
+            without its arguments - a method pointer, which the parameter's type makes }
+          on E: EDroid do
+            if ProcParamAt(First, I) then Types.Add(nil) else raise;
+        end;
     Best := -1;
     Ambiguous := False;
     Count := 0;
@@ -3936,10 +4118,14 @@ begin
             begin
               if AT <> nil then Fit := 1 else Fit := 0;
             end
+            { a var parameter: Delphi's identical type first - Val's Cardinal, Byte ... overloads before Integer's,
+              which share the JVM's int -; one of the same representation still fits }
             else if S.Param(I).Boxed then
             begin
-              if (AT <> nil) and ((AT = S.Param(I).Typ) or (AT.Desc = S.Param(I).Typ.Desc)) then Fit := 3
-              else Fit := 0;
+              if (AT = nil) or (AT.Desc <> S.Param(I).Typ.Desc) then Fit := 0
+              else if (AT = S.Param(I).Typ) or (AT.Kind = S.Param(I).Typ.Kind) and (AT.Bits = S.Param(I).Typ.Bits) and
+                (AT.Unsigned = S.Param(I).Typ.Unsigned) then Fit := 3
+              else Fit := 1;
             end
             { [a, b ...] given for an open array: an array constructor }
             else if IsBracketList(Integer(Args[I])) then
@@ -4067,8 +4253,8 @@ var
   Boxes: array of Integer;
   BoxLocs: array of TItem;
   ArgRegs, Order: array of Integer;
-  I, K, NArg, Obj, Mark: Integer;
-  A, V: TItem;
+  I, K, NArg, Obj: Integer;
+  V: TItem;
   P: TDSym;
   Op: Byte;
   Ref: string;
@@ -4132,6 +4318,16 @@ begin
     if NewObj then
     begin
       Obj := Alloc(It.Typ);
+      if It.ClassReg >= 0 then
+      begin
+        { the class a reference holds: its instance by its own <init>, the constructor called virtually below }
+        Invoke(OP_INVOKE_VIRTUAL, 'Ljava/lang/Class;->newInstance()Ljava/lang/Object;', [It.ClassReg], 1);
+        MoveResult(Obj, C.TNil);
+        Code.I21c(OP_CHECK_CAST, Obj, drType, It.Typ.Desc);
+        AddReg(Obj, False);
+      end
+      else
+      begin
       Code.I21c(OP_NEW_INSTANCE, Obj, drType, It.Typ.Desc);
       if not (It.Typ.IsJava or It.Typ.JavaRoot) then
       begin
@@ -4140,6 +4336,7 @@ begin
       end
       else
         AddReg(Obj, False);
+      end;
     end
     else if (S.Owner <> nil) and not (rfStatic in S.Flags) then
       AddReg(It.SelfReg, False);
@@ -4873,7 +5070,7 @@ begin
         else
         begin
           Regs := PropCallRegs(It, Words);
-          Invoke(OP_INVOKE_VIRTUAL, MethodRef(S), Regs, Words);
+          Invoke(PropInvoke(S), MethodRef(S), Regs, Words);
           Result.Reg := Alloc(It.Typ);
           MoveResult(Result.Reg, It.Typ);
         end;
@@ -4965,7 +5162,7 @@ begin
             SetLength(Regs, K + 1);
             Regs[K] := V.Reg;
           end;
-          Invoke(OP_INVOKE_VIRTUAL, MethodRef(S), Regs, Length(Regs));
+          Invoke(PropInvoke(S), MethodRef(S), Regs, Length(Regs));
         end;
       end;
     lkStrChar:
@@ -5053,6 +5250,18 @@ begin
   begin
     Result := Load(It, N);
     Result.Typ := Typ;
+    Exit;
+  end;
+  { an interface type for a TGUID: its identification, and its Java interface named by it for Supports }
+  if (It.Kind = ikType) and (F.Kind = dtInterface) and (C.TGuid <> nil) and (Typ.Desc = C.TGuid.Desc) then
+  begin
+    if F.Guid = '' then Error(N, Format('Interface ''%s'' has no interface identification', [F.DisplayName]));
+    Result := NewItem(ikValue, Typ);
+    if not Emit then Exit;
+    V := Load(It, N);
+    Z := Alloc(C.TStr);
+    Code.I21c(OP_CONST_STRING, Z, drString, F.Guid);
+    Result.Reg := SystemCall('IntfGuid', '(Ljava/lang/Class;Ljava/lang/String;)' + Typ.Desc, [V.Reg, Z], 2, Typ);
     Exit;
   end;
   if It.Kind in [ikVoid, ikUnit] then Error(N, 'Expression expected');
@@ -5385,7 +5594,7 @@ end;
 procedure TGen.Branch(N: Integer; Target: TDexLabel; JumpIf: Boolean);
 var
   Opnds, Ops: TIntArray;
-  K, Cnt: Integer;
+  Cnt: Integer;
   It: TItem;
 begin
   case NodeKind(N) of
@@ -5409,6 +5618,8 @@ begin
       end;
   end;
   It := Expr(N, C.TBool);
+  { a Variant as a condition: its Boolean, as Delphi 7 converts it }
+  if It.Typ.Kind = dtVariant then It := Convert(It, C.TBool, N, False);
   if It.Typ.Kind <> dtBool then Error(N, 'Type of expression must be BOOLEAN');
   if It.IsConst then
   begin
@@ -5480,6 +5691,7 @@ begin
     end;
   end;
   V := Binary(N, Ops, Opnds, Lo, Hi, C.TBool);
+  if V.Typ.Kind = dtVariant then V := Convert(V, C.TBool, Opnds[Lo], False);
   if V.Typ.Kind <> dtBool then Error(Opnds[Lo], 'Type of expression must be BOOLEAN');
   V := Load(V, Opnds[Lo]);
   if JumpIf then Code.I21t(OP_IF_NEZ, V.Reg, Target) else Code.I21t(OP_IF_EQZ, V.Reg, Target);
@@ -5788,7 +6000,9 @@ begin
   begin
     Dst := Desig(L, nil, True);
     { a procedural variable named alone (Hook;): a call, as Delphi's }
-    if (Dst.Kind in [ikLoc, ikValue]) and (Dst.Typ <> nil) and (Dst.Typ.Kind = dtProc) then CallProc(Dst, -1);
+    if (Dst.Kind in [ikLoc, ikValue]) and (Dst.Typ <> nil) and (Dst.Typ.Kind = dtProc) then CallProc(Dst, -1)
+    { a property read alone (Doc.DocumentElement;): its reader called, as Delphi's, its value dropped }
+    else if (Dst.Kind = ikLoc) and (Dst.Loc = lkProp) and Emit then Load(Dst, L);
   end
   else
     Error(L, 'Statement expected');
@@ -7773,7 +7987,10 @@ begin
     Exit;
   end;
   Loc := A;
-  if P.Mode <> pmOut then Box := BoxOf(Load(A, NArg).Reg, P.Typ, True) else Box := BoxOf(-1, P.Typ, False);
+  { an out parameter starts empty - but a record or a static array is the variable's own, whose parts the routine
+    writes, as in Delphi 7 }
+  if (P.Mode <> pmOut) or (P.Typ.Kind in [dtRecord, dtArray]) then Box := BoxOf(Load(A, NArg).Reg, P.Typ, True)
+  else Box := BoxOf(-1, P.Typ, False);
   Result := Box;
 end;
 
@@ -7789,6 +8006,13 @@ begin
   begin
     { an untyped parameter passed on: its pointer }
     if Emit then Result := Load(A, N).Reg;
+    Exit;
+  end;
+  if (A.Kind = ikValue) and A.IsConst and (A.Typ = C.TStr) then
+  begin
+    { a string constant (S.Write('RIFF', 4)): its characters as Delphi 7's bytes, as Delphi 7 passes it }
+    if Emit then
+      Result := SystemCall('StrToPChar', '(Ljava/lang/String;)Lsystem/TPtr;', [Load(A, N).Reg], 1, C.TNil);
     Exit;
   end;
   if A.Kind in [ikVoid, ikType, ikUnit, ikRoutine] then Error(N, 'Variable required');
@@ -8567,7 +8791,7 @@ end;
 procedure TDroidCompiler.MarkAddressed;
 var
   Names, Members, Bare: TStringList;
-  I, J, K: Integer;
+  I, J: Integer;
   U: TDroidUnit;
   R: TDSym;
   Ty: TDType;
@@ -9037,6 +9261,134 @@ begin
   end;
 end;
 
+function TDroidCompiler.ExportsClass: string;
+begin
+  Result := ClassDesc(FProgram.Pkg, 'D7Exports');
+end;
+
+function TDroidCompiler.ProgramName: string;
+begin
+  Result := FProgram.Name;
+end;
+
+{ a type Java passes as it is: int (Integer and the other whole numbers up to 32 bits), long (Int64), boolean, char,
+  double (Double, Real ...), float (Single), String }
+function JavaPassable(T: TDType): Boolean;
+begin
+  Result := (T <> nil) and (T.Kind in [dtInt, dtInt64, dtBool, dtChar, dtFloat, dtString]);
+end;
+
+procedure TDroidCompiler.ResolveExports;
+var
+  T: TPasCheck;
+  I, Last, J: Integer;
+  Name, Alias: string;
+  S, P: TDSym;
+  Tok: PToken;
+begin
+  if FExportNode < 0 then RaiseAt(FProgram, 0, 'An Android library exports its routines: an exports clause is missing');
+  T := FProgram.Tree;
+  FCur := FProgram;
+  I := T.Nodes[FExportNode].First + 1;
+  Last := T.Nodes[FExportNode].Last;
+  while I <= Last do
+  begin
+    { an item: [Unit.]Name [(params)] [name 'Alias'] [index N], up to a comma or the end }
+    Tok := T.Token(I);
+    if Tok.Kind <> tkIdent then RaiseAt(FProgram, I, 'Identifier expected');
+    Name := T.TokenStr(I);
+    J := I;
+    Inc(I);
+    while (I <= Last) and (T.Token(I).Kind = tkSymbol) and (T.Token(I).Symbol = syDot) do
+    begin
+      Name := T.TokenStr(I + 1);
+      J := I + 1;
+      Inc(I, 2);
+    end;
+    Alias := Name;
+    while (I <= Last) and not ((T.Token(I).Kind = tkSymbol) and (T.Token(I).Symbol in [syComma, sySemicolon])) do
+    begin
+      if (T.Token(I).Kind = tkIdent) and (T.Token(I).Directive = dvName) and (I < Last) and
+        (T.Token(I + 1).Kind = tkString) then
+      begin
+        Alias := Copy(T.TokenStr(I + 1), 2, Length(T.TokenStr(I + 1)) - 2);
+        Inc(I);
+      end;
+      Inc(I);
+    end;
+    Inc(I);
+    S := FProgram.Impl.Find(Name);
+    if S = nil then S := FProgram.Intf.Find(Name);
+    if (S = nil) or (S.Kind <> dsRoutine) then RaiseAt(FProgram, J, 'Undeclared identifier: ''' + Name + '''');
+    if S.Overloads <> nil then
+      RaiseAt(FProgram, J, 'An overloaded routine cannot be exported to Java: ''' + Name + '''');
+    if (S.ResultType <> nil) and not JavaPassable(S.ResultType) then
+      RaiseAt(FProgram, J, '''' + Name + ''' cannot be exported to Java: its result is of type ' + S.ResultType.Name);
+    if S.Params <> nil then
+      for J := 0 to S.Params.Count - 1 do
+      begin
+        P := TDSym(S.Params[J]);
+        if not (P.Mode in [pmValue, pmConst]) or P.Untyped or not JavaPassable(P.Typ) then
+          RaiseAt(FProgram, T.Nodes[FExportNode].First, '''' + Name + ''' cannot be exported to Java: its parameter ' +
+            P.Name + ' is not a value of a type Java passes (Integer, Int64, Boolean, Char, Double, Single, string)');
+      end;
+    if LibExports.IndexOfName(Alias) >= 0 then
+      RaiseAt(FProgram, T.Nodes[FExportNode].First, 'Duplicate export: ''' + Alias + '''');
+    LibExports.Add(Alias + '=' + UnitDescOf(Self, S.UnitName) + '->' + S.JavaName + S.Proto);
+  end;
+end;
+
+procedure TDroidCompiler.GenerateExports;
+var
+  Cls: TDexClass;
+  Code: TDexCode;
+  Done: TDexLabel;
+  I, Words: Integer;
+  Ref, Proto, Ret, Flag: string;
+begin
+  Cls := FDex.AddClass(ExportsClass, 'Ljava/lang/Object;', ACC_PUBLIC or ACC_FINAL);
+  Flag := ExportsClass + '->$done:Z';
+  Cls.AddField('$done', 'Z', ACC_PRIVATE or ACC_STATIC);
+  { init: once - the units' initialization and the library's block (its main) }
+  Code := Cls.AddMethod('init', '()V', ACC_PUBLIC or ACC_STATIC).Code;
+  Code.Registers := 1;
+  Done := Code.NewLabel;
+  Code.I21c(OP_SGET_BOOLEAN, 0, drField, Flag);
+  Code.I21t(OP_IF_NEZ, 0, Done);
+  Code.I11n(OP_CONST_4, 0, 1);
+  Code.I21c(OP_SPUT_BOOLEAN, 0, drField, Flag);
+  Code.Invoke(OP_INVOKE_STATIC, FProgram.Desc + '->main()V', []);
+  Code.Mark(Done);
+  Code.I10x(OP_RETURN_VOID);
+  { an export: its arguments, in the method's last registers, passed on as they came }
+  for I := 0 to LibExports.Count - 1 do
+  begin
+    Ref := ValueFromIndex(LibExports, I);
+    Proto := Copy(Ref, Pos('(', Ref), MaxInt);
+    Ret := DexReturn(Proto);
+    Words := DexArgWords(Proto, True);
+    Code := Cls.AddMethod(LibExports.Names[I], Proto, ACC_PUBLIC or ACC_STATIC).Code;
+    Code.Registers := Words + 2;
+    Code.InvokeRange(OP_INVOKE_STATIC, Ref, 2, Words);
+    if Ret = 'V' then Code.I10x(OP_RETURN_VOID)
+    else if DexIsWide(Ret) then
+    begin
+      Code.I11x(OP_MOVE_RESULT_WIDE, 0);
+      Code.I11x(OP_RETURN_WIDE, 0);
+    end
+    else if Ret[1] in ['L', '['] then
+    begin
+      Code.I11x(OP_MOVE_RESULT_OBJECT, 0);
+      Code.I11x(OP_RETURN_OBJECT, 0);
+    end
+    else
+    begin
+      Code.I11x(OP_MOVE_RESULT, 0);
+      Code.I11x(OP_RETURN, 0);
+    end;
+  end;
+end;
+
 procedure TDroidCompiler.GenerateMain;
 const
   Act = 'Landroid/app/Activity;';
@@ -9052,6 +9404,23 @@ var
   G: TGen;
   Code: TDexCode;
   TryS, TryE, Handler, After, Done: TDexLabel;
+
+  { an override Method(Event)Z of the Activity: System's Hook(Event) first - True, the event taken -, else the Activity's
+    own }
+  procedure Dispatch(const Method, Event, Hook: string);
+  begin
+    Code := Cls.AddMethod(Method, '(' + Event + ')Z', ACC_PUBLIC).Code;
+    Code.Registers := 3;                     // v0, this v1, the event v2
+    Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->' + Hook + '(Ljava/lang/Object;)Z', [2]);
+    Code.I11x(OP_MOVE_RESULT, 0);
+    Done := Code.NewLabel;
+    Code.I21t(OP_IF_EQZ, 0, Done);
+    Code.I11x(OP_RETURN, 0);
+    Code.Mark(Done);
+    Code.Invoke(OP_INVOKE_SUPER, Act + '->' + Method + '(' + Event + ')Z', [1, 2]);
+    Code.I11x(OP_MOVE_RESULT, 0);
+    Code.I11x(OP_RETURN, 0);
+  end;
 
   { an override Name(Arg) of the Activity that calls the Activity's own, then System's _ActivityEvent(Event) }
   procedure EventMethod(const Name, Arg: string; Event: Integer);
@@ -9100,6 +9469,11 @@ begin
     G.Locals.Free;
     G.Free;
   end;
+  if FLibrary then
+  begin
+    GenerateExports;
+    Exit;
+  end;
   { the Activity: runs main and shows what it wrote }
   Cls := FDex.AddClass(JavaDesc(AppPackage + '.Main'), Act, ACC_PUBLIC);
   Code := Cls.AddMethod('<init>', '()V', ACC_PUBLIC or ACC_CONSTRUCTOR).Code;
@@ -9110,7 +9484,14 @@ begin
   Code.Registers := 8;                       // this v6, the bundle v7
   Code.Invoke(OP_INVOKE_SUPER, Act + '->onCreate(Landroid/os/Bundle;)V', [6, 7]);
   Code.I11n(OP_CONST_4, 0, ThemeMode);
-  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetThemeMode(I)V', [0]);
+  Code.I11n(OP_CONST_4, 1, ControlsLook);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetLook(II)V', [0, 1]);
+  Code.I31i(OP_CONST, 0, AppBarKind);
+  Code.I31i(OP_CONST, 1, AppBarColor);
+  Code.I31i(OP_CONST, 2, AppBarTitleColor);
+  Code.I31i(OP_CONST, 3, AppBarElevation);
+  Code.I21c(OP_CONST_STRING, 4, drString, AppBarSubtitle);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetAppBar(IIIILjava/lang/String;)V', [0, 1, 2, 3, 4]);
   Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_SetActivity(Ljava/lang/Object;)V', [6]);
   TryS := Code.NewLabel;
   TryE := Code.NewLabel;
@@ -9174,28 +9555,127 @@ begin
   Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_PermissionsResult(ILjava/lang/Object;Ljava/lang/Object;)V',
     [1, 2, 3]);
   Code.I10x(OP_RETURN_VOID);
-  { the device's keys: System's _KeyEvent first (the Forms unit's controls), the Activity's own dispatch for the rest }
-  Code := Cls.AddMethod('dispatchKeyEvent', '(Landroid/view/KeyEvent;)Z', ACC_PUBLIC).Code;
-  Code.Registers := 3;                       // this v1, the event v2
-  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_KeyEvent(Ljava/lang/Object;)Z', [2]);
-  Code.I11x(OP_MOVE_RESULT, 0);
-  Done := Code.NewLabel;
-  Code.I21t(OP_IF_EQZ, 0, Done);
-  Code.I11x(OP_RETURN, 0);
-  Code.Mark(Done);
-  Code.Invoke(OP_INVOKE_SUPER, Act + '->dispatchKeyEvent(Landroid/view/KeyEvent;)Z', [1, 2]);
-  Code.I11x(OP_MOVE_RESULT, 0);
-  Code.I11x(OP_RETURN, 0);
+  { the running program started again by an intent - a share, a link -: the activity's intent is it from now on, and
+    System's _NewIntent tells the program }
+  Code := Cls.AddMethod('onNewIntent', '(Landroid/content/Intent;)V', ACC_PUBLIC).Code;
+  Code.Registers := 2;                       // this v0, the intent v1
+  Code.Invoke(OP_INVOKE_SUPER, Act + '->onNewIntent(Landroid/content/Intent;)V', [0, 1]);
+  Code.Invoke(OP_INVOKE_VIRTUAL, Act + '->setIntent(Landroid/content/Intent;)V', [0, 1]);
+  Code.Invoke(OP_INVOKE_STATIC, 'Lsystem/System;->_NewIntent(Ljava/lang/Object;)V', [1]);
+  Code.I10x(OP_RETURN_VOID);
+  { the device's keys: System's _KeyEvent first (the Forms unit's controls), the Activity's own dispatch for the rest; the
+    touches the same way, System's _TouchEvent first (a drawer's swipe from the form's edge) }
+  Dispatch('dispatchKeyEvent', 'Landroid/view/KeyEvent;', '_KeyEvent');
+  Dispatch('dispatchTouchEvent', 'Landroid/view/MotionEvent;', '_TouchEvent');
 end;
 
+function TDroidCompiler.ReloadUnitText: string;
+var
+  I, K, J: Integer;
+  U: TDroidUnit;
+  Names, Frames: TStringList;
+  Body, Calls, Stmts, FormClass, Why, Err: string;
+
+  procedure AddUse(const Name: string);
+  begin
+    if not SameText(Name, 'System') and not SameText(Name, 'SysInit') and (Names.IndexOf(Name) < 0) then
+      Names.Add(Name);
+  end;
+
+  { the statements of FormTexts[I]'s changes; False with ReloadWhy }
+  function Changes(I: Integer; Frames: TStrings): Boolean;
+  begin
+    Result := False;
+    K := ReloadFrom.IndexOf(FormTexts[I]);
+    if K < 0 then
+    begin
+      ReloadWhy := Format('%s has a new form', [FormTexts[I]]);
+      Exit;
+    end;
+    Stmts := DfmReloadText(TDroidAsset(ReloadFrom.Objects[K]).Data, TDroidAsset(FormTexts.Objects[I]).Data, Frames,
+      FormClass, Why, Err);
+    if Err <> '' then Why := Err;
+    if Why <> '' then ReloadWhy := FormTexts[I] + ': ' + Why;
+    Result := Why = '';
+  end;
+
+begin
+  Result := '';
+  Names := TStringList.Create;
+  Frames := TStringList.Create;
+  try
+    for I := 0 to ReloadFrom.Count - 1 do
+      if FormTexts.IndexOf(ReloadFrom[I]) < 0 then
+      begin
+        ReloadWhy := Format('the form of %s is no longer in the program', [ReloadFrom[I]]);
+        Exit;
+      end;
+    { the forms and frames whose own texts changed: a frame's placed on a form gets all the form gives it again }
+    for I := 0 to FormTexts.Count - 1 do
+    begin
+      if not Changes(I, nil) then Exit;
+      if Stmts <> '' then Frames.Add(FormClass);
+    end;
+    AddUse('Classes');
+    AddUse('Forms');
+    Body := '';
+    Calls := '';
+    { a unit's form after those of the units it reads (its frames, its ancestor), which were read after it }
+    for I := FormTexts.Count - 1 downto 0 do
+    begin
+      if not Changes(I, Frames) then Exit;
+      if Stmts = '' then Continue;
+      Inc(ReloadCount);
+      U := TDroidUnit(FUnits.Objects[FUnits.IndexOf(FormTexts[I])]);
+      for J := 0 to U.IntfUses.Count - 1 do AddUse(TDroidUnit(U.IntfUses[J]).Name);
+      for J := 0 to U.ImplUses.Count - 1 do AddUse(TDroidUnit(U.ImplUses[J]).Name);
+      AddUse(U.Name);
+      { the statements' strings may hold a '%': no Format }
+      Body := Body + 'procedure Change' + IntToStr(ReloadCount) + '(F: ' + FormClass + ');'#13#10'begin'#13#10'  with F do'#13#10 +
+        '  begin'#13#10'    ' + Stmts + #13#10'  end;'#13#10'end;'#13#10#13#10;
+      Calls := Calls + Format('  if C is %s then Change%d(%s(C));'#13#10, [FormClass, ReloadCount, FormClass]);
+    end;
+    if ReloadCount = 0 then Exit;
+    Result := 'unit ' + ReloadUnit + ';'#13#10#13#10'interface'#13#10#13#10'procedure ApplyForms;'#13#10#13#10 +
+      'implementation'#13#10#13#10'uses'#13#10'  ' + StringReplace(Trim(Names.Text), #13#10, ', ', [rfReplaceAll]) +
+      ';'#13#10#13#10 + Body + 'procedure Change(C: TComponent);'#13#10'begin'#13#10 + Calls + 'end;'#13#10#13#10 +
+      'procedure ApplyForms;'#13#10'begin'#13#10'  ApplyFormChanges(Change);'#13#10'end;'#13#10#13#10'end.'#13#10;
+  finally
+    Frames.Free;
+    Names.Free;
+  end;
+end;
 function TDroidCompiler.CompileProgram(const FileName: string; out Dex: string): Boolean;
 var
   U: TDroidUnit;
   I: Integer;
-  Changed: Boolean;
+
+  procedure DeclareAll;
+  var
+    I: Integer;
+    Changed: Boolean;
+  begin
+    repeat
+      Changed := False;
+      for I := 0 to FUnits.Count - 1 do
+        if not TDroidUnit(FUnits.Objects[I]).ImplDone then
+        begin
+          DeclareImpl(TDroidUnit(FUnits.Objects[I]));
+          Changed := True;
+          Break;
+        end;
+    until not Changed;
+  end;
+
 begin
   Result := False;
   Dex := '';
+  for I := 0 to FormTexts.Count - 1 do FormTexts.Objects[I].Free;
+  FormTexts.Clear;
+  ReloadWhy := '';
+  ReloadCount := 0;
+  FReloadFile := '';
+  FReloadText := '';
   ErrorText := '';
   ErrorFile := '';
   ErrorLine := 0;
@@ -9215,21 +9695,29 @@ begin
     FCur := U;
     ParseUnit(U);
     if (U.Tree.NodeCount = 0) or (U.Tree.Nodes[0].Kind <> pnProgram) then RaiseAt(U, 0, 'PROGRAM expected');
-    if (U.Tree.Token(0).Kind = tkKeyword) and (U.Tree.Token(0).Keyword = kwProgram) then
+    FLibrary := (U.Tree.Token(0).Kind = tkKeyword) and (U.Tree.Token(0).Keyword = kwLibrary);
+    FExportNode := -1;
+    LibExports.Clear;
+    if (U.Tree.Token(0).Kind = tkKeyword) and (U.Tree.Token(0).Keyword in [kwProgram, kwLibrary]) then
       U.Name := U.Tree.TokenStr(1);
     NameUnit(U);
     FUnits.AddObject(U.Name, U);
     DeclareIntf(U);
-    repeat
-      Changed := False;
-      for I := 0 to FUnits.Count - 1 do
-        if not TDroidUnit(FUnits.Objects[I]).ImplDone then
-        begin
-          DeclareImpl(TDroidUnit(FUnits.Objects[I]));
-          Changed := True;
-          Break;
-        end;
-    until not Changed;
+    DeclareAll;
+    { Apply Form Changes: the unit of the changes, beside the program's (none changed: no DEX) }
+    if ReloadFrom <> nil then
+    begin
+      FReloadText := ReloadUnitText;
+      if FReloadText = '' then
+      begin
+        Result := True;
+        Exit;
+      end;
+      FReloadFile := ExtractFilePath(U.FileName) + ReloadUnit + '.pas';
+      LoadUnit(ReloadUnit, -1, FReloadFile);
+      DeclareAll;
+    end;
+    if FLibrary then ResolveExports;
     MarkAddressed;
     FOrder.Clear;
     for I := 0 to FUnits.Count - 1 do
@@ -9238,7 +9726,7 @@ begin
       FOrder.Add(FUnits.Objects[I]);
     end;
     GenerateMain;
-    Dex := FDex.Build;
+    if ReloadFrom <> nil then Dex := FDex.BuildPackage(ReloadPackage) else Dex := FDex.Build;
     Result := True;
   except
     on E: EDroid do

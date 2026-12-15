@@ -1530,13 +1530,13 @@ object ProjOptionsFrame: TProjOptionsFrame
       end
     end
     object tsAndroid: TTabSheet
-      Caption = 'Android'
+      Caption = 'Android\General'
       TabVisible = False
       object anGroupBox1: TGroupBox
         Left = 9
         Top = 9
         Width = 620
-        Height = 194
+        Height = 165
         Caption = ' Package '
         TabOrder = 0
         object lblAndroidPackage: TLabel
@@ -1587,14 +1587,6 @@ object ProjOptionsFrame: TProjOptionsFrame
           Caption = 'Tar&get SDK:'
           FocusControl = edAndroidTargetSdk
         end
-        object lblAndroidTheme: TLabel
-          Left = 9
-          Top = 139
-          Width = 40
-          Height = 15
-          Caption = '&Theme:'
-          FocusControl = cbAndroidTheme
-        end
         object edAndroidPackage: TEdit
           Left = 138
           Top = 20
@@ -1637,31 +1629,18 @@ object ProjOptionsFrame: TProjOptionsFrame
           Height = 23
           TabOrder = 5
         end
-        object cbAndroidTheme: TComboBox
-          Left = 138
-          Top = 136
-          Width = 142
-          Height = 23
-          Style = csDropDownList
-          ItemHeight = 15
-          TabOrder = 6
-          Items.Strings = (
-            'Follow the device'
-            'Light'
-            'Dark')
-        end
         object chkAndroidDebuggable: TCheckBox
           Left = 138
-          Top = 167
+          Top = 138
           Width = 473
           Height = 19
           Caption = '&Debuggable (a debugger may attach to the program; off for a release)'
-          TabOrder = 7
+          TabOrder = 6
         end
       end
       object anGroupBox2: TGroupBox
         Left = 9
-        Top = 209
+        Top = 180
         Width = 620
         Height = 82
         Caption = ' Permissions (one a line: android.permission.INTERNET ...) '
@@ -1678,7 +1657,7 @@ object ProjOptionsFrame: TProjOptionsFrame
       end
       object anGroupBox3: TGroupBox
         Left = 9
-        Top = 297
+        Top = 268
         Width = 620
         Height = 115
         Caption = ' Signing '
@@ -1725,6 +1704,174 @@ object ProjOptionsFrame: TProjOptionsFrame
           Height = 19
           Caption = 'Also write an App &Bundle (.aab) for Google Play, signed with the same key'
           TabOrder = 2
+        end
+      end
+    end
+    object tsAndroidAppearance: TTabSheet
+      Caption = 'Android\Appearance'
+      TabVisible = False
+      object abGroupTheme: TGroupBox
+        Left = 9
+        Top = 9
+        Width = 620
+        Height = 81
+        Caption = ' Look '
+        TabOrder = 0
+        object lblAndroidTheme: TLabel
+          Left = 9
+          Top = 23
+          Width = 40
+          Height = 15
+          Caption = '&Theme:'
+          FocusControl = cbAndroidTheme
+        end
+        object cbAndroidTheme: TComboBox
+          Left = 138
+          Top = 20
+          Width = 204
+          Height = 23
+          Style = csDropDownList
+          ItemHeight = 15
+          TabOrder = 0
+          Items.Strings = (
+            'Follow the device'
+            'Light'
+            'Dark')
+        end
+        object lblAndroidControls: TLabel
+          Left = 9
+          Top = 52
+          Width = 52
+          Height = 15
+          Caption = '&Controls:'
+          FocusControl = cbAndroidControls
+        end
+        object cbAndroidControls: TComboBox
+          Left = 138
+          Top = 49
+          Width = 204
+          Height = 23
+          Style = csDropDownList
+          ItemHeight = 15
+          TabOrder = 1
+          Items.Strings = (
+            'As designed'
+            'The device'#39's')
+        end
+      end
+      object abGroupAppBar: TGroupBox
+        Left = 9
+        Top = 96
+        Width = 620
+        Height = 160
+        Caption = ' Top app bar '
+        TabOrder = 1
+        object lblAppBar: TLabel
+          Left = 9
+          Top = 23
+          Width = 67
+          Height = 15
+          Caption = '&Background:'
+          FocusControl = cbAppBar
+        end
+        object lblAppBarTitle: TLabel
+          Left = 9
+          Top = 52
+          Width = 67
+          Height = 15
+          Caption = '&Title colour:'
+          FocusControl = cbAppBarTitle
+        end
+        object lblAppBarSubtitle: TLabel
+          Left = 9
+          Top = 81
+          Width = 48
+          Height = 15
+          Caption = '&Subtitle:'
+          FocusControl = edAppBarSubtitle
+        end
+        object lblAppBarElevation: TLabel
+          Left = 9
+          Top = 110
+          Width = 85
+          Height = 15
+          Caption = '&Elevation (dp):'
+          FocusControl = edAppBarElevation
+        end
+        object lblAppBarElevationNote: TLabel
+          Left = 206
+          Top = 110
+          Width = 167
+          Height = 15
+          Caption = 'Empty: the theme'#39's shadow'
+        end
+        object lblAppBarBackNote: TLabel
+          Left = 138
+          Top = 136
+          Width = 473
+          Height = 15
+          AutoSize = False
+          Caption = 'A form shown over the main one gets a back arrow in the bar, which closes it.'
+        end
+        object cbAppBar: TComboBox
+          Left = 138
+          Top = 20
+          Width = 204
+          Height = 23
+          Style = csDropDownList
+          ItemHeight = 15
+          TabOrder = 0
+          OnChange = cbAppBarChange
+          Items.Strings = (
+            'The theme'#39's'
+            'The primary colour'
+            'This colour:'
+            'None: no top app bar')
+        end
+        object clrAppBar: TColorBox
+          Left = 350
+          Top = 20
+          Width = 204
+          Height = 22
+          Style = [cbStandardColors, cbExtendedColors, cbCustomColor, cbPrettyNames]
+          ItemHeight = 16
+          TabOrder = 1
+        end
+        object cbAppBarTitle: TComboBox
+          Left = 138
+          Top = 49
+          Width = 204
+          Height = 23
+          Style = csDropDownList
+          ItemHeight = 15
+          TabOrder = 2
+          OnChange = cbAppBarChange
+          Items.Strings = (
+            'The background'#39's'
+            'This colour:')
+        end
+        object clrAppBarTitle: TColorBox
+          Left = 350
+          Top = 49
+          Width = 204
+          Height = 22
+          Style = [cbStandardColors, cbExtendedColors, cbCustomColor, cbPrettyNames]
+          ItemHeight = 16
+          TabOrder = 3
+        end
+        object edAppBarSubtitle: TEdit
+          Left = 138
+          Top = 78
+          Width = 473
+          Height = 23
+          TabOrder = 4
+        end
+        object edAppBarElevation: TEdit
+          Left = 138
+          Top = 107
+          Width = 60
+          Height = 23
+          TabOrder = 5
         end
       end
     end

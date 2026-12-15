@@ -19,9 +19,9 @@
 
 [Setup]
 AppName=RAD Studio
-AppVerName=RAD Studio 2.1.0.0
+AppVerName=RAD Studio 2.2.2.0
 AppId={{3DD5CDA0-651E-436C-8E93-9EFD39F13E7E}
-AppVersion=2.1.0.0
+AppVersion=2.2.2.0
 AppPublisher=rad6studio
 SetupIconFile=..\source\RAD_Logo.ico
 AppPublisherURL=https://github.com/tony2u/rad6studio
@@ -29,7 +29,7 @@ AppSupportURL=https://github.com/tony2u/rad6studio/issues
 AppUpdatesURL=https://github.com/tony2u/rad6studio/releases
 DefaultDirName={code:BcbDir}
 DefaultGroupName=RAD Studio
-OutputBaseFilename=RADStudio-2.1.0.0-setup
+OutputBaseFilename=RADStudio-2.2.2.0-setup
 OutputDir=..\dist
 UninstallDisplayIcon={app}\Bin\RAD6Studio.exe
 UninstallDisplayName=RAD Studio
@@ -50,12 +50,23 @@ Source: "fonts\JetBrainsMono-Regular.ttf"; DestDir: "{commonfonts}"; FontInstall
 Source: "fonts\JetBrainsMono-Bold.ttf"; DestDir: "{commonfonts}"; FontInstall: "JetBrains Mono"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "fonts\JetBrainsMono-Italic.ttf"; DestDir: "{commonfonts}"; FontInstall: "JetBrains Mono"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "fonts\JetBrainsMono-BoldItalic.ttf"; DestDir: "{commonfonts}"; FontInstall: "JetBrains Mono"; Flags: onlyifdoesntexist uninsneveruninstall
+; Roboto, Android's typeface: a Material control whose font is a raster font draws its text in it on Windows
+Source: "fonts\Roboto-Regular.ttf"; DestDir: "{commonfonts}"; FontInstall: "Roboto"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "fonts\Roboto-Medium.ttf"; DestDir: "{commonfonts}"; FontInstall: "Roboto"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "fonts\Roboto-Bold.ttf"; DestDir: "{commonfonts}"; FontInstall: "Roboto"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "fonts\Roboto-Italic.ttf"; DestDir: "{commonfonts}"; FontInstall: "Roboto"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "fonts\Roboto-BoldItalic.ttf"; DestDir: "{commonfonts}"; FontInstall: "Roboto"; Flags: onlyifdoesntexist uninsneveruninstall
 ; the IDE: Bin, and the documents Setup installs beside it
 #include "payload-files-bcb6.iss"
 ; the AI assistant and Git, the same experts D6 Studio's Setup installs into
 ; Delphi 6: C++Builder 6's IDE loads them as its design packages
 Source: "payload-bcb6\Projects\Bpl\AiHarness.bpl"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: aiharness
 Source: "payload-bcb6\Projects\Bpl\GitExpert.bpl"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: gitexpert
+; the Material controls of Android forms: the run-time and design-time packages, their palette page
+Source: "payload-bcb6\Projects\Bpl\MaterialControls60.bpl"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: material
+Source: "payload-bcb6\Projects\Bpl\MaterialControls.dcp"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: material
+Source: "payload-bcb6\Projects\Bpl\dclMaterialControls60.bpl"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: material
+Source: "payload-bcb6\Projects\Bpl\dclMaterialControls.dcp"; DestDir: "{app}\Projects\Bpl"; Flags: ignoreversion; Tasks: material
 ; the patch and its applier stay under {app}\RAD6Studio: Setup applies them at
 ; the end of the installation and they put C++Builder 6's own files back at
 ; uninstall
@@ -65,17 +76,25 @@ Source: "payload-bcb6\Apply-PatchBCB6.ps1"; DestDir: "{app}\RAD6Studio"; Flags: 
 [Tasks]
 Name: "aiharness"; Description: "&AI assistant, an expert of the IDE (View > AI Assistant)"; GroupDescription: "Components:"
 Name: "gitexpert"; Description: "&Git, an expert of the IDE (View > Git, View > Git History)"; GroupDescription: "Components:"
+Name: "material"; Description: "&Material controls of Android forms: the palette page Material Controls, their units on the library path, their text in Roboto"; GroupDescription: "Components:"
 
 [Registry]
 ; as Delphi 6's installed packages: both C++Builder 6's IDE and RAD Studio load
 ; the design packages of this list (Components | Install Packages)
 Root: HKCU; Subkey: "Software\Borland\C++Builder\6.0\Known Packages"; ValueType: string; ValueName: "{app}\Projects\Bpl\AiHarness.bpl"; ValueData: "AI Harness"; Tasks: aiharness; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Borland\C++Builder\6.0\Known Packages"; ValueType: string; ValueName: "{app}\Projects\Bpl\GitExpert.bpl"; ValueData: "Git"; Tasks: gitexpert; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Borland\C++Builder\6.0\Known Packages"; ValueType: string; ValueName: "{app}\Projects\Bpl\MaterialControls60.bpl"; ValueData: "Material Controls"; Tasks: material; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Borland\C++Builder\6.0\Known Packages"; ValueType: string; ValueName: "{app}\Projects\Bpl\dclMaterialControls60.bpl"; ValueData: "Material Controls (design)"; Tasks: material; Flags: uninsdeletevalue
 
 [InstallDelete]
 ; the desktop shortcut of RAD6 Studio (the name before the rename), so an
 ; update does not leave it beside RAD Studio's
 Type: files; Name: "{autodesktop}\RAD6 Studio.lnk"
+; an earlier version put the demos straight in Demos: 2.2.2.0 has them under Demos\RAD6Studio, a folder each
+Type: filesandordirs; Name: "{app}\Demos\AndroidDemos"
+Type: filesandordirs; Name: "{app}\Demos\AndroidDemoCpp"
+Type: filesandordirs; Name: "{app}\Demos\ModernDemo"
+Type: filesandordirs; Name: "{app}\Demos\OtaDemo"
 
 [Run]
 Filename: "{app}\Bin\RAD6Studio.exe"; Description: "{cm:LaunchProgram,RAD Studio}"; Flags: postinstall skipifsilent nowait
@@ -179,6 +198,76 @@ begin
   end;
 end;
 
+{ the Material controls: their packages, their palette page and their units }
+procedure RemoveMaterial;
+begin
+  DeleteFile(ExpandConstant('{app}') + '\Projects\Bpl\MaterialControls60.bpl');
+  DeleteFile(ExpandConstant('{app}') + '\Projects\Bpl\MaterialControls.dcp');
+  DeleteFile(ExpandConstant('{app}') + '\Projects\Bpl\dclMaterialControls60.bpl');
+  DeleteFile(ExpandConstant('{app}') + '\Projects\Bpl\dclMaterialControls.dcp');
+  RegDeleteValue(HKEY_CURRENT_USER, BcbKey + '\Known Packages',
+    ExpandConstant('{app}') + '\Projects\Bpl\MaterialControls60.bpl');
+  RegDeleteValue(HKEY_CURRENT_USER, BcbKey + '\Known Packages',
+    ExpandConstant('{app}') + '\Projects\Bpl\dclMaterialControls60.bpl');
+  DelTree(ExpandConstant('{app}') + '\Components\Android', True, True, True);
+end;
+
+{ ---- the library path: C++Builder 6's Library\Search Path gets Components\Android ---- }
+
+procedure AddOnePath(const Entry: String);
+var
+  S: String;
+begin
+  if not RegQueryStringValue(HKCU, BcbKey + '\Library', 'Search Path', S) then
+    S := '';
+  if Pos(';' + Entry + ';', ';' + S + ';') = 0 then
+  begin
+    if (S <> '') and (S[Length(S)] <> ';') then S := S + ';';
+    RegWriteStringValue(HKCU, BcbKey + '\Library', 'Search Path', S + Entry);
+  end;
+end;
+
+procedure AddLibraryPath;
+begin
+  if WizardIsTaskSelected('material') then
+    AddOnePath(ExpandConstant('{app}') + '\Components\Android');
+end;
+
+function RemovePathEntry(const List, Entry: String): String;
+var
+  S, Item: String;
+  P: Integer;
+begin
+  Result := '';
+  S := List;
+  repeat
+    P := Pos(';', S);
+    if P = 0 then
+      Item := S
+    else
+      Item := Copy(S, 1, P - 1);
+    if (Item <> '') and (CompareText(Item, Entry) <> 0) then
+    begin
+      if Result <> '' then
+        Result := Result + ';';
+      Result := Result + Item;
+    end;
+    if P = 0 then Break;
+    S := Copy(S, P + 1, MaxInt);
+  until False;
+end;
+
+procedure RemoveLibraryPath;
+var
+  S: String;
+begin
+  if RegQueryStringValue(HKCU, BcbKey + '\Library', 'Search Path', S) then
+  begin
+    S := RemovePathEntry(S, ExpandConstant('{app}') + '\Components\Android');
+    RegWriteStringValue(HKCU, BcbKey + '\Library', 'Search Path', S);
+  end;
+end;
+
 function SetupTextPath: String;
 begin
   Result := StudioPath + '\setup.txt';
@@ -224,6 +313,12 @@ begin
     SaveStringToFile(SetupTextPath, Text, False);
     if not RunPatch(False, ExpandConstant('{tmp}\patch.log')) then
       RaiseException('RAD Studio: applying the C++Builder 6 patch failed.');
+    { the Material controls: their units on the library path; a task left out drops them from an earlier
+      installation }
+    if WizardIsTaskSelected('material') then
+      AddLibraryPath
+    else
+      RemoveMaterial;
   end;
 end;
 
@@ -253,7 +348,11 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    RemoveMaterial;
+    RemoveLibraryPath;
     RunPatch(True, ExpandConstant('{tmp}\patch-restore.log'));
+  end;
 end;
 
 function InitializeSetup: Boolean;

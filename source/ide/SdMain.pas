@@ -30,8 +30,8 @@ uses
   SdCustomizeDlg, SdKeymaps, SdCpuView, SdDebugInspector, SdWatchViewFrame, SdTodo, SdAddTodoDlg, SdNewCompDlg, SdPackageViewFrame,
   SdPackageAddDlg, SdNavHistory, SdOptionsDlg, SdOtaCore, SdMessageView, SdResourceViewFrame, SdResources,
   SdResImage, SdResPage, SdOtaPalette, SdPaletteEngine, SdPaletteBar, SdOtaViews, SdOtaToDo, SdNavBar, SdPageBar, SdZoom, SdHistory,
-  SdHistoryFrame, SdUpdate, SdRefactor, SdRefactorGen, SdRefactorClean, SdRefactorMove, SdRefactorView, SdMetrics, SdMetricsView, SdProfile, SdProfSampler, SdProfilerView, SdTests, SdTestView, SdTestExplorer, SdDataTools, SdUpdater, SdDesktops, SdResTools, SdPackageTools, SdRefactorTools, SdFormTools, SdStructTools, SdRunTools, SdEncTools, SdNewTestDlg, SdCoverage, SdDbgLeaks, SdLeaksView, SdProcStats, SdDiagView, SdCallHierarchyFrame, SdTypeHierarchyFrame, SdTypeHierarchy,
-  SdRefactorDlg, SdRefactorListDlg, SdChangeParamsDlg, SdMacros, SdMacrosView, SdBookmarksView, SdMacroPlayDlg, SdFileExplorer, SdDataExplorer, SdDataDrivers, SdDataDrop, SdQueryResults, SdSqlScript, SdRichView, SdInsight, SdCodeLens, SdUnitIndex, SdQuickFix, SdSpell,
+  SdHistoryFrame, SdUpdate, SdRefactor, SdRefactorGen, SdRefactorClean, SdRefactorMove, SdRefactorView, SdMetrics, SdMetricsView, SdProfile, SdProfSampler, SdProfilerView, SdTests, SdTestView, SdTestExplorer, SdDataTools, SdUpdater, SdDesktops, SdResTools, SdPackageTools, SdRefactorTools, SdFormTools, SdStructTools, SdRunTools, SdEncTools, SdFormReload, SdNewTestDlg, SdCoverage, SdDbgLeaks, SdLeaksView, SdProcStats, SdDiagView, SdCallHierarchyFrame, SdTypeHierarchyFrame, SdTypeHierarchy,
+  SdRefactorDlg, SdRefactorListDlg, SdChangeParamsDlg, SdMacros, SdMacrosView, SdBookmarksView, SdLogcatView, SdMacroPlayDlg, SdFileExplorer, SdDataExplorer, SdDataDrivers, SdDataDrop, SdQueryResults, SdSqlScript, SdRichView, SdInsight, SdCodeLens, SdUnitIndex, SdQuickFix, SdSpell,
   SdUnitGraph, SdDiagram, SdCaptionBar, SdHash, SdPanels;
 
 const
@@ -69,7 +69,7 @@ type
   TAppBuilder = class;
 
   { the projects of one file that New makes (TAppBuilder.NewProjectOfKind) }
-  TNewProjectKind = (npConsole, npPackage, npDll, npTests);
+  TNewProjectKind = (npConsole, npPackage, npDll, npTests, npAndroidLibrary);
 
   { how a project opens (TAppBuilder.OpenProject): a group of its own - the group before is closed
     (an expert's OpenProject with NewProjGroup True) -, into the open group, which keeps its
@@ -268,6 +268,7 @@ type
 {$ENDIF}
     aNewConsole: TAction;
     aNewPackage: TAction;
+    aNewAndroidApp: TAction;
     FileNewUnitCommand: TAction;
     FileNewVclFormCommand: TAction;
     FileNewVclDataModuleCommand: TAction;
@@ -424,6 +425,7 @@ type
     RunPauseCommand: TAction;
     RunResetCommand: TAction;
     aApplyCodeChanges: TAction;
+    aApplyFormChanges: TAction;
     aRestartRoutine: TAction;
     RunEvalModCommand: TAction;
     RunAddWatchCommand: TAction;
@@ -569,6 +571,7 @@ type
     ReopenActions: TActionList;
     VerbActions: TActionList;
     WindowActions: TActionList;
+    DeviceActions: TActionList;
     ToolActions: TActionList;
     WatchGroupActions: TActionList;
     InspCategoryActions: TActionList;
@@ -597,6 +600,8 @@ type
 {$IFDEF RAD6}
   FileNewCppApplicationItem: TMenuItem;
 {$ENDIF}
+    miNewAndroidApp: TMenuItem;
+    miNewProjectsSep: TMenuItem;
     FileNewVclDataModule: TMenuItem;
     FileNewVclFormItem: TMenuItem;
     FileNewVclFrameItem: TMenuItem;
@@ -751,6 +756,7 @@ type
     ViewThreadsItem: TMenuItem;
     ViewModulesItem: TMenuItem;
     ViewEventLogItem: TMenuItem;
+    ViewLogcatItem: TMenuItem;
     N14: TMenuItem;
     ViewCPUItem: TMenuItem;
     ViewFPUItem: TMenuItem;
@@ -803,6 +809,9 @@ type
     miRunProfile: TMenuItem;
     RunAttachtoProcessItem: TMenuItem;
     RunParametersItem: TMenuItem;
+    miRunAndroidDevice: TMenuItem;
+    miRunDeviceAuto: TMenuItem;
+    miRunDeviceSep: TMenuItem;
     RunRegisterComItem: TMenuItem;
     RunUnregisterComItem: TMenuItem;
     RunParametersSeparator: TMenuItem;
@@ -863,6 +872,7 @@ type
     miHelpInternet: TMenuItem;
     miHelpComponents: TMenuItem;
     miHelpCOM: TMenuItem;
+    miAndroidGuideSeparator: TMenuItem;
     miWinSDKSeparator: TMenuItem;
     HelpWinSDKItem: TMenuItem;
     miAndroidGuide: TMenuItem;
@@ -871,6 +881,7 @@ type
     HelpAboutItem: TMenuItem;
     miCheckUpdates: TMenuItem;
     miBugReport: TMenuItem;
+    miBugReportSeparator: TMenuItem;
     miAboutSeparator: TMenuItem;
     miFeatures: TMenuItem;
     miReleaseNotes: TMenuItem;
@@ -989,6 +1000,7 @@ type
     miViewMetrics: TMenuItem;
     miViewProfiler: TMenuItem;
     miViewLeaks: TMenuItem;
+    miViewCrashReports: TMenuItem;
     miViewHeap: TMenuItem;
     miViewDiagTools: TMenuItem;
     miViewBookmarks: TMenuItem;
@@ -1045,8 +1057,11 @@ type
     aViewMetrics: TAction;
     aViewProfiler: TAction;
     aViewLeaks: TAction;
+    aViewCrashReports: TAction;
     aViewHeap: TAction;
     aViewDiagTools: TAction;
+    aViewLogcat: TAction;
+    aRunDeviceAuto: TAction;
     aViewBookmarks: TAction;
     aViewSearchResults: TAction;
     aViewCallHierarchy: TAction;
@@ -1387,6 +1402,7 @@ type
     procedure AddCppNewItem;
 {$ENDIF}
     procedure ActNewConsole(Sender: TObject);
+    procedure ActNewAndroidApp(Sender: TObject);
     procedure ActNewPackage(Sender: TObject);
     procedure ActNewUnit(Sender: TObject);
     procedure ActNewForm(Sender: TObject);
@@ -1418,6 +1434,7 @@ type
     procedure PaletteBarPopupPopup(Sender: TObject);
     procedure ActSearch(Sender: TObject);
     procedure ActView(Sender: TObject);
+    procedure ActRunDevice(Sender: TObject);
     { a .sql page's Run Statement and Run Script; its connection chosen on the SQL bar }
     procedure ActSql(Sender: TObject);
     procedure SqlConnectionChange(Sender: TObject);
@@ -1626,10 +1643,15 @@ type
     FBookmarkView: TBookmarksView; // View | Code Windows | Bookmarks: the open files' bookmarks (SdBookmarksView)
     FBookmarkPanel: TSdDockPanel; // ... its view of the dock
     FBookmarkHost: TBookmarkHost; // ... what it asks of the IDE
+    FLogcatView: TLogcatView;     // View | Debug Windows | Logcat: the Android device's log (SdLogcatView)
+    FLogcatPanel: TSdDockPanel;   // ... its view of the dock
+    FLogcatHost: TLogcatHost;     // ... what it asks of the IDE
+    FDevices: TStringList;        // Run | Android Device's devices: serial=description, as the menu lists them
     FMetricsCancel: Boolean; // ... Esc pressed while they are computed
     FRun: TSdRunTools; // the program the IDE runs: profiler, Diagnostic Tools, leaks (SdRunTools)
     FTests: TSdTestExplorer; // the Test Explorer: its tests, runs, marks and commands (SdTestExplorer)
     FEnc: TSdEncTools; // Edit and Continue: Run | Apply Code Changes (SdEncTools)
+    FReload: TSdFormReload; // Run | Apply Form Changes of an Android program (SdFormReload)
     FBrowserFresh: Boolean; // just built (Browse Symbol): showing it builds nothing
     FBrowserStale: Boolean; // a unit of the active project was saved since the Browser was built
     FBrowserPosted: Boolean; // WM_SDBROWSERREBUILD is on its way
@@ -1672,6 +1694,7 @@ type
     FFlickerDone: Boolean; // UIReduceFlicker ran again on the first idle (for what was made since FormCreate)
     FReopenBatch: Boolean; // files open in a batch (LoadDesktop): the Reopen menus are made once, after it
     FReopenStale: Boolean; // ... and a file was added to the recent files meanwhile
+    FUnreadable: string; // the last file an open found missing or could not read (Reopen drops it from the list)
     FStartMaximized: Boolean; // [Layout] Maximized, read by LoadState, given to the window by ApplyStartState
     FFilledMenus: TList; // the submenus filled by their OnClick when their menu opened (FillSubmenus)
     FFindLo, FFindHi: Integer; // Find / Replace with Selected text: the range taken from the selection
@@ -1790,6 +1813,7 @@ type
     procedure UpdateCaption;
     procedure UpdateReopenMenu;
     procedure ReopenExecute(Sender: TObject);
+    procedure ClearRecentExecute(Sender: TObject);
     { the main menu: the lists that come from data are made again when their menu opens }
     procedure WMInitMenuPopup(var Message: TWMInitMenuPopup); message WM_INITMENUPOPUP;
     procedure WMExitMenuLoop(var Message: TMessage); message WM_EXITMENULOOP;
@@ -1797,6 +1821,9 @@ type
     procedure WMEndSession(var Message: TWMEndSession); message WM_ENDSESSION;
     procedure WMShowWindow(var Message: TWMShowWindow); message WM_SHOWWINDOW;
     procedure UpdatePageItems(Menu: TMenuItem; Sorted: Boolean);
+    { Run | Android Device: the devices adb reaches, the one chosen checked }
+    procedure UpdateDeviceItems;
+    procedure FillDataMenu(Item: TMenuItem);
     procedure ActiveControlChange(Sender: TObject);
     procedure DockFocusChanged(Sender: TObject);
     procedure AddTwins(const Pairs: array of TAction);
@@ -2124,7 +2151,6 @@ type
     procedure LoadCompTemplates;
     procedure CreateCompTemplate;
     function RunWithoutDebugging: Boolean;
-    function RunOnDevice(Debug: Boolean): Boolean;
     function DeployToDevice: Boolean;
     { debugger callbacks }
     procedure DebugLocation(const FileName: string; Line: Integer);
@@ -2245,6 +2271,8 @@ type
     procedure CreateWnd; override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   public
+    { the topic of D7Studio.hlp whose F1 key is Key (a topic's @f1); Help Topics when the help map has no such key }
+    procedure StudioHelpTopic(const Key: string);
     destructor Destroy; override;
     function CloseQuery: Boolean; override;
     { File | Open of a file - also the command line's, files dropped, an expert's
@@ -2283,7 +2311,7 @@ type
     { Help | Release Notes: they on their Preview tab at this version's heading }
     procedure OpenReleaseNotes;
     { a guide Setup installs beside the EXE on its Preview tab: Help | D6 Studio in a Nutshell (FEATURES.md),
-      Help | Android Programs with D6 Studio (ANDROID.md) }
+      Help | Android Programs (ANDROID.md) }
     procedure OpenGuide(const Name: string);
     { a file Setup installs beside the EXE is not there: an error box that says so }
     procedure ReportMissingFile(const FileName: string);
@@ -2326,6 +2354,14 @@ type
     function FirstNameOf(const FileName: string; const Names: array of string): Integer;
     { the experts hear of a compile (IOTAIDENotifier: they can cancel it) around CompileNow }
     function CompileProject(P: TSdProject; Build, ForDebug, SyntaxOnly: Boolean; ForRun: Boolean = False): Boolean;
+    { an Android project's Run (Debug: with the debugger) }
+    function RunOnDevice(Debug: Boolean): Boolean;
+    { adb and the device an Android Run goes to - the one chosen in Run | Android Device, else the one attached -, which
+      every adb the IDE starts goes to from then on (ANDROID_SERIAL); False: Error says why there is none }
+    function DeviceAdb(out Adb, Error: string): Boolean;
+    { Commands for a device run one after another in the Compiling dialog, each with its title of Titles - adb's lines
+      the compile's messages -; False when one fails or Cancel stopped them }
+    function RunDeviceSteps(P: TSdProject; Commands, Titles: TStrings): Boolean;
     function StartProgram(P: TSdProject; const Exe: string; out Process: THandle; const Env: string = '';
       Hidden: Boolean = False; const Dir: string = ''): Boolean;
     { what P's Run | Parameters give the program Exe: its parameters and its folder (Dir: another one) }
@@ -2435,9 +2471,8 @@ var
 implementation
 
 uses
-  ShlObj, WindowsEx, SdDbgTD32, SdDroidBuild, SdDroidForms, SdCompInfoDlg, SdNewItemsDlg, SdNewThreadDlg, SdCppNew, SdCppSrc,
-  SdDroidCppRules,
-  SdCppPackages, SdTarget,
+  ShlObj, WindowsEx, SdDbgTD32, SdDroidBuild, SdDroidDevices, SdDroidForms, SdCompInfoDlg, SdNewItemsDlg, SdNewThreadDlg, SdCppNew,
+  SdCppSrc, SdDroidCppRules, SdCppPackages, SdTarget,
   SdPrintDlg, SdPasLex, SdDfmText, SdWatchEditDlg, TypInfo, FileCtrl, CommCtrl, PropertyCategories,
   SdFormatter, SdFormatterOptions, ToolsAPI, SdOtaModules, SdOtaServices,
   SdOtaDesktop, SdOtaCodeInsight, SdOtaStudio, SdOtaEditWindow, SdDesignMenus, SdHints, Dialogs, SdUpdateDlg,
@@ -2638,6 +2673,9 @@ type
     function StudioAndroidProject(const ProjectFile: string): TSdProject; override;
     function StudioCheckAndroid(P: TSdProject; Messages: TStrings; out Summary: string): Boolean; override;
     function StudioRunAndroid(Debug: Boolean; Lines: TStrings): Boolean; override;
+    function StudioAndroidGuide: string; override;
+    function StudioAndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean; out Error: string): Boolean;
+      override;
     function StudioTestsDone: Boolean; override;
     procedure StudioTestResults(Results: TStrings; out Summary: string); override;
     function StudioFromEditor(const FileName, S: string): string; override;
@@ -3116,6 +3154,18 @@ begin
     Lines.Add(FMain.FCompiler.Messages[I].Text);
 end;
 
+function TOtaMainHost.StudioAndroidGuide: string;
+begin
+  Result := FMain.InstalledDocument('ANDROID.md');
+  if not FileExistsU(Result) then Result := '';
+end;
+
+function TOtaMainHost.StudioAndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean;
+  out Error: string): Boolean;
+begin
+  Result := LogcatLines(FMain.FLogcatHost, Lines, MaxLines, ProgramOnly, Error);
+end;
+
 function TOtaMainHost.StudioTestsDone: Boolean;
 begin
   Result := not FMain.FTests.Busy;
@@ -3514,6 +3564,40 @@ end;
 procedure TBookmarkMainHost.ShowStatus(const Text: string);
 begin
   FMain.FServices.ShowStatus(Text);
+end;
+
+{ ---- the Logcat view's host ---- }
+
+type
+  TLogcatMainHost = class(TLogcatHost)
+  private
+    FMain: TAppBuilder;
+  public
+    function AdbExe: string; override;
+    function Device(out Error: string): string; override;
+    function ProgramPackage: string; override;
+    procedure ShowStatus(const Text: string); override;
+  end;
+
+function TLogcatMainHost.AdbExe: string;
+begin
+  Result := SdDroidBuild.AdbExe;
+end;
+
+function TLogcatMainHost.Device(out Error: string): string;
+begin
+  Result := AdbTarget(AdbExe, Settings.ReadString('Android', 'Device', ''), Error);
+end;
+
+function TLogcatMainHost.ProgramPackage: string;
+begin
+  if (FMain.FProject <> nil) and (FMain.FProject.Platform = spAndroid) then Result := AndroidPackage(FMain.FProject)
+  else Result := '';
+end;
+
+procedure TLogcatMainHost.ShowStatus(const Text: string);
+begin
+  if FMain.FLogcatPanel <> nil then FMain.FLogcatPanel.StatusText := Text;
 end;
 
 function TTodoMainHost.CanEdit(Item: TSdTodoItem): Boolean;
@@ -4833,6 +4917,19 @@ begin
   FBookmarkPanel.FocusControl := FBookmarkView.BookmarkList;
   FBookmarkPanel.PopupMenu := FBookmarkView.BookmarkPopup;
   FDock.HidePanel(FBookmarkPanel);
+  { View | Debug Windows | Logcat: the Android device's log, a tab of the bottom group hidden until shown; adb's logcat runs
+    while it is shown }
+  FLogcatHost := TLogcatMainHost.Create;
+  TLogcatMainHost(FLogcatHost).FMain := Self;
+  FLogcatView := TLogcatView.Create(Self);
+  FLogcatView.Host := FLogcatHost;
+  FLogcatView.OnMenuPopup := PaneMenuPopup;
+  FLogcatPanel := FDock.AddTab(FLogcatView, 'Logcat', 'Logcat', FBottomPanels[BT_MESSAGES]);
+  FLogcatPanel.ToolBar := FLogcatView.Bar;
+  FLogcatPanel.FocusControl := FLogcatView.LogList;
+  FLogcatPanel.PopupMenu := FLogcatView.LogcatPopup;
+  FLogcatPanel.ShowStatus := True;
+  FDock.HidePanel(FLogcatPanel);
   { Project | Metrics: the code metrics of the active project or the unit shown }
   FMetricsView := TMetricsView.Create(Self);
   FMetricsView.OnMenuPopup := PaneMenuPopup;
@@ -4853,6 +4950,7 @@ begin
     Manager's group }
   FTests := TSdTestExplorer.Create(Self, FMsgView, FDock, FProjPanel);
   FEnc := TSdEncTools.Create(Self);
+  FReload := TSdFormReload.Create(Self);
   FData.MakeMessages(FMsgView);
   { Delphi's package editors: one view for each open package, the first made now for the arrangement to place }
   FPkgs.MakeViews;
@@ -4894,7 +4992,7 @@ begin
   FBottomPanels[BT_TODO].PopupMenu := FTodoView.TodoPopup;
   AddDockItems([FTests.View.TestPopup, FProjView.ProjPopup, FCodeExp.ExpPopup, FObjTree.ObjTreePopup, FInspector.InspPopup, FCompBar.CompPopup, FWatchView.WatchPopup, FDebugInsp.DebugInspPopup,
     MsgHintsPopup, FBrowser.BrowserPopup, FCallView.CallPopup, FTypeView.TypePopup, FTypeLibView.TypeLibPopup, FRes.View.ResPopup, MsgPopup, FBreakView.BreakPopup,
-    FBreakView.BreakItemPopup, StackPopup, LocalsPopup, LogPopup, FTodoView.TodoPopup, FCpuView.CpuPopup, FRefs.View.RefPopup, FMacroView.MacroPopup, FMetricsView.MetricsPopup, FRun.ProfView.ProfPopup, FRun.LeaksView.LeakPopup, FRun.HeapView.HeapPopup, FRun.DiagView.DiagPopup, FBookmarkView.BookmarkPopup, FFileExp.FxPopup, FData.Explorer.DxPopup, FData.Results.ResultsPopup, DockPopup]);
+    FBreakView.BreakItemPopup, StackPopup, LocalsPopup, LogPopup, FTodoView.TodoPopup, FCpuView.CpuPopup, FRefs.View.RefPopup, FMacroView.MacroPopup, FMetricsView.MetricsPopup, FRun.ProfView.ProfPopup, FRun.LeaksView.LeakPopup, FRun.CrashView.CrashPopup, FRun.HeapView.HeapPopup, FRun.DiagView.DiagPopup, FBookmarkView.BookmarkPopup, FLogcatView.LogcatPopup, FFileExp.FxPopup, FData.Explorer.DxPopup, FData.Results.ResultsPopup, DockPopup]);
   { a view without a menu of its own - an expert's, made later too - has the dock's commands alone
     on its caption, its tab and its auto-hide tab (TSdDock.CaptionMenu) }
   FDock.CaptionMenu := DockPopup;
@@ -7120,6 +7218,8 @@ begin
   FTodoHost.Free;
   FFileExpHost.Free;
   FBookmarkHost.Free;
+  FLogcatHost.Free;
+  FDevices.Free;
   FMacros.Free;
   QuickFixClear;
   FQuickFixes.Free;
@@ -7148,6 +7248,7 @@ begin
   FGroup.Free;
   FTests.Free;
   FEnc.Free;
+  FReload.Free;
   FData.Free;
   FUpdater.Free;
   FResRecreated.Free;
@@ -7319,6 +7420,7 @@ var
   Done: Boolean;
   Dv: TDbgVar;
   BuildErr: string;
+  Threads: TDbgThreadArray;
 
   { the modifiers of an argument: c = Ctrl, s = Shift, a = Alt }
   function ShiftOf(const Mods: string): TShiftState;
@@ -7568,7 +7670,7 @@ begin
       Names.Free;
     end;
   end
-  else if (Verb = 'menu') or (Verb = 'menuwait') then // menu File|New|Application: click it
+  else if (Verb = 'menu') or (Verb = 'menuwait') then // menu File|New|Windows Application: click it
   begin
     UpdateActionStates;
     { an item of a popup menu: the menu opens first (its OnPopup sets the states, and makes the
@@ -7740,6 +7842,27 @@ begin
     P := Pos('=', Arg);
     if (P = 0) or not FDebug.ModifyValue(Trim(Copy(Arg, 1, P - 1)), Trim(Copy(Arg, P + 1, MaxInt)), S) then
       FTestResult := 5;
+  end
+  else if Verb = 'threads' then // threads <file>: the Thread Status view's rows - id, name, current, status, location
+  begin // (5: the program does not stand)
+    Names := TStringList.Create;
+    try
+      if FDebug.Session.GetThreads(Threads, True) then
+        for P := 0 to High(Threads) do
+          Names.Add(Format('%d|%s|%d|%s|%s', [Threads[P].ThreadId, Threads[P].Name, Ord(Threads[P].IsCurrent),
+            Threads[P].Status, Threads[P].Location]))
+      else
+        FTestResult := 5;
+      Names.SaveToFile(Arg);
+    finally
+      Names.Free;
+    end;
+  end
+  else if Verb = 'breakchanged' then // breakchanged: the Watch List's Break When Changed on the selected watch
+    FDebug.BreakWhenChanged
+  else if Verb = 'showthread' then // showthread <id>: the thread inspected, as the view's double click (5: refused)
+  begin
+    if not FDebug.ShowThread(StrToIntDef(Arg, 0)) then FTestResult := 5;
   end
   else if Verb = 'bpprops' then // bpprops <pass count> <condition>: the last breakpoint's, as its Properties dialog
   begin // sets them (3: no breakpoint)
@@ -8000,7 +8123,7 @@ begin
     Result := EditWindowForm.FindComponent(Name);
 end;
 
-{ test mode: an item of the main menu by its captions, "File|New|Application", or of a popup
+{ test mode: an item of the main menu by its captions, "File|New|Windows Application", or of a popup
   menu, "WatchPopup|Delete Watch"; '' is the main menu, a popup's name alone the popup }
 function TAppBuilder.FindMenuItem(const Path: string): TMenuItem;
 var
@@ -8043,6 +8166,8 @@ begin
         end;
     if Result = nil then
       Exit;
+    { a menu whose items come from data: made as when it opens }
+    FillDataMenu(Result);
     Parent := Result;
   end;
 end;
@@ -8466,6 +8591,7 @@ begin
     L.Add('profiler=' + FRun.ProfView.DebugText);
     FTests.DumpState(L);
     L.Add('leaks=' + FRun.LeaksView.DebugText);
+    L.Add('crashes=' + FRun.CrashView.DebugText);
     L.Add('heap=' + FRun.HeapView.DebugText);
     L.Add('diag=' + FRun.DiagView.DebugText);
     if ActivePage <> nil then
@@ -9258,6 +9384,7 @@ begin
   miApplyCodeChanges.Visible := not Cpp;
   miRestartRoutine.Visible := not Cpp;
   aApplyCodeChanges.Enabled := FEnc.CanApply;
+  aApplyFormChanges.Enabled := FReload.CanApply;
   aRestartRoutine.Enabled := Paused;
   RunEvalModCommand.Enabled := Paused;
   RunInspectCommand.Enabled := Paused;
@@ -9883,32 +10010,44 @@ begin
 end;
 
 { File | Reopen and the drop-down of Open on the tool bar: one action per recent project and
-  file (ReopenActions), the same entries in both, kept where they are the same (SyncDataItems); a
-  name outside the code page is drawn by D6 Studio, in Unicode (the VCL draws ANSI captions) }
+  file (ReopenActions), then Clear Recent Items after a line, the same entries in both, kept where
+  they are the same (SyncDataItems); a name outside the code page is drawn by D6 Studio, in Unicode
+  (the VCL draws ANSI captions) }
 procedure TAppBuilder.UpdateReopenMenu;
 var
   L: TStringList;
-  I: Integer;
+  I, Files: Integer;
   Items: TDataItems;
 begin
   FReopenStale := False;
   L := TStringList.Create;
   try
     GetRecent('RecentProjects', L);
+    Files := L.Count;
     for I := 0 to L.Count - 1 do
       AddDataItem(Items, Format('&%d %s', [I, UINoAccel(L[I])]), L[I], 0, ReopenExecute);
     if L.Count > 0 then
       AddDataItem(Items, '-', '', 0, nil, False, False);
     GetRecent('RecentFiles', L);
+    Inc(Files, L.Count);
     for I := 0 to L.Count - 1 do
       AddDataItem(Items, Format('&%s %s', [Chr(Ord('A') + I), UINoAccel(L[I])]), L[I], 0, ReopenExecute);
   finally
     L.Free;
   end;
+  if Files > 0 then
+  begin
+    if Items[High(Items)].Caption <> '-' then
+      AddDataItem(Items, '-', '', 0, nil, False, False);
+    AddDataItem(Items, 'Clear Recent Items', '', 0, ClearRecentExecute);
+  end;
   SyncDataItems([FileClosedFilesItem, ClosedFilesPopup.Items], 0, ReopenActions, Items);
-  FileClosedFilesItem.Enabled := Length(Items) > 0;
+  FileClosedFilesItem.Enabled := Files > 0;
 end;
 
+{ an entry whose file is gone or that the open could not read (FUnreadable: the open said why) leaves
+  both lists; one not opened for another reason - the user cancelled closing the open project, a
+  compile runs, an expert refused it - stays }
 procedure TAppBuilder.ReopenExecute(Sender: TObject);
 var
   F: string;
@@ -9916,7 +10055,30 @@ begin
   { a reference of its own: opening remakes the Reopen list, which frees this action and the
     Hint that held the name }
   F := TAction(Sender).Hint;
-  OpenAny(F);
+  FUnreadable := '';
+  if OpenAny(F) or (FileExistsU(F) and not SameText(FUnreadable, F)) then
+    Exit;
+  RemoveRecent('RecentProjects', F);
+  RemoveRecent('RecentFiles', F);
+  UpdateReopenMenu;
+end;
+
+{ both lists emptied, after a question }
+procedure TAppBuilder.ClearRecentExecute(Sender: TObject);
+var
+  None: TStringList;
+begin
+  if MessageBox(Handle, 'Clear the list of recent projects and files?', AppTitle,
+    MB_YESNO or MB_ICONQUESTION or MB_DEFBUTTON2) <> IDYES then
+    Exit;
+  None := TStringList.Create;
+  try
+    SetRecent('RecentProjects', None);
+    SetRecent('RecentFiles', None);
+  finally
+    None.Free;
+  end;
+  UpdateReopenMenu;
 end;
 
 { --- the main menu ---------------------------------------------------------------------------
@@ -9934,13 +10096,9 @@ begin
     inherited;
     Exit;
   end;
-  if Message.MenuPopup = WindowsMenu.Handle then
-    UpdatePageItems(WindowsMenu, False)
-  else if Message.MenuPopup = ToolsMenu.Handle then
-    UpdateToolsMenu
-  else if Message.MenuPopup = ProjectMenu.Handle then
-    UpdateBuildConfigItems(miBuildConfigs, FProject);
   Item := Menu.FindItem(Message.MenuPopup, fkHandle);
+  if Item <> nil then
+    FillDataMenu(Item);
   { a submenu filled when its menu opened is not clicked again: its OnClick would make its items
     anew while Windows opens it - and the VCL then makes its parent menu anew too, which takes the
     item being opened away (the submenu does not open) }
@@ -9948,6 +10106,20 @@ begin
     inherited;
   if Item <> nil then
     FillSubmenus(Item);
+end;
+
+{ the items of a main menu that come from data, made as it opens (Windows', Tools', the build configurations', the Android
+  devices'): when Windows opens it, and when the test channel goes through it }
+procedure TAppBuilder.FillDataMenu(Item: TMenuItem);
+begin
+  if Item = WindowsMenu then
+    UpdatePageItems(WindowsMenu, False)
+  else if Item = ToolsMenu then
+    UpdateToolsMenu
+  else if Item = ProjectMenu then
+    UpdateBuildConfigItems(miBuildConfigs, FProject)
+  else if Item = miRunAndroidDevice then
+    UpdateDeviceItems;
 end;
 
 { The submenus of a menu that opens whose items their OnClick makes - an expert's, as GExperts'
@@ -10097,6 +10269,37 @@ begin
       AddDataItem(Items, '(no windows)', '', 0, nil, False, False);
   end;
   SyncDataItems([Menu], Base, WindowActions, Items);
+end;
+
+procedure TAppBuilder.UpdateDeviceItems;
+var
+  Items: TDataItems;
+  Chosen: string;
+  I: Integer;
+begin
+  if FDevices = nil then FDevices := TStringList.Create;
+  AdbDevices(AdbExe, FDevices);
+  Chosen := Settings.ReadString('Android', 'Device', '');
+  aRunDeviceAuto.Checked := Chosen = '';
+  for I := 0 to FDevices.Count - 1 do
+    AddDataItem(Items, UINoAccel(FDevices.Values[FDevices.Names[I]] + ' (' + FDevices.Names[I] + ')'), FDevices.Names[I], I,
+      ActRunDevice, SameText(Chosen, FDevices.Names[I]));
+  { a device chosen before that is not attached now: still the one a Run goes to }
+  if (Chosen <> '') and (FDevices.IndexOfName(Chosen) < 0) then
+    AddDataItem(Items, UINoAccel(Chosen + ' (not attached)'), Chosen, -1, nil, True, False);
+  if Length(Items) = 0 then
+    AddDataItem(Items, '(no devices attached)', '', 0, nil, False, False);
+  SyncDataItems([miRunAndroidDevice], miRunAndroidDevice.IndexOf(miRunDeviceSep) + 1, DeviceActions, Items);
+end;
+
+{ Run | Android Device's Automatic (the one device attached) or a device: the one every Run goes to from now on - its
+  Logcat too }
+procedure TAppBuilder.ActRunDevice(Sender: TObject);
+begin
+  if Sender = aRunDeviceAuto then Settings.WriteString('Android', 'Device', '')
+  else if (FDevices <> nil) and (TAction(Sender).Tag >= 0) and (TAction(Sender).Tag < FDevices.Count) then
+    Settings.WriteString('Android', 'Device', FDevices.Names[TAction(Sender).Tag]);
+  FLogcatView.Start(True);
 end;
 
 { Debugger Options | Map TD32 keystrokes on run: while a program is debugged, Turbo Debugger's
@@ -11977,6 +12180,14 @@ end;
 { D6 Studio's help file (SdHelp.HelpFileName) in WinHelp's window: Command and Data as WinHelp
   takes them, a macro's text in Macro (HELP_COMMAND). False, after saying so, when it is not
   installed; not in the cloaked test instance (OpenHelpFile) }
+procedure TAppBuilder.StudioHelpTopic(const Key: string);
+var
+  E: THelpMapEntry;
+begin
+  if FindHelpEntry(Key, E) and (E.Context <> 0) then StudioHelp(HELP_CONTEXT, E.Context)
+  else StudioHelp(HELP_FINDER, 0);
+end;
+
 function TAppBuilder.StudioHelp(Command: UINT; Data: DWORD; const Macro: WideString): Boolean;
 var
   F: string;
@@ -13438,6 +13649,7 @@ begin
         ReportCaughtError('file ' + ExtractFileName(Full) + ' opened', E);
         FreePage(Result);
         Result := nil;
+        FUnreadable := Full;
         MessageBox(Handle, PChar('Cannot open ' + Full + #13#10 + E.Message), AppTitle, MB_OK or MB_ICONERROR);
         Exit;
       end;
@@ -14427,7 +14639,10 @@ var
 begin
   Result := LoadProjectFile(FileName, Why);
   if Result = nil then
+  begin
+    FUnreadable := FileName;
     MessageBox(Handle, PChar('Cannot open project: ' + Why), AppTitle, MB_OK or MB_ICONERROR);
+  end;
 end;
 
 { P, loaded from FileName, is in the group now: the experts hear it opened, and its breakpoints
@@ -15433,8 +15648,12 @@ var
   P, Last: TSdProject;
   F, Why: string;
 begin
-  if not FileExistsU(FileName) or not OtaFileNotification(ofnFileOpening, FileName) or not ConfirmSaveGroup or
-    not CloseGroup then
+  if not FileExistsU(FileName) then
+  begin
+    MessageBox(Handle, PChar('Project group not found: ' + FileName), AppTitle, MB_OK or MB_ICONERROR);
+    Exit;
+  end;
+  if not OtaFileNotification(ofnFileOpening, FileName) or not ConfirmSaveGroup or not CloseGroup then
     Exit;
   ResetViews;
   FGroup.Load(FileName);
@@ -15978,23 +16197,31 @@ begin
 end;
 
 { the palette of the forms of project P (the page shown's): an Android program's offers only the components its
-  runtime has }
+  runtime has, and its forms show no form positioner (a window's place on Windows' screen) }
 procedure TAppBuilder.UpdatePaletteFilter(P: TSdProject);
 var
   Android, Changed: Boolean;
-  L: TStringList;
+  L, B: TStringList;
+  I: Integer;
 begin
   Android := IsAndroid(P);
   if Android = FPaletteAndroid then
     Exit;
   FPaletteAndroid := Android;
+  DesignEnv.AndroidForms := Android;
+  for I := 0 to FPages.Count - 1 do
+    if Pages[I].Designer <> nil then
+      Pages[I].Designer.UpdateHelpers;
   if Android then
   begin
     L := TStringList.Create;
+    B := TStringList.Create;
     try
       AndroidComponentClasses(AndroidRtlDir, L);
-      Changed := SetPaletteOnly(L);
+      AndroidComponentBases(B);
+      Changed := SetPaletteOnly(L, B);
     finally
+      B.Free;
       L.Free;
     end;
   end
@@ -17091,6 +17318,10 @@ begin
     { an Android Run: the package deployed in the compile's dialog }
     if (FDeployProject = P) and (P.Platform = spAndroid) then
       Job.AfterBuild := DeployToDevice;
+    { Apply Form Changes: the forms' changes sent to the program on the device }
+    Job.FormReload := FReload.Pending;
+    if Job.FormReload <> nil then
+      Job.AfterBuild := FReload.SendChanges;
     if not Job.Start(Err, Status) then
     begin
       Refuse(Err, Status);
@@ -17140,7 +17371,7 @@ begin
       { the icon and the version information Project Options gave and the project has not saved yet,
         as Delphi 6 writes them at a compile; then Version Info: the version resource of the .res (the
         build number first goes up) - after the .res exists, also the one the first compile creates }
-      if not SyntaxOnly and (Job.HostDir = '') and (Job.ShadowDir = '') then
+      if not SyntaxOnly and (Job.HostDir = '') and (Job.ShadowDir = '') and (Job.FormReload = nil) then
       begin
         P.WriteResChanges;
         UpdateVersionInfo(P, True);
@@ -19492,7 +19723,7 @@ begin
   {$IFDEF RAD6}
   if AskNewProject('Delphi Application', 'dpr', FileName, ProjName) then NewApplication(FileName);
   {$ELSE}
-  if AskNewProject('Application', 'dpr', FileName, ProjName) then NewApplication(FileName);
+  if AskNewProject('Windows Application', 'dpr', FileName, ProjName) then NewApplication(FileName);
   {$ENDIF}
 end;
 
@@ -19579,8 +19810,8 @@ begin
   end;
 end;
 
-{ File | New | Application at FileName (the project is closed already): the .dpr, a form unit and
-  the project's .res; the project is opened, for Platform (New Items' Android Application: Android, the .res's
+{ File | New | Windows Application at FileName (the project is closed already): the .dpr, a form unit and
+  the project's .res; the project is opened, for Platform (Android Application: Android, the .res's
   icon its launcher icon) }
 procedure TAppBuilder.NewApplication(const FileName: string; Platform: TSdPlatform);
 var
@@ -19674,6 +19905,15 @@ begin
   NewProjectOfKind(npConsole);
 end;
 
+{ File | New | Android Application (New Items' too): a new application whose target platform is Android }
+procedure TAppBuilder.ActNewAndroidApp(Sender: TObject);
+var
+  FileName, ProjName: string;
+begin
+  if AskNewProject('Android Application', 'dpr', FileName, ProjName) then
+    NewApplication(FileName, spAndroid);
+end;
+
 { File | New | Package: a .dpk without units (New Unit, New Form, Add to Project fill its
   contains clause) }
 procedure TAppBuilder.ActNewPackage(Sender: TObject);
@@ -19689,11 +19929,13 @@ const
     'Console Application',
     'Package',
     'DLL',
-    'Test Project'
+    'Test Project',
+    'Android Library'
   );
   Exts: array[TNewProjectKind] of string = (
     'dpr',
     'dpk',
+    'dpr',
     'dpr',
     'dpr'
   );
@@ -19713,6 +19955,20 @@ const
     '{$R *.res}'#13#10#13#10 +
     'begin'#13#10 +
     'end.'#13#10;
+  AndroidLibrarySource =
+    '{ An Android library: the routines its exports clause names are the static methods of the Java class'#13#10 +
+    '  <package>.<this library''s name> in its package (.aar), for the apps Android Studio makes. Java passes'#13#10 +
+    '  Integer, Int64, Boolean, Char, Double, Single and string. }'#13#10#13#10 +
+    'uses'#13#10 +
+    '  SysUtils;'#13#10#13#10 +
+    'function Add(A, B: Integer): Integer;'#13#10 +
+    'begin'#13#10 +
+    '  Result := A + B;'#13#10 +
+    'end;'#13#10#13#10 +
+    'exports'#13#10 +
+    '  Add;'#13#10#13#10 +
+    'begin'#13#10 +
+    'end.'#13#10;
 var
   FileName, ProjName: string;
 begin
@@ -19730,10 +19986,15 @@ begin
       end;
     npPackage:
       WriteFileU(FileName, NewPackageSource(ProjName));
+    npAndroidLibrary:
+      begin
+        WriteFileU(FileName, 'library ' + ProjName + ';'#13#10#13#10 + AndroidLibrarySource);
+        NewProjectRes(FileName);
+      end;
   else
     WriteFileU(FileName, 'library ' + ProjName + ';'#13#10#13#10 + DllSource);
   end;
-  OpenNewProject(FileName);
+  if Kind = npAndroidLibrary then OpenNewProject(FileName, spAndroid) else OpenNewProject(FileName);
 end;
 
 procedure TAppBuilder.ActNewUnit(Sender: TObject);
@@ -19864,8 +20125,9 @@ begin
       nkApplication:
         ActNewApp(FileNewVclApplicationCommand);
       nkAndroidApplication:
-        if AskNewProject('Android Application', 'dpr', N, TName) then
-          NewApplication(N, spAndroid);
+        ActNewAndroidApp(aNewAndroidApp);
+      nkAndroidLibrary:
+        NewProjectOfKind(npAndroidLibrary);
       nkConsole:
         ActNewConsole(aNewConsole);
       nkPackage:
@@ -22612,12 +22874,19 @@ begin
     ViewDockPanel(FRun.ProfPanel)
   else if Sender = aViewLeaks then
     ViewDockPanel(FRun.LeaksPanel)
+  else if Sender = aViewCrashReports then
+  begin
+    ViewDockPanel(FRun.CrashPanel);
+    FRun.CrashView.Refresh;
+  end
   else if Sender = aViewHeap then
     ViewDockPanel(FRun.HeapPanel)
   else if Sender = aViewDiagTools then
     ViewDockPanel(FRun.DiagPanel)
   else if Sender = aViewBookmarks then
     ViewDockPanel(FBookmarkPanel)
+  else if Sender = aViewLogcat then
+    ViewDockPanel(FLogcatPanel)
   else if Sender = aViewErrorList then
     ViewDockPanel(FBottomPanels[BT_ERRORS])
   else if Sender = aViewSearchResults then
@@ -23967,6 +24236,14 @@ begin
   Result := False;
   if P = nil then
     Exit;
+  { an Android library runs in an app: built, its .aar is what an app made with Android Studio takes }
+  if P.IsLibrary then
+  begin
+    if DoCompile(False, False, False, True) then
+      MessageBox(Handle, PChar(Format('An Android library does not run by itself: an app made with Android Studio ' +
+        'uses its package, %s.', [P.ExeName])), AppTitle, MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
   FDeployProject := P;
   FDeployDebug := Debug;
   try
@@ -23976,35 +24253,38 @@ begin
   end;
 end;
 
-{ an Android Run's steps after its compile, in the Compiling dialog: the package installed on the device adb reaches,
-  its activity started - Debug: the session attaches (TDebugController.RunAndroid) - a C++ program's Run starts the app
-  normally and attaches to the running process (am start -D's wait-for-debugger is unreliable on some devices), a Pascal
-  program's still uses am start -D; adb's lines are the compile's messages, a command that fails fails it; Cancel stops
-  it between the steps }
-function TAppBuilder.DeployToDevice: Boolean;
+{ the device a Run goes to: adb's, and the one chosen in Run | Android Device, else the one attached }
+function TAppBuilder.DeviceAdb(out Adb, Error: string): Boolean;
 var
-  P: TSdProject;
-  Adb, Dir: string;
-  Commands, Titles, One, Lines, Dirs: TStringList;
+  Serial: string;
+begin
+  Result := False;
+  Adb := AdbExe;
+  if Adb = '' then
+  begin
+    Error := 'Android''s adb.exe was found neither on the PATH nor in the Android SDK''s platform-tools: install ' +
+      'Android''s platform tools to run the program on a device';
+    Exit;
+  end;
+  { the device chosen in Run | Android Device, else the one attached: every adb the IDE starts goes to it }
+  Serial := AdbTarget(Adb, Settings.ReadString('Android', 'Device', ''), Error);
+  if Serial = '' then
+    Exit;
+  SetEnvironmentVariable('ANDROID_SERIAL', PChar(Serial));
+  Result := True;
+end;
+
+function TAppBuilder.RunDeviceSteps(P: TSdProject; Commands, Titles: TStrings): Boolean;
+var
+  One, Lines: TStringList;
+  Dir: string;
   I: Integer;
 begin
   Result := False;
-  P := FDeployProject;
   Dir := FolderArg(P.Dir);
-  Commands := TStringList.Create;
-  Titles := TStringList.Create;
   One := TStringList.Create;
   Lines := TStringList.Create;
   try
-    Adb := AdbExe;
-    if Adb = '' then
-    begin
-      Lines.Add('Fatal: Android''s adb.exe was found neither on the PATH nor in the Android SDK''s platform-tools: ' +
-        'install Android''s platform tools to run the program on a device (the package is ' + P.ExeName + ')');
-      FCompiler.Append(Lines, Dir);
-      Exit;
-    end;
-    AdbRunCommands(Adb, P.ExeName, AndroidPackage(P), FDeployDebug and not P.IsCpp, Commands, Titles);
     for I := 0 to Commands.Count - 1 do
     begin
       if not FCompiler.Stage('Deploying:', Titles[I]) then
@@ -24018,6 +24298,41 @@ begin
       end;
     end;
     FCompiler.Append(Lines, Dir);
+    Result := True;
+  finally
+    Lines.Free;
+    One.Free;
+  end;
+end;
+
+{ an Android Run's steps after its compile, in the Compiling dialog: the package installed on the device adb reaches,
+  its activity started - Debug: the session attaches (TDebugController.RunAndroid) - a C++ program's Run starts the app
+  normally and attaches to the running process (am start -D's wait-for-debugger is unreliable on some devices), a Pascal
+  program's still uses am start -D; adb's lines are the compile's messages, a command that fails fails it; Cancel stops
+  it between the steps }
+function TAppBuilder.DeployToDevice: Boolean;
+var
+  P: TSdProject;
+  Adb, Error: string;
+  Commands, Titles, Lines, Dirs: TStringList;
+begin
+  Result := False;
+  P := FDeployProject;
+  Commands := TStringList.Create;
+  Titles := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    if not DeviceAdb(Adb, Error) then
+    begin
+      Lines.Add('Fatal: ' + Error + ' (the package is ' + P.ExeName + ')');
+      FCompiler.Append(Lines, FolderArg(P.Dir));
+      Exit;
+    end;
+    AdbRunCommands(Adb, P.ExeName, AndroidPackage(P), FDeployDebug and not P.IsCpp, Commands, Titles);
+    if not RunDeviceSteps(P, Commands, Titles) then
+      Exit;
+    DroidProgramStarted(P.ExeName);
+    FLogcatView.ProgramStarted;
     if not FDeployDebug then
     begin
       Result := True;
@@ -24035,12 +24350,10 @@ begin
     end;
   finally
     Lines.Free;
-    One.Free;
     Titles.Free;
     Commands.Free;
   end;
 end;
-
 procedure TAppBuilder.ActRun(Sender: TObject);
 var
   P: TEditorPage;
@@ -24121,6 +24434,8 @@ begin
     FDebug.Stop
   else if Sender = aApplyCodeChanges then
     FEnc.Apply(False)
+  else if Sender = aApplyFormChanges then
+    FReload.Apply
   else if Sender = aRestartRoutine then
     FEnc.RestartRoutine
   else if Sender = RunEvalModCommand then
@@ -24426,6 +24741,7 @@ begin
   except
     on E: Exception do
     begin
+      FUnreadable := FileName;
       MessageBox(Handle, PChar(Format('%s holds no type library (%s).', [FileName, E.Message])),
         'Type Library', MB_OK or MB_ICONERROR);
       Exit;

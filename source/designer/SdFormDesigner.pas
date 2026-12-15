@@ -107,6 +107,7 @@ type
     ShowNonVisual: Boolean;           // Show non-visual components: their tiles on the form
     ShowHints, ExtendedHints: Boolean; // Show designer hints, Show extended control hints
     ShowPositioner: Boolean;          // Show form positioner
+    AndroidForms: Boolean;            // the forms shown are an Android program's: no form positioner (not an option)
     PositionerSnap: Boolean;          // the positioner snaps a dragged form to edges and centre lines
     NoParentBackground: Boolean;      // a component added to a form gets ParentBackground False
     ShowPaletteBar: Boolean;          // Show palette bar: the design view's bar of a category's components
@@ -393,8 +394,8 @@ type
     procedure RestoreViewNow;
     function ViewShown: Boolean;
     { the stage changed: the zoomed view paints it again - Now: at once (a step of a drag), else
-      when the messages of now are done }
-    procedure StageShown(Now: Boolean = False);
+      when the messages of now are done; Whole: all of it, else only what moved (a step, new grab handles) }
+    procedure StageShown(Now: Boolean = False; Whole: Boolean = True);
     procedure ClearHelpers;
     { components the designer made (placed, pasted) or an editor made (FlushLateAdds), in their order:
       their declarations into the unit - one change for all -, then the packages hear of each }
@@ -810,6 +811,33 @@ type
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
   end;
 
+  { a control of the stage, or a window that is no control (the designer's grab handles, lines, icons; a control's
+    inner window), at its place in the zoomed view's picture }
+  TStageShape = record
+    Key: Pointer;                     // the control, else the window
+    R: TRect;
+    Helper: Boolean;                  // a window that is no control: printed again with every change
+  end;
+
+  { the stage's shapes at a picture, sorted by their keys }
+  TStageShapes = class
+  private
+    FItems: array of TStageShape;
+    FCount: Integer;
+    FSought: Pointer;
+    function CompareItems(I, J: Integer): Integer;
+    procedure SwapItems(I, J: Integer);
+    function CompareSought(Index: Integer): Integer;
+    function GetItem(Index: Integer): TStageShape;
+  public
+    procedure Clear;
+    procedure Add(Key: Pointer; const R: TRect; Helper: Boolean);
+    procedure Sort;
+    function IndexOf(Key: Pointer): Integer;   // -1: none
+    property Count: Integer read FCount;
+    property Items[Index: Integer]: TStageShape read GetItem;
+  end;
+
   { The design view at another zoom than 100 %: over the surface, which keeps the stage at its own
     size under it, the stage - the designed form, its controls, the designer's helpers - painted
     into a picture at its size (WM_PRINT: the windows paint themselves into it) and shown at the
@@ -822,7 +850,12 @@ type
     once after every message it passes on that may change it, when the designer says the stage
     changed (StageShown), when the view comes on the screen again, and - for what changes without
     the designer, an animation, a picture that came late - every second, or ten times as long as
-    the last picture took: only while the view is on the screen. Over the designed form, data module
+    the last whole picture took: only while the view is on the screen. A press, a release, a step
+    of a drag and new grab handles print again only what moved (ChangedArea): the controls whose
+    places differ from the last picture's, those that came or went, the windows that are no
+    control, and the window pressed - a whole form printed at each step took long with controls
+    slow to paint; a change of the designer's (Modified), the focus, the timer and the view shown
+    again print it whole (FWhole). Over the designed form, data module
     or frame the pointer is shown at the zoom (KnownCursor, SdZoom's TSdZoomCursors). }
   TDesignZoomView = class(TSdScrollControl)
   private
@@ -842,7 +875,12 @@ type
     FPassRender: Boolean;     // ... and the picture is made once then
     FStale: Boolean;          // the stage changed while the view was not on the screen: made at the next paint
     FCursors: TSdZoomCursors;  // the pointers at the zoom
+    FShapes: TStageShapes;    // the stage's shapes at the last picture
+    FWhole: Boolean;          // the next picture printed whole
+    FTouched: HWND;           // a window a press or release went to: printed again with the next picture
     function Stage: TWinControl;
+    procedure TakeShapes(List: TStageShapes);
+    function ChangedArea(Fresh: TStageShapes): HRGN;
     function Zoom: Integer;
     { the view is on the screen (not on a page in the background, nor one that shows its code) }
     function OnScreen: Boolean;
@@ -850,8 +888,9 @@ type
     function PaintSharp(DC: HDC): Boolean;
     function KnownCursor(Target: HWND; Hit: Integer; const Live: TPoint; out Cur: HCURSOR): Boolean;
     procedure Render;
-    procedure RenderNow;
-    procedure RenderLater;
+    { the picture made again - Whole: all of it, else what moved (it is whole when a whole one was asked for since) }
+    procedure RenderNow(Whole: Boolean = True);
+    procedure RenderLater(Whole: Boolean = True);
     function StagePoint(X, Y: Integer): TPoint;   // client -> the stage's client
     function ClientPoint(const S: TPoint): TPoint; // ... and back
     function LiveAt(X, Y: Integer): TPoint;        // client -> the screen point of the stage's place
@@ -2595,6 +2634,67 @@ begin
   if (X mod Y <> 0) and ((X < 0) <> (Y < 0)) then Dec(Result);
 end;
 
+{ ---------------------------------------------------------------- TStageShapes }
+
+function ComparePointers(A, B: Pointer): Integer;
+begin
+  if Cardinal(A) < Cardinal(B) then Result := -1
+  else if Cardinal(A) > Cardinal(B) then Result := 1
+  else Result := 0;
+end;
+
+procedure TStageShapes.Clear;
+begin
+  FCount := 0;
+end;
+
+procedure TStageShapes.Add(Key: Pointer; const R: TRect; Helper: Boolean);
+begin
+  if FCount = Length(FItems) then SetLength(FItems, FCount * 2 + 64);
+  FItems[FCount].Key := Key;
+  FItems[FCount].R := R;
+  FItems[FCount].Helper := Helper;
+  Inc(FCount);
+end;
+
+function TStageShapes.CompareItems(I, J: Integer): Integer;
+begin
+  Result := ComparePointers(FItems[I].Key, FItems[J].Key);
+end;
+
+procedure TStageShapes.SwapItems(I, J: Integer);
+var
+  T: TStageShape;
+begin
+  T := FItems[I];
+  FItems[I] := FItems[J];
+  FItems[J] := T;
+end;
+
+procedure TStageShapes.Sort;
+begin
+  if FCount > 1 then QuickSort(0, FCount - 1, CompareItems, SwapItems);
+end;
+
+function TStageShapes.CompareSought(Index: Integer): Integer;
+begin
+  Result := ComparePointers(FItems[Index].Key, FSought);
+end;
+
+function TStageShapes.IndexOf(Key: Pointer): Integer;
+begin
+  FSought := Key;
+  Result := BinaryLast(FCount, CompareSought);
+  if (Result >= 0) and (FItems[Result].Key <> Key) then Result := -1;
+end;
+
+function TStageShapes.GetItem(Index: Integer): TStageShape;
+begin
+  Result := FItems[Index];
+end;
+
+{ ---------------------------------------------------------------- TDesignZoomView }
+
 constructor TDesignZoomView.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
@@ -2605,12 +2705,15 @@ begin
   FTimer.Interval := 1000;
   FTimer.OnTimer := TimerTick;
   FCursors := TSdZoomCursors.Create;
+  FShapes := TStageShapes.Create;
+  FWhole := True;
 end;
 
 destructor TDesignZoomView.Destroy;
 begin
   FCursors.Free;
   FreePicture;
+  FShapes.Free;
   inherited Destroy;
 end;
 
@@ -2629,12 +2732,14 @@ begin
   inherited CreateWnd;
   FPosted := False;
   FStale := True;
+  FWhole := True;
 end;
 
 procedure TDesignZoomView.DestroyWnd;
 begin
   FPosted := False;
   FStale := True;
+  FWhole := True;
   inherited DestroyWnd;
 end;
 
@@ -2812,6 +2917,8 @@ begin
     GetViewportOrgEx(DC, O);
     for I := N - 1 downto 0 do
     begin
+      { a child outside what is printed (the part of a picture that changed) is not asked to paint }
+      if not RectVisible(DC, Kids[I].Rect) then Continue;
       Inner := SaveDC(DC);
       try
         ClipToRgn(Kids[I].Shows);
@@ -2828,17 +2935,126 @@ begin
   end;
 end;
 
+{ the stage's controls - each window's that is a control, and their controls that have no window - and its windows
+  that are no control, at their places in the picture, sorted }
+procedure TDesignZoomView.TakeShapes(List: TStageShapes);
+var
+  Origin: TRect;
+
+  procedure AddShape(Key: Pointer; R: TRect; Helper: Boolean);
+  begin
+    OffsetRect(R, -Origin.Left, -Origin.Top);
+    List.Add(Key, R, Helper);
+  end;
+
+  procedure Walk(Wnd: HWND);
+  var
+    C: HWND;
+    Ctl: TWinControl;
+    G: TControl;
+    R: TRect;
+    I: Integer;
+  begin
+    C := GetWindow(Wnd, GW_CHILD);
+    while C <> 0 do
+    begin
+      if GetWindowLong(C, GWL_STYLE) and WS_VISIBLE <> 0 then
+      begin
+        GetWindowRect(C, R);
+        Ctl := FindControl(C);
+        if Ctl = nil then AddShape(Pointer(C), R, True)
+        else
+        begin
+          AddShape(Ctl, R, False);
+          for I := 0 to Ctl.ControlCount - 1 do
+          begin
+            G := Ctl.Controls[I];
+            if not (G is TWinControl) and (G.Visible or (csDesigning in G.ComponentState)) then
+            begin
+              R := G.BoundsRect;
+              MapWindowPoints(C, 0, R, 2);
+              AddShape(G, R, False);
+            end;
+          end;
+        end;
+        Walk(C);
+      end;
+      C := GetWindow(C, GW_HWNDNEXT);
+    end;
+  end;
+
+begin
+  List.Clear;
+  GetWindowRect(Stage.Handle, Origin);
+  Walk(Stage.Handle);
+  List.Sort;
+end;
+
+{ what to print again since the last picture (FShapes): the places a control left and took, those of the
+  controls that came or went, every window that is no control - a grab handle, a line, an icon, a control's inner
+  window, whose painting the designer changes without moving it -, and the window a press or release went to (a
+  page control's tab chosen) }
+function TDesignZoomView.ChangedArea(Fresh: TStageShapes): HRGN;
+var
+  Rgn: HRGN;
+  S: TStageShape;
+  R, Origin: TRect;
+  I, J: Integer;
+
+  procedure AddRect(const R: TRect);
+  var
+    T: HRGN;
+  begin
+    if IsRectEmpty(R) then Exit;
+    T := CreateRectRgnIndirect(R);
+    CombineRgn(Rgn, Rgn, T, RGN_OR);
+    DeleteObject(T);
+  end;
+
+begin
+  Rgn := CreateRectRgn(0, 0, 0, 0);
+  for I := 0 to Fresh.Count - 1 do
+  begin
+    S := Fresh.Items[I];
+    J := FShapes.IndexOf(S.Key);
+    if S.Helper or (J < 0) or not EqualRect(FShapes.Items[J].R, S.R) then
+    begin
+      AddRect(S.R);
+      if J >= 0 then AddRect(FShapes.Items[J].R);
+    end;
+  end;
+  for I := 0 to FShapes.Count - 1 do
+  begin
+    S := FShapes.Items[I];
+    if S.Helper or (Fresh.IndexOf(S.Key) < 0) then AddRect(S.R);
+  end;
+  if (FTouched <> 0) and IsWindow(FTouched) then
+  begin
+    GetWindowRect(FTouched, R);
+    GetWindowRect(Stage.Handle, Origin);
+    OffsetRect(R, -Origin.Left, -Origin.Top);
+    AddRect(R);
+  end;
+  Result := Rgn;
+end;
+
 { the stage into the picture: its windows paint themselves into it (PrintWindowTree) - the whole
   stage, also where it lies outside the main window or the screen (PrintWindow takes those parts
-  from the screen's painting, which has none of them: black), and although the view covers it }
+  from the screen's painting, which has none of them: black), and although the view covers it;
+  else only the part that changed (ChangedArea), the rest of the picture kept }
 procedure TDesignZoomView.Render;
 var
-  W, H, Took: Integer;
+  W, H, Took, Saved: Integer;
   T: Cardinal;
+  Whole: Boolean;
+  Fresh, Old: TStageShapes;
+  Rgn: HRGN;
+  Box: TRect;
 begin
   FPosted := False;
   if (FDesigner = nil) or FDesigner.FDestroying or not Stage.HandleAllocated then Exit;
   T := GetTickCount;
+  Whole := FWhole;
   { a multiple of 100 px, the rest the ground: a per cent of it is whole pixels, so the picture is
     stretched by exactly the zoom at every size of the stage (PaintBuffer) - a stage sized with the
     form changed the ratio by a rounding, and the controls moved by a pixel as the form was sized }
@@ -2850,24 +3066,64 @@ begin
     if not MakeDib32(W, H, FPicture, FPicDC, FPicBits) then Exit;
     FPicW := W;
     FPicH := H;
+    Whole := True;
   end;
-  UIFill(FPicDC, Rect(0, 0, W, H), TControlCracker(FDesigner.FSurface).Color);
-  PrintWindowTree(Stage.Handle, FPicDC);
+  FWhole := False;
+  Fresh := TStageShapes.Create;
+  try
+    TakeShapes(Fresh);
+    if Whole then
+    begin
+      UIFill(FPicDC, Rect(0, 0, W, H), TControlCracker(FDesigner.FSurface).Color);
+      PrintWindowTree(Stage.Handle, FPicDC);
+    end
+    else
+    begin
+      Rgn := ChangedArea(Fresh);
+      try
+        if GetRgnBox(Rgn, Box) <> NULLREGION then
+        begin
+          Saved := SaveDC(FPicDC);
+          try
+            SelectClipRgn(FPicDC, Rgn);
+            SetMetaRgn(FPicDC);
+            UIFill(FPicDC, Box, TControlCracker(FDesigner.FSurface).Color);
+            PrintWindowTree(Stage.Handle, FPicDC);
+          finally
+            RestoreDC(FPicDC, Saved);
+          end;
+        end;
+      finally
+        DeleteObject(Rgn);
+      end;
+    end;
+    Old := FShapes;
+    FShapes := Fresh;
+    Fresh := Old;
+  finally
+    Fresh.Free;
+  end;
+  FTouched := 0;
   FStale := False;
   { the picture made for nothing changed (TimerTick) takes a tenth of the time at most: a form of
     thousands of controls takes long to paint }
-  Took := Integer(GetTickCount - T);
-  if Took < 100 then Took := 1000 else Took := Took * 10;
-  if FTimer.Interval <> Cardinal(Took) then FTimer.Interval := Took;
+  if Whole then
+  begin
+    Took := Integer(GetTickCount - T);
+    if Took < 100 then Took := 1000 else Took := Took * 10;
+    if FTimer.Interval <> Cardinal(Took) then FTimer.Interval := Took;
+  end;
 end;
 
 { a step of a drag: the picture and the screen at once - while a message PassMouse passes on is
   under way, once at its end (the designer's step and the view's own asked for it twice) }
-procedure TDesignZoomView.RenderNow;
+procedure TDesignZoomView.RenderNow(Whole: Boolean);
 begin
+  FWhole := FWhole or Whole;
   if not OnScreen then
   begin
     FStale := True;
+    FWhole := True;
     Exit;
   end;
   if FPassing then
@@ -2883,18 +3139,23 @@ end;
 { the stage changed: the picture again once the messages of now are done (one for many changes);
   none while the view is not on the screen - it is made at its next paint (FStale: the view gets no word
   when a page or panel it lies in is shown again) }
-procedure TDesignZoomView.RenderLater;
+procedure TDesignZoomView.RenderLater(Whole: Boolean);
 begin
+  FWhole := FWhole or Whole;
   if not OnScreen then
   begin
     FStale := True;
+    FWhole := True;
     Exit;
   end;
   if FPosted then Exit;
   FPosted := PostMessage(Handle, CM_SD_ZOOMRENDER, 0, 0);
-  if not FPosted then FStale := True;
+  if not FPosted then
+  begin
+    FStale := True;
+    FWhole := True;
+  end;
 end;
-
 procedure TDesignZoomView.CMShowingChanged(var Message: TMessage);
 begin
   inherited;
@@ -3049,10 +3310,14 @@ begin
   { what the press, the release or the step of a drag changed, at once - once (a message passed on
     from inside another one leaves it to that one) }
   if Down or Up or (FCapture <> 0) then FPassRender := True;
+  { the window pressed may paint otherwise (a page control's tab chosen): printed again with what moved - not the
+    designed form or the stage, whose own painting a press does not change }
+  if (Down or Up) and (Target <> Stage.Handle) and ((FDesigner.FForm = nil) or not FDesigner.FForm.HandleAllocated or
+    (Target <> FDesigner.FForm.Handle)) then FTouched := Target;
   if Outer and FPassRender then
   begin
     FPassRender := False;
-    RenderNow;
+    RenderNow(False);
   end;
 end;
 
@@ -4526,7 +4791,7 @@ begin
   begin
     for I := 0 to FHandles.Count - 1 do TGrabHandle(FHandles[I]).SetVisible(False);
     KeepHelpersOnTop(Parent);
-    StageShown;
+    StageShown(False, False);
     Exit;
   end;
   HIdx := 0;
@@ -4562,7 +4827,7 @@ begin
     FHandles.Delete(FHandles.Count - 1);
   end;
   KeepHelpersOnTop(Parent);
-  StageShown;
+  StageShown(False, False);
 end;
 
 procedure TFormDesigner.ShowOutline(Index: Integer; const R: TRect);
@@ -5211,7 +5476,7 @@ procedure TFormDesigner.PaintStep;
 begin
   if (FForm <> nil) and FForm.HandleAllocated then
     RedrawWindow(FForm.Handle, nil, 0, RDW_UPDATENOW or RDW_ALLCHILDREN);
-  StageShown(True);
+  StageShown(True, False);
 end;
 
 { the end of a move or a sizing. Keep: the controls and tiles stay where the drag put them - one
@@ -5220,6 +5485,8 @@ procedure TFormDesigner.EndLive(Keep: Boolean);
 var
   I: Integer;
   Changed: Boolean;
+  W: TWinControl;
+  Pending: HRGN;
 begin
   Changed := False;
   if not Keep then BeginPlace(FDragged);
@@ -5234,7 +5501,21 @@ begin
   SetLength(FDragFrom, 0);
   SetLength(FDragText, 0);
   SetLength(FSiblingText, 0);
-  for I := 0 to FBuffered.Count - 1 do TWinControl(FBuffered[I]).DoubleBuffered := False;
+  { a buffered container's erase on the screen was skipped (its buffer paints its ground): what still waits for a
+    paint - the snap lines hidden at the release, whose place Windows erased at once - is erased again, as the paint
+    no longer comes from the buffer and a themed tab sheet's ground is its erase alone }
+  Pending := CreateRectRgn(0, 0, 0, 0);
+  try
+    for I := 0 to FBuffered.Count - 1 do
+    begin
+      W := TWinControl(FBuffered[I]);
+      W.DoubleBuffered := False;
+      if W.HandleAllocated and (GetUpdateRgn(W.Handle, Pending, False) <> NULLREGION) then
+        RedrawWindow(W.Handle, nil, Pending, RDW_INVALIDATE or RDW_ERASE);
+    end;
+  finally
+    DeleteObject(Pending);
+  end;
   FBuffered.Clear;
   if Changed then Modified;
   UpdateHelpers;
@@ -5289,7 +5570,8 @@ procedure TFormDesigner.UpdatePositioner;
 var
   Want: Boolean;
 begin
-  Want := DesignEnv.ShowPositioner and (FHostKind = hkForm) and (FForm <> nil) and not FDestroying and
+  Want := DesignEnv.ShowPositioner and not DesignEnv.AndroidForms and (FHostKind = hkForm) and (FForm <> nil) and
+    not FDestroying and
     (FSurface <> nil) and (FSurface.Parent <> nil);
   if not Want then
   begin
@@ -5319,7 +5601,7 @@ var
 begin
   if (FPositioner = nil) or (FSurface = nil) or not FSurface.HandleAllocated or
     (FSurface.Parent = nil) or not FSurface.Parent.HandleAllocated then Exit;
-  if not DesignEnv.ShowPositioner or (FHostKind <> hkForm) or (FForm = nil) then
+  if not DesignEnv.ShowPositioner or DesignEnv.AndroidForms or (FHostKind <> hkForm) or (FForm = nil) then
   begin
     FPositioner.Visible := False;
     Exit;
@@ -6008,10 +6290,10 @@ begin
     Result := GetCapture;
 end;
 
-procedure TFormDesigner.StageShown(Now: Boolean);
+procedure TFormDesigner.StageShown(Now, Whole: Boolean);
 begin
   if not Zoomed then Exit;
-  if Now then TDesignZoomView(FZoomView).RenderNow else TDesignZoomView(FZoomView).RenderLater;
+  if Now then TDesignZoomView(FZoomView).RenderNow(Whole) else TDesignZoomView(FZoomView).RenderLater(Whole);
 end;
 
 { Value (ZoomMin .. ZoomMax); the point of the stage at At (the screen; else the middle of the view)
@@ -8620,6 +8902,7 @@ begin
     FForm.UpdateMenuBar;
   end;
   PostUpdateHelpers;
+  StageShown;                           // a property may change any control's painting: the zoomed view whole
   if Assigned(DesignEnv.OnModified) then DesignEnv.OnModified(Self);
   DesignHost.NotifyItemsModified(Self);
 end;

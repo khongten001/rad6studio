@@ -273,9 +273,9 @@ function BrowseSymbolDialog(AOwner: TComponent; var Symbol: string): Boolean;
 procedure CompileInfoDialog(AOwner: TComponent; const ACaption: string; const Info: TCompileInfo);
 { Delphi's breakpoint dialogs: the source, address or data breakpoint BP (its Kind; the settings
   in and out); Groups: the names of the groups there are; KeyChanges False: its place (file and
-  line, address, length) cannot be changed }
+  line, address, length) cannot be changed; ByName: a data breakpoint of a variable named (an Android program's) }
 function BreakpointDialog(AOwner: TComponent; const ACaption: string; BP: TDbgBreakpoint; Groups: TStrings;
-  AddrFunc: TAddressFunc; KeyChanges: Boolean = True): Boolean;
+  AddrFunc: TAddressFunc; KeyChanges: Boolean = True; ByName: Boolean = False): Boolean;
 { Watch Properties: the watch W (the settings in and out) }
 function WatchDialog(AOwner: TComponent; W: TWatchItem): Boolean;
 { Add Module: the module of a module load breakpoint }
@@ -580,9 +580,9 @@ begin
 end;
 
 function BreakpointDialog(AOwner: TComponent; const ACaption: string; BP: TDbgBreakpoint; Groups: TStrings;
-  AddrFunc: TAddressFunc; KeyChanges: Boolean): Boolean;
+  AddrFunc: TAddressFunc; KeyChanges: Boolean; ByName: Boolean): Boolean;
 begin
-  Result := TSourceBPDlg.Execute(AOwner, ACaption, BP, Groups, AddrFunc, KeyChanges);
+  Result := TSourceBPDlg.Execute(AOwner, ACaption, BP, Groups, AddrFunc, KeyChanges, ByName);
 end;
 
 function WatchDialog(AOwner: TComponent; W: TWatchItem): Boolean;

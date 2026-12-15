@@ -167,7 +167,7 @@ Snap lines are on by default. Use the Snap lines group of the Designer page of E
 @see form_designer; env_designer
 @link env_designer Designer page
 
-The form positioner is the small monitor at the lower right corner of the design view. It shows where the form will open at run time.
+The form positioner is the small monitor at the lower right corner of the design view. It shows where the form will open at run time. An Android program's forms have none: they fill the phone's screen ([[android_forms]]).
 
 To place a form with the form positioner:
 
@@ -620,8 +620,10 @@ The pages are those of Delphi 6, and D6 Studio's own options sit on the page tha
 | [[prj_directories]] | Output folders, search paths, conditional defines and unit aliases. |
 | [[prj_versioninfo]] | The version information of the program. |
 | [[prj_packages]] | Design packages and runtime packages. |
+| [[prj_android]] | Under Android: an Android program's package, permissions and signing. |
+| [[prj_android_appearance]] | Under Android: its theme and top app bar. |
 
-Check *Default* below the pages to make the options the default of new projects. Without a project open, Options on the Project menu edits the default options (*Default Project Options*): the Application, Compiler, Compiler Messages, Linker, Directories/Conditionals and Packages pages, with *Default* checked and unavailable. On the Application page the title, help file and icon are unavailable there, as they belong to a project.
+Check *Default* below the pages to make the options the default of new projects. Without a project open, Options on the Project menu edits the default options (*Default Project Options*): the Application, Compiler, Compiler Messages, Linker, Directories/Conditionals and Packages pages and the two Android pages, with *Default* checked and unavailable. On the Application page the title, help file and icon are unavailable there, as they belong to a project, and so are the package name and label on the Android General page; the Android pages are available whatever the default platform, as the options of the Android programs to come.
 
 The options are kept in the project's `.dof` file with Delphi 6's keys, so Delphi 6 reads them; D6 Studio's own options are in a section of their own there.
 
@@ -673,7 +675,7 @@ Use the Application page of Project Options to set the program's title, icon and
 | DPI awareness | What the program's manifest says about the display scale: Unaware, System aware, Per monitor, or Per monitor V2 (the default). See [[dpi_awareness]]. |
 | Execution level | The rights the program asks for when it starts: As invoker (the default), Highest available, or Require administrator. See [[program_manifest]]. |
 
-Target Windows, DPI awareness and Execution level are greyed for a library or a package: the manifest of the program that loads it decides. For Android, the options of a Windows program are greyed and the [[prj_android|Android page]] has the package's.
+Target Windows, DPI awareness and Execution level are greyed for a library or a package: the manifest of the program that loads it decides. For Android, the options of a Windows program are greyed and the pages under Android have the package's ([[prj_android]]).
 
 @topic prj_compiler
 @title Compiler
@@ -896,141 +898,6 @@ The changes take effect at once: a checked package is loaded, an unchecked one u
 | The box of packages | The runtime packages, separated by semicolons, such as `vcl;rtl`. |
 | Add... | Adds a package to the box. |
 
-@topic prj_android
-@title Android page (Project Options)
-@where Project|Options
-@keywords Android page, Project Options; package name, Android; version code; minimum SDK; target SDK; permissions, Android; keystore; signing, Android; theme, Android; dark theme; App Bundle; .aab files; Google Play
-@see android_programs; prj_application; project_options
-@link project_options Project options
-@f1 TProjOptionsFrame.tsAndroid
-
-Use the Android page of Project Options to describe the package of an Android program. The page is greyed unless *Target platform* on the [[prj_application|Application page]] is Android.
-
-# Package
-
-| Option | Description |
-|---|---|
-| Package name | The program's name on Android, such as `com.example.hello`: a device keeps one program of each name. A new project's is `org.d6studio.` and the project's name. |
-| Label | The name under the program's icon. Empty: the project's name. |
-| Version code | A whole number that a newer version of the program must raise: Android installs a package over another only with a code at least as high. |
-| Version name | The version users see, such as `1.0`. |
-| Minimum SDK | The oldest Android the program installs on, as its API level: 24 (Android 7.0) by default, the lowest D6 Studio's packages support. |
-| Target SDK | The Android version the program is made for, as its API level: 35 by default. |
-| Theme | *Follow the device* (the default): the program is light or dark as the device's theme is, and switches with it while it runs. *Light* or *Dark*: always that one. In the dark theme Delphi's system colours (`clBtnFace`, `clWindow`, `clWindowText` ...) are dark and the controls' frames and marks take Material 3's dark colours; a colour of the program's own stays as it is. |
-| Debuggable | The package allows a debugger to attach. On by default; turn it off for a release. |
-
-# Permissions
-
-What the program asks Android for, one a line, such as `android.permission.INTERNET` or `android.permission.VIBRATE`.
-
-# Signing
-
-| Option | Description |
-|---|---|
-| Keystore (PKCS #12) | The keystore whose key signs a release: a `.p12` or `.pfx` file, or a keystore of Android's tools in that format. Browse... chooses it; a file below the project's folder is kept as a relative path. Empty: D6 Studio's debug key, one for all your copies of D6 Studio and kept when you install it again (`%LOCALAPPDATA%\D6Studio\Android\debug.key`, made the first time), so that a program built anywhere updates the one installed on a device. |
-| Also write an App Bundle (.aab) for Google Play | Each build writes the program's App Bundle beside its `.apk`, signed by the same key: the package Google Play takes, from which it makes the packages it installs. Sign it with a keystore of your own - your upload key - and turn *Debuggable* off: the build warns when either is not so. |
-
-D6 Studio asks for the keystore's password at the first build of a session and keeps it in memory only; the environment variable `D6BUILD_KEYSTORE_PASSWORD` gives it without asking, as for d6build. A key must be RSA.
-
-The program's launcher icon is its icon on the Application page.
-
-@topic android_programs
-@title Android programs
-@keywords Android; Android programs; APK; DEX; adb; TApplicationEvents, Android; dark theme, Android; Android Application; Target platform, Android; $JAVA directive; Android runtime
-@see prj_android; target_platform; prj_application; command_line_build
-@link prj_android Android page
-
-D6 Studio builds Android programs from Delphi 6 Pascal by itself: its own compiler turns the program and its units into Android's bytecode (DEX), and D6 Studio writes and signs the package (`.apk`). It needs neither RAD Studio, nor Free Pascal, nor Android's SDK. To run a program on a device from D6 Studio, Android's platform tools (`adb`) must be installed: D6 Studio finds `adb.exe` on the PATH or in the Android SDK's `platform-tools`.
-
-# Making one
-
-File|New|Other... (New Items) has Android Application: a project with a form whose target platform is Android. Any program becomes one when *Target platform* on the Application page of Project Options is Android. Its options are on the [[prj_android|Android page]].
-
-Compile and Build write the project's `.apk` into its output folder; the compiler reads the files as they are saved. Run, and Run Without Debugging, build the package, install it on the device `adb` reaches and start it; what `adb` writes appears in Messages. Run starts it under the integrated debugger (see Debugging below); Run Without Debugging starts it alone.
-
-A console program's `Writeln` lines show on the device's screen and in Android's log under the tag `D7` (`adb logcat -s D7`).
-
-Help|Android Programs with D6 Studio opens `ANDROID.md`, the guide to Android programs that Setup installs beside D6 Studio: the first program, the project's options, forms and controls, the language, debugging and releasing a program.
-
-# The language
-
-The program is Delphi 6 Pascal without what needs Windows or addresses: units, classes with virtual methods, properties, `is` and `as`, class references, records (copied as values), static and dynamic arrays, open arrays and `array of const`, array properties and default properties, typed constants of arrays and records, sets (`set of Char` too), strings, Int64 and Double, exceptions (`try`, `except`, `finally`, `raise`), `with`, `case` with ranges, default parameters, overloads, nested routines (with the variables of the routine around them), a routine's own types and typed constants, events (method pointers, `var` parameters too), `goto` and labels, `SizeOf` (Delphi 6's sizes), set comparisons with `<=` and `>=`, and pointers to records, objects and values - `New`, `Dispose`, `P^`, `nil`, the untyped `Pointer`, a `TList` of pointers, an object or a pointer kept as an `Integer` (`Integer(Obj)`, `TObject(I)`), addresses - `@` of a variable, a parameter, an array's element, a field (`@R.X`, `@Obj.FCount`) or a property that reads one, `Inc` and `Dec` of a typed pointer, `@` of a routine for a procedural variable -, `PChar` with its indexes, arithmetic and comparisons and SysUtils' `StrLen`, `StrCopy`, `StrPCopy`, `StrComp`, `StrPos` and the rest (`PChar(S)` is a copy of the string's characters: writing through it leaves the string as it was), `@S[I]` (a `PChar` over a copy of the string), System's `PInteger`, `PByte`, `PWord` and the rest, memory read as another type - a pointer to one type taken as a pointer to another (`PByte(@I)^`, `PInteger(@Bytes[0])^`, a record over an `Integer`, a `PChar` over bytes, an untyped `Pointer` as any typed pointer) and `absolute` over a variable of another type (`var DB: array[0..7] of Byte absolute D;`) or of one object type over another (`var Btn: TButton absolute Sender;`), read and written through Delphi 6's bytes, memory - `GetMem`, `ReallocMem`, `AllocMem` and `FreeMem` for a typed pointer (an array of its type, as many as the size holds; a pointer to an array type gets that array), `FillChar`, `Move` and `CompareMem` on whole variables and on ranges of arrays, between values of different types too, through Delphi 6's bytes (an `Integer` moved into a `Byte` array gives its four bytes, low byte first) -, untyped `var` and `const` parameters (`procedure Swap(var X, Y; Size: Integer)`) read by a typecast or `@` - a dynamic array passed as its variable, as in Delphi 6 -, and the streams' `Read`, `Write`, `ReadBuffer` and `WriteBuffer` with untyped buffers, `Variant` and `OleVariant` (integers, `Int64`, floating-point numbers, Booleans and strings, `Null` and `Unassigned`, a `TDateTime` as `varDate`, variant arrays of one or more dimensions, Delphi 6's operators and conversions; the `Variants` unit's `VarType`, `VarIsNull`, `VarToStr`, `VarArrayOf`, `VarArrayCreate` and the rest), old-style `object` types (with an ancestor, methods, virtual methods and `inherited`; constructors called on the variable or by `New(P, Init)`, destructors by `Dispose(P, Done)`, `TypeOf`, Delphi 6's layout for `SizeOf` and typed files), and files: text files, typed files whose records are laid out as Delphi 6 lays them out - a data file written by a Windows program reads on the device - and untyped files with `BlockRead` and `BlockWrite`, with `AssignFile`, `Reset`, `Rewrite`, `Append`, `Read`, `Readln`, `Write`, `Writeln`, `Seek`, `FilePos`, `FileSize`, `Eof`, `Erase` and the rest, `IOResult` under `{$I-}` and `EInOutError` under `{$I+}`. A relative file name is in the program's own files folder. Variant records too: the fields of a record's variant part overlay one another as in Delphi 6 - an `Int64` read as two `Cardinal`s or eight bytes, a rectangle as two points, a tag and nested variant parts -, at Delphi 6's offsets. A class may derive from one of Android's Java classes, with constructors of its own that call `inherited Create(...)`, or none, taking its ancestor's. A `string` is Android's: its characters are UTF-16. An `array of Byte` is Android's `byte[]`.
-
-Threads as Delphi 6's: `TThread` (`Classes`) with `Execute`, `Terminate` and `Terminated`, `WaitFor`, `ReturnValue`, `Priority`, `OnTerminate`, `FreeOnTerminate`, `FatalException` and `Synchronize`, whose method runs on the main thread - by the main thread's message loop, or by `WaitFor` and `CheckSynchronize` while the main thread waits -; `threadvar`s, each thread's own; `SyncObjs`' `TCriticalSection`, `TEvent` and `TSimpleEvent`; the `Interlocked` routines, atomic; `MainThreadID` and `GetCurrentThreadId`. A thread starts after its constructor (`AfterConstruction`). A form's controls are used on the main thread only, through `Synchronize` from another one, as Delphi 6 asks: Android stops a program that touches its views from another thread. `Suspend` cannot stop a running thread on Android: it raises `EThread`. The debugger stops in a thread's code and shows a `threadvar` of the thread it stopped in.
-
-A call's arguments are evaluated in Delphi 6's order - those that call something from the last, then the variables and constants -; an expression's operands from the left (Delphi 6 evaluates first the one that takes more work).
-
-Not available: `asm`, arithmetic on a pointer turned into an integer and the Windows API's windows, GDI and files. The compiler stops at what it does not take, with the reason, at its place.
-
-# Units
-
-A program uses the units of D6 Studio's Android runtime, which Setup installs as sources into Delphi 6's `Source\Android`, beside its RTL and VCL sources, and which are compiled with each program: `System`, `SysUtils` (`Format`, `FormatFloat`, `StringReplace`, dates and times, files in the program's own folder ...), `Types` (`TPoint`, `TRect`), `Classes` (`TList`, `TStringList`, `TStrings` with Names, Values, CommaText and files, the streams), `Contnrs`, `Math`, `StrUtils`, `DateUtils`, `IniFiles` (`TIniFile`, `TMemIniFile`), `SyncObjs` (`TCriticalSection`, `TEvent`), `Graphics`, `Controls`, `StdCtrls`, `ExtCtrls`, `Menus`, `Forms`, `Dialogs`, `AppEvnts`, `Buttons`, `CheckLst`, `Grids`, `ImgList`, `ScktComp`, Indy's `IdTCPClient`, `IdTCPServer`, `IdUDPClient`, `IdUDPServer` and the units they use, `Clipbrd`, `ShellAPI`, the device's `AndroidDevice`, `AndroidNotify`, `AndroidLocation`, `AndroidSensors` and `AndroidCamera`, and `AndroidApi`. A file name without a folder is in the program's own files folder. `Variants` (Delphi 6's routines on Variants); `Windows` has the virtual keys (`VK_RETURN` ...), `Sleep`, `MulDiv`, the `Interlocked` routines, `RGB` and `GetRValue` ..., `MakeLong`, `LoWord` and `HiWord`, `ZeroMemory`, `FillMemory`, `CopyMemory` and `MoveMemory`, `QueryPerformanceCounter` and `OutputDebugString` (into Android's log, tag `D7`); `Messages` is empty, so that the uses clause the form designer writes compiles. `SysUtils`' `UpperCase`, `LowerCase`, `CompareText` and `SameText` change and compare ASCII's letters only, as Delphi 6's; its `Ansi` routines (`AnsiCompareText`, `AnsiCompareStr`, `AnsiUpperCase`, `AnsiSameText`, `AnsiQuotedStr`, `AnsiPos` ...) go by the device's language, and a `TStringList` sorts and finds by them. Code insight reads these units for an Android project, not Delphi 6's.
-
-A class of Android's own is declared in Pascal with the directive `{$JAVA 'package/Class'}` right before its type declaration, its methods and fields as Android names them: `AndroidApi.pas` declares those the runtime uses.
-
-# Forms
-
-A form is designed with Delphi 6's components. While the page shown belongs to an Android project, the Components view and the palette offer only the components the Android runtime has. On the device they are Android's own views at the form's places, drawn at their designed sizes as in Delphi. The designed form is what the device shows: the form and its controls, with their fonts, are scaled together so that the form's width is the screen's width on every phone, larger or smaller than the design; a taller screen gives the form more height below its controls, which Align and Anchors use, and a form taller than the screen scrolls. Turned sideways, the form fills the wider screen and scrolls. Each control's text, check mark and frame lies where the designer draws it, drawn in Material 3's look - filled rounded buttons, outlined fields with rounded corners, Material's check boxes, radio buttons and drop-down arrows - in the phone's own colours where it has them (Android 12 and later), the texts in the form's font. A disabled control is drawn faint, as Material draws it. A label sized to its text (AutoSize) is as wide as its text in the phone's font, which is wider than the designer's. A new form of an Android project is phone-sized (360 x 640) and has AutoScroll off, so that its file keeps the size of its client area (ClientWidth, ClientHeight), the width the device fills; a form made in Delphi 6, which keeps only the window's size, is given the client area Windows leaves inside its frame. Run compiles the sources as the editor and the designer have them, saved or not.
-
-- TLabel, TButton, TEdit and TMemo (OnChange), TCheckBox and TRadioButton (one checked among those of its parent);
-- TListBox (a list whose item is chosen with a tap: OnClick) and TComboBox (Android's drop-down list: OnChange; it always shows an item, the first while none is chosen, and takes no text of its own);
-- TGroupBox, TRadioGroup (its Items as radio buttons in its Columns: OnClick), TPanel and TBevel;
-- TImage, its picture taken from the form into the package (BMP, PNG, JPEG, GIF or icon), stretched, centred or at its size as in Delphi; Picture.LoadFromFile loads another, and its Canvas draws on its bitmap (one of its size when it has no picture);
-- TPaintBox, its OnPaint drawing on its Canvas;
-- TTimer and TApplicationEvents;
-- TShape, drawn in its Pen and Brush; TSplitter, which a drag moves, sizing the control before it; TScrollBox, its controls scrolled when they reach past it;
-- Buttons' TSpeedButton (Material's outlined button, Down in a group as in Delphi) and TBitBtn (its Kind's caption, result and icon, or its Glyph beside its caption);
-- ComCtrls' TUpDown (its two halves step Position and its Associate edit), TDateTimePicker (a tap opens Android's date or time dialog; its Format in Windows' codes) and TTreeView (its nodes from the form or added in code, a tap on a node's arrow expands it, a drag scrolls; its Images);
-- CheckLst's TCheckListBox (a tap on an item's check box changes it: OnClickCheck), Grids' TStringGrid and TDrawGrid (a drag scrolls the cells, a tap selects one; with goEditing a tap on the selected cell edits it), and TImageList, its images taken from the form;
-- TMainMenu, the menu of the screen's title bar (its items with items are submenus), and TPopupMenu, shown by a long press on the control whose PopupMenu it is;
-- ComCtrls' TPageControl with its TTabSheets (a tap on a tab: OnChanging and OnChange), TProgressBar, TTrackBar (a drag of its thumb: OnChange), TStatusBar (its Panels, or SimplePanel's SimpleText) and TListView in its report view (its Columns and Items; a tap on a row: OnChange, OnSelectItem and OnClick), drawn as Material's tabs, linear progress indicator and slider where the designer has Windows' parts.
-
-Align and Anchors place the controls again when the screen's size changes (the device turned); the form is as tall as the screen at least. Their events and the form's OnCreate work as in Delphi.
-
-Show puts a form over the one before it, filling the screen at its own designed width; a form whose BorderStyle is bsDialog floats instead, in a window of its own over the form beneath, its caption above its client area, at the main form's scale, in its colour with round corners. Back closes the top form (Close: OnCloseQuery, OnClose, then hidden or freed as its action says); Back on the main form ends the program. ShowModal waits until ModalResult is set - by the form or by a button's ModalResult - and the form lets itself close, and returns it; Back on a modal form answers mrCancel. A button's Default and Cancel take Enter and Esc of a keyboard. OnShow, OnHide, OnActivate and OnDeactivate come as in Delphi 6. MessageDlg, ShowMessage, InputQuery, InputBox and Application.MessageBox are Material alerts that wait for their answer (more than three buttons one under the other); Back answers Cancel, else No, else OK. Application.Run keeps the program going after an exception an event lets out: Application.OnException, else its message in an error box, as Delphi 6's. Application.OnActivate and OnDeactivate come when the program comes to the front and leaves it (another app, the home screen, the recent apps), OnMinimize and OnRestore when it goes to the background and comes back, and OnSettingChange with the section `'ImmersiveColorSet'` when the device's theme switches between light and dark, as on Windows; a TApplicationEvents (AppEvnts) on a form has them as well, as in Delphi 6. A modal form or dialog shown from the main form's OnCreate does not show: show it once the form is up. Properties Android's views do not have are left out. An & in a caption marks its shortcut and is not shown, as in Delphi. The form file must be text, not binary.
-
-A paint box's and a form's OnPaint draw on their Canvas - the form's under its controls -, an image's Canvas on its picture's bitmap and a TBitmap's on itself, with Delphi 6's TCanvas: Pen, Brush and Font (with its Style); MoveTo and LineTo, Rectangle, Ellipse, RoundRect, Polygon, Polyline, Arc, Pie, Chord, FillRect, FrameRect, TextOut, TextRect, TextWidth, TextHeight, TextExtent, Draw, StretchDraw, CopyRect, Pixels and ClipRect. A control's canvas draws in the form's pixels, scaled with the form and smoothed; Invalidate or Repaint has the control painted again. Outside its OnPaint a paint box's canvas draws nothing, and its Pixels read -1 (a bitmap's read its colours). A hatched brush fills as a solid one; Pen.Mode is not available.
-
-A touch is the left mouse button: OnMouseDown, OnMouseMove and OnMouseUp of the control touched, in its pixels, with ssLeft in the shift state while the finger is down. A control without taps of its own keeps the touch to its end, as a Windows control keeps the mouse captured: its moves come to it past its edges, and the form does not scroll under it. A button's or a panel's taps still come as OnClick, after OnMouseUp. The keys of a keyboard attached to the device are OnKeyDown, OnKeyPress and OnKeyUp of the control that has the focus, or of the form when none has it, with Windows' virtual keys (the Windows unit declares VK_RETURN, VK_LEFT and the others), the shift state and the characters Windows gives (Enter #13, Backspace #8, Ctrl+A #1); with KeyPreview the form has them first. Setting Key to 0 or #0 takes the key or the character, as in Delphi, and a character changed in OnKeyPress is typed changed. The characters typed into an edit or a memo with the soft keyboard come as OnKeyPress (a pasted text's too), without OnKeyDown and OnKeyUp; OnChange follows every change of the text, typed or set. Enter stays in an edit, as in Windows. Android's own keys, such as Back and the volume, are not passed to the program.
-
-# Sockets
-
-Delphi 6's socket components and Indy's talk over the network as on Windows, their text in UTF-8.
-
-- ScktComp's TClientSocket and TServerSocket. Non-blocking, their events come as on Windows: OnLookup, OnConnecting, OnConnect, OnWrite, OnRead when bytes come, OnDisconnect, OnError with WinSock's code (10061: refused ...), and a server's OnClientConnect, OnClientRead and OnClientDisconnect. Blocking, a client waits in Open and reads through a TWinSocketStream; a thread-blocking server serves each connection in a TServerClientThread (OnGetThread gives one of the program's own).
-- Indy's TIdTCPClient (Connect, ReadLn with its time limit, WriteLn, integers, strings and streams), TIdTCPServer (OnConnect, OnExecute again and again while a connection lasts, and OnDisconnect, in a thread for each connection; Threads, MaxConnections), TIdUDPClient and TIdUDPServer (OnUDPRead; ABinding.SendTo answers).
-
-A call that waits on the network - Connect, a blocking read, ReadLn - waits while the screen, the timers and the threads' Synchronize calls go on, as a TIdAntiFreeze makes it in a Windows program; a TIdAntiFreeze on a form is kept and has nothing to do. A program that uses these units is given Android's network permission by itself. Not available: SSL, Indy's protocol clients and servers, command handlers.
-
-# The device
-
-- Clipbrd's Clipboard: AsText, HasFormat(CF_TEXT), Clear - text only. ShellAPI's ShellExecute opens an address with the app that takes it: a web page, mailto:, tel:, geo:.
-- AndroidDevice: RequestPermission and RequestPermissions show Android's prompt for the permissions the program lacks and wait for the user's answer (True: granted); PermissionGranted; OpenURL; ShareText (the share sheet); Vibrate; StartActivityAndWait (another app's activity, its answer waited for); ApiLevel.
-- AndroidNotify: ShowNotification(Id, Title, Text) in the notification shade - a tap brings the program to the front -, CancelNotification. On Android 13 and later the first one asks the user.
-- AndroidLocation: TLocationSensor - Active asks for the location permissions first; OnLocationChanged with the old and new latitude and longitude; Accuracy, Altitude, Speed, Bearing.
-- AndroidSensors: TMotionSensor (AccelerationX, Y and Z in g), TOrientationSensor (Azimuth, Pitch, Roll in degrees), TLightSensor (Lux): Active, Available, OnDataChanged.
-- AndroidCamera: TakePhoto (the camera app; the photo also stays in the device's pictures) and PickPhoto (the photo picker) fill a TBitmap, the photo turned upright and scaled down to PhotoMaxSize pixels.
-
-Each unit asks Android for the permissions it needs, so a program asks only for what it uses. While another app or a prompt is in front the program waits for the answer, its screen and timers going on.
-
-# Debugging
-
-With *Integrated debugging* on (Debugger Options), Run starts the program on the device waiting for the debugger - Android shows *Waiting For Debugger* for a moment - and D6 Studio attaches to it through `adb`. Then the debugger works as for a Windows program:
-
-- source breakpoints, set before Run or while the program runs, with their condition (a comparison - `I = 5`, `Name <> 'x'` - or a Boolean), pass count and actions (a message or an expression in the Event Log, no stop);
-- Step Over, Trace Into, Run Until Return, Run to Cursor and Pause; a step goes over the runtime's units and Android's code, as it goes over the VCL without its debug units;
-- the Call Stack, with Android's frames among the program's; View Source of a frame shows its variables;
-- Local Variables, the Watch List, the editor's value tips and Evaluate/Modify, for variables, `Result`, the fields of Self and the global variables of the unit, with their fields and elements (`Edit1.Text`, `Items[2]`) a pointer as `->` and the value it points at, and a variant record with the fields of its variant part - not for expressions or calls; Modify takes a number (an enumeration's ordinal), a character, True or False, a quoted string, or nil for an object;
-- with *Stop on Delphi Exceptions* (Debugger Options), a stop at every `raise` with Delphi's message, at the line of the `raise`; an exception of Android's own that nothing catches stops too;
-- the Event Log shows the program's `Writeln` lines and Android's runtime errors as output messages;
-- Program Reset ends the program on the device.
-
-The CPU, FPU, Threads and Modules views, data and address breakpoints and Edit and Continue are for Windows programs only.
-
-# The command line
-
-`d6build <project.dpr> -platform Android` builds the package as the IDE does; a release keystore's password comes from the environment variable `D6BUILD_KEYSTORE_PASSWORD`, and the App Bundle is written when the project asks for it. See [[command_line_build]].
-
 @topic prj_build_events
 @title Build Events page (Project Options)
 @keywords Build Events page; pre-build commands; post-build commands; build events; macros, build events; $(OUTPUTPATH)
@@ -1158,7 +1025,7 @@ Note: Turn the option off for a program that runs code from data memory - its ow
 @topic exception_reports
 @title Exception reports
 @keywords Report unhandled exceptions; exception reports; crash report; unhandled exception; crash.txt; call stack, program; symbol table; source line, crash report
-@see prj_linker; modern_header
+@see prj_linker; modern_header; crash_reports_view
 @link prj_linker Linker page
 
 *Report unhandled exceptions* on the Linker page of Project Options makes a program you build write a report when an exception reaches the top without a handler of its own: in a form's event, in the main block of a console program, or in a thread started with BeginThread. The option is off by default; it is not for libraries or packages. It works for Win32 and Win64 programs alike (see [[target_platform|Target platform]]).
@@ -1180,6 +1047,8 @@ The report is added to `<program>.crash.txt` beside the program; when that folde
 After the report a program with windows goes on, as without the option; a console program or a thread ends the program with exit code 1.
 
 Note: A program that sets its own Application.OnException, or has a TApplicationEvents with an OnException, handles its exceptions itself, and they get no report.
+
+The [[crash_reports_view|Crash Reports window]] reads the reports of the active project's program and the report files you open: it groups the reports of one crash, and names the frames a report left without a routine or a line - a library's, a package's - from the build archive, where D6 Studio keeps the map of each build.
 
 @topic target_platform
 @title Target platform (Win64)
@@ -1828,6 +1697,7 @@ Choose File|New|Other... to make a new project, unit, form or other file from th
 | Item | Description |
 |---|---|
 | Android Application | A new Android program with a main form, after asking where to save it: see [[android_programs]]. |
+| Android Library | A new Android library - a library whose exports an app made with Android Studio calls -, after asking where to save it: see [[android_programs]]. |
 | Application | A new project with a main form, after asking where to save it. A project the Object Repository marks as the new project is copied instead, and a form it marks as the main form becomes the main form. |
 | Batch File | An untitled batch file (`.bat`). |
 | Component | A new component unit: the [[new_component]]. |

@@ -78,13 +78,15 @@ type
     FPackages: TStringList;           // the units whose classes are watched being prepared
     FStepExcluded: TStringList;       // the classes a step does not stop in: Java's, Android's, the runtime's units
     FBpIds: array of Integer;         // the breakpoint requests set ...
-    FBpOwners: array of TDbgBreakpoint; // ... and the engine's breakpoints they are of
+    FBpOwners: array of TDbgBreakpoint; // ... and the engine's breakpoints they are of ...
+    FBpKinds: array of Byte;          // ... and their events' kinds (jeBreakpoint, jeFieldModification)
     FBpSignature: string;               // ... the engine's list as they were set for (BreakpointSignature)
     FBpResolved: Boolean;               // a breakpoint's Valid changed: the IDE shows them again (BreakpointsShown)
     FIgnoreExceptions: Boolean;         // a breakpoint's 'Ignore subsequent exceptions' (its 'Handle' ends it)
     FPlace: TDroidPlace;              // the place of the value Resolve found last
     FStepId, FRunToId: Integer;
     FMainThread, FThread: TJdwpId;
+    FThreadIds: array of TJdwpId;     // the Java threads the IDE named, its thread id each one's index + 1
     FFrames: TJdwpFrames;
     FCurrent: Integer;
     FStands: Integer;                 // the stops so far (StandCount)
@@ -122,9 +124,22 @@ type
     function LineAt(C: TDroidClass; M: Integer; Index: Int64): Integer;
     function LocationOf(C: TDroidClass; Line: Integer; var L: TJdwpLocation): Boolean;
     procedure SetBreakpointsIn(C: TDroidClass);
+    { a request for BP (an event of Kind) kept with it }
+    procedure AddRequest(Kind: Byte; Id: Integer; BP: TDbgBreakpoint);
+    { the data breakpoints (Break When Changed's): their expressions' fields watched - a global's, an object's }
+    procedure SetDataBreakpoints;
+    { the request's breakpoint (nil: none any more) }
+    function RequestOwner(RequestId: Integer): TDbgBreakpoint;
     procedure ClearRequests;
     procedure Stopped(Reason: TDbgStopReason; Thread: TJdwpId; const Msg: string);
     function MakeFrame(I: Integer): TDbgFrame;
+    { a frame of any thread as the IDE's }
+    function FrameOf(const F: TJdwpFrame): TDbgFrame;
+    { Thread the one inspected: its frames, the top one chosen }
+    procedure TakeThread(Thread: TJdwpId);
+    { a Java thread's id for the IDE, the same for the session's life; and back (0: none) }
+    function IdOf(Thread: TJdwpId): Cardinal;
+    function ThreadOf(Id: Cardinal): TJdwpId;
     function FrameLocals(out L: TDroidLocals): Boolean;
     function ExceptionText(const E: TJdwpValue): string;
     function FieldValue(Obj: TJdwpId; const Name: string; out V: TJdwpValue; out Sig: string): Boolean;
@@ -181,10 +196,13 @@ type
     function GetChildren(const Expr: string; out Vars: TDbgVarArray; Calls, Visualize: Boolean): Boolean; override;
     { Expr's variable, field or element given the value of the text Value }
     function Modify(const Expr, Value: string; out Err: string; Calls: Boolean = True): Boolean; override;
-    { the program's one thread as the IDE's other parts see it: the one that stopped (DroidThreadId) }
+    { the program's threads as the IDE's other parts see them: a number each (IdOf), the one inspected current }
     function ProcessId: Cardinal; override;
-    function GetThreads(out Threads: TDbgThreadArray): Boolean; override;
+    function GetThreads(out Threads: TDbgThreadArray; Places: Boolean = False): Boolean; override;
     function CurrentThreadId: Cardinal; override;
+    function SelectThread(ThreadId: Cardinal): Boolean; override;
+    { Expr can be watched by a data breakpoint: a global variable or an object's field (Err: why not) }
+    function CanWatch(const Expr: string; out Err: string): Boolean;
     function StandCount: Integer; override;
     function FrameIndex: Integer; override;
     procedure SelectFrame(I: Integer); override;
@@ -211,7 +229,6 @@ const
     'sun.*', 'com.android.*', 'kotlin.*');
   PascalThrowSig = 'Lsystem/TPascalThrow;';
   ChildLimit = 200;                   // the elements of an array shown
-  DroidThreadId = 1;                  // the thread that stopped, as the IDE's thread ids name it
 
 { a signature as a Pascal type's name }
 function PascalType(const Sig: string): string;
@@ -414,6 +431,7 @@ begin
   ForgetBreakpoints;
   FBpIds := nil;
   FBpOwners := nil;
+  FBpKinds := nil;
   FStepId := 0;
   FRunToId := 0;
   FPackages.Clear;
@@ -422,6 +440,10 @@ begin
   FClasses.Clear;
   FMainThread := 0;
   FThread := 0;
+  FThreadIds := nil;
+  { a data breakpoint watched a field of this run's objects: off with the session, as Delphi 7's }
+  for I := 0 to FEngine.BreakpointCount - 1 do
+    if FEngine.Breakpoints[I].Kind = bkData then FEngine.Breakpoints[I].Enabled := False;
   FPascalThrow := 0;
   FState := dsNone;
   if Assigned(FOnExit) then FOnExit(Self, Code);
@@ -608,7 +630,7 @@ end;
 
 procedure TDroidDebugSession.SetBreakpointsIn(C: TDroidClass);
 var
-  I, K: Integer;
+  I: Integer;
   BP: TDbgBreakpoint;
   L: TJdwpLocation;
 begin
@@ -626,11 +648,63 @@ begin
         BP.Valid := True;
         FBpResolved := True;
       end;
-      K := Length(FBpIds);
-      SetLength(FBpIds, K + 1);
-      SetLength(FBpOwners, K + 1);
-      FBpIds[K] := FClient.SetEvent(jeBreakpoint, jsAll, [FClient.ModLocation(L)]);
-      FBpOwners[K] := BP;
+      AddRequest(jeBreakpoint, FClient.SetEvent(jeBreakpoint, jsAll, [FClient.ModLocation(L)]), BP);
+    end;
+  end;
+end;
+
+procedure TDroidDebugSession.AddRequest(Kind: Byte; Id: Integer; BP: TDbgBreakpoint);
+var
+  K: Integer;
+begin
+  K := Length(FBpIds);
+  SetLength(FBpIds, K + 1);
+  SetLength(FBpOwners, K + 1);
+  SetLength(FBpKinds, K + 1);
+  FBpIds[K] := Id;
+  FBpOwners[K] := BP;
+  FBpKinds[K] := Kind;
+end;
+
+function TDroidDebugSession.RequestOwner(RequestId: Integer): TDbgBreakpoint;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(FBpIds) do
+    if FBpIds[I] = RequestId then Result := FBpOwners[I];
+end;
+
+{ a data breakpoint's expression is a field on the JVM - a unit's variable a static field, an object's field that
+  object's (InstanceOnly) -; a local variable, an element or a variable whose address is taken (a box's element)
+  cannot be watched: the breakpoint stays unresolved }
+procedure TDroidDebugSession.SetDataBreakpoints;
+var
+  I: Integer;
+  BP: TDbgBreakpoint;
+  V: TJdwpValue;
+  Sig: string;
+begin
+  for I := 0 to FEngine.BreakpointCount - 1 do
+  begin
+    BP := FEngine.Breakpoints[I];
+    if (BP.Kind <> bkData) or not BP.Enabled or (BP.Watch = '') then Continue;
+    if not Resolve(BP.Watch, V, Sig) or not (FPlace.Kind in [dpField, dpStatic]) then
+    begin
+      Log(lkBreakpoint, Format('Data breakpoint %s: only a global variable or an object''s field can be watched',
+        [BP.Watch]));
+      Continue;
+    end;
+    if FPlace.Kind = dpField then
+      AddRequest(jeFieldModification, FClient.SetEvent(jeFieldModification, jsAll,
+        [FClient.ModField(FPlace.Cls, FPlace.Field), FClient.ModInstance(FPlace.Obj)]), BP)
+    else
+      AddRequest(jeFieldModification, FClient.SetEvent(jeFieldModification, jsAll,
+        [FClient.ModField(FPlace.Cls, FPlace.Field)]), BP);
+    if not BP.Valid then
+    begin
+      BP.Valid := True;
+      FBpResolved := True;
     end;
   end;
 end;
@@ -641,7 +715,7 @@ var
   I: Integer;
 begin
   for I := 0 to FEngine.BreakpointCount - 1 do
-    if (FEngine.Breakpoints[I].Kind = bkSource) and FEngine.Breakpoints[I].Valid then
+    if (FEngine.Breakpoints[I].Kind in [bkSource, bkData]) and FEngine.Breakpoints[I].Valid then
     begin
       FEngine.Breakpoints[I].Valid := False;
       FBpResolved := True;
@@ -658,9 +732,10 @@ var
   I: Integer;
 begin
   ForgetBreakpoints;
-  for I := 0 to High(FBpIds) do FClient.ClearEvent(jeBreakpoint, FBpIds[I]);
+  for I := 0 to High(FBpIds) do FClient.ClearEvent(FBpKinds[I], FBpIds[I]);
   FBpIds := nil;
   FBpOwners := nil;
+  FBpKinds := nil;
 end;
 
 procedure TDroidDebugSession.BreakpointsShown;
@@ -680,7 +755,9 @@ begin
   begin
     BP := FEngine.Breakpoints[I];
     if BP.Kind = bkSource then
-      Result := Result + IntToHex(Integer(BP), 8) + IntToStr(Ord(BP.Enabled)) + IntToStr(BP.Line) + BP.FileName + '|';
+      Result := Result + IntToHex(Integer(BP), 8) + IntToStr(Ord(BP.Enabled)) + IntToStr(BP.Line) + BP.FileName + '|'
+    else if BP.Kind = bkData then
+      Result := Result + IntToHex(Integer(BP), 8) + IntToStr(Ord(BP.Enabled)) + BP.Watch + '|';
   end;
 end;
 
@@ -694,6 +771,7 @@ begin
     ClearRequests;
     WatchBreakpointFiles;
     for I := 0 to FClasses.Count - 1 do SetBreakpointsIn(FClasses[I]);
+    SetDataBreakpoints;
   except
     on E: EJdwp do Log(lkProcess, E.Message);
   end;
@@ -750,7 +828,7 @@ begin
             AddClass(Events[I].RefType, Events[I].Signature);
             Prepared := True;
           end;
-        jeBreakpoint, jeSingleStep, jeException:
+        jeBreakpoint, jeSingleStep, jeException, jeFieldModification:
           if not Stop then
           begin
             Stop := True;
@@ -768,6 +846,17 @@ begin
               Prepared := True;
             end
             else if (FRunToId <> 0) and (Events[I].RequestId = FRunToId) then Reason := srRunToLine
+            else if (Events[I].Kind = jeFieldModification) and BreakpointStops(Events[I].RequestId, Events[I].Thread) then
+            begin
+              { the field about to be written, at the line that writes it }
+              Reason := srBreakpoint;
+              Msg := 'Data breakpoint: ' + RequestOwner(Events[I].RequestId).Watch;
+            end
+            else if Events[I].Kind = jeFieldModification then
+            begin
+              Stop := False;
+              Prepared := True;
+            end
             else if BreakpointStops(Events[I].RequestId, Events[I].Thread) then Reason := srBreakpoint
             else
             begin
@@ -803,11 +892,9 @@ begin
   FStepId := 0;
   if FRunToId <> 0 then FClient.ClearEvent(jeBreakpoint, FRunToId);
   FRunToId := 0;
-  FThread := Thread;
+  TakeThread(Thread);
   Inc(FStands);
-  FFrames := FClient.Frames(Thread);
   { an exception is shown where the program raised it: the first frame of its own sources outside System }
-  FCurrent := 0;
   if Reason = srException then
     for I := 0 to High(FFrames) do
     begin
@@ -825,16 +912,21 @@ begin
 end;
 
 function TDroidDebugSession.MakeFrame(I: Integer): TDbgFrame;
+begin
+  if (I < 0) or (I > High(FFrames)) then FillChar(Result, SizeOf(Result), 0)
+  else Result := FrameOf(FFrames[I]);
+end;
+
+function TDroidDebugSession.FrameOf(const F: TJdwpFrame): TDbgFrame;
 var
   C: TDroidClass;
   M: Integer;
   N, U: string;
 begin
   FillChar(Result, SizeOf(Result), 0);
-  if (I < 0) or (I > High(FFrames)) then Exit;
-  C := ClassOf(FFrames[I].Loc.Cls);
-  M := MethodIndex(C, FFrames[I].Loc.Method);
-  Result.Address := Cardinal(FFrames[I].Loc.Index);
+  C := ClassOf(F.Loc.Cls);
+  M := MethodIndex(C, F.Loc.Method);
+  Result.Address := Cardinal(F.Loc.Index);
   Result.ModuleName := DescPackage(C.Signature);
   if M >= 0 then N := C.Methods[M].Name else N := '?';
   { Unit1.TForm1.Button1Click; a unit's own routine Unit1.Name }
@@ -845,7 +937,34 @@ begin
   else Result.ProcName := U + '.' + DescSimpleName(C.Signature) + '.' + N;
   Result.FileName := C.FileName;
   if Result.FileName = '' then Result.FileName := C.SourceFile;
-  if C.SourceFile <> '' then Result.Line := LineAt(C, M, FFrames[I].Loc.Index);
+  if C.SourceFile <> '' then Result.Line := LineAt(C, M, F.Loc.Index);
+end;
+
+procedure TDroidDebugSession.TakeThread(Thread: TJdwpId);
+begin
+  FThread := Thread;
+  FFrames := FClient.Frames(Thread);
+  FCurrent := 0;
+end;
+
+function TDroidDebugSession.IdOf(Thread: TJdwpId): Cardinal;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FThreadIds) do
+    if FThreadIds[I] = Thread then
+    begin
+      Result := I + 1;
+      Exit;
+    end;
+  SetLength(FThreadIds, Length(FThreadIds) + 1);
+  FThreadIds[High(FThreadIds)] := Thread;
+  Result := Length(FThreadIds);
+end;
+
+function TDroidDebugSession.ThreadOf(Id: Cardinal): TJdwpId;
+begin
+  if (Id >= 1) and (Integer(Id) <= Length(FThreadIds)) then Result := FThreadIds[Id - 1] else Result := 0;
 end;
 
 function TDroidDebugSession.SessionState: TDbgState;
@@ -1003,6 +1122,7 @@ begin
         Sig := C.Fields[I].Signature;
         FPlace.Kind := dpField;
         FPlace.Obj := Obj;
+        FPlace.Cls := C.Id;
         FPlace.Field := C.Fields[I].Id;
         Result := True;
         Exit;
@@ -1722,19 +1842,91 @@ begin
   Result := StrToIntDef(FPid, 0);
 end;
 
-function TDroidDebugSession.GetThreads(out Threads: TDbgThreadArray): Boolean;
+{ every thread of the program while it stands: its name, what it does (Java's status), its place - the first frame of
+  the program's own sources -, the one inspected }
+function TDroidDebugSession.GetThreads(out Threads: TDbgThreadArray; Places: Boolean): Boolean;
+const
+  States: array[0..4] of string = ('Ended', 'Running', 'Sleeping', 'Waiting for a lock', 'Waiting');
+var
+  All: TJdwpValues;
+  Frames: TJdwpFrames;
+  F: TDbgFrame;
+  I, J, S: Integer;
 begin
   Threads := nil;
   Result := FState = dsPaused;
   if not Result then Exit;
-  SetLength(Threads, 1);
-  Threads[0].ThreadId := DroidThreadId;
-  Threads[0].IsCurrent := True;
+  try
+    All := FClient.AllThreads;
+    SetLength(Threads, Length(All));
+    for I := 0 to High(All) do
+    begin
+      Threads[I].ThreadId := IdOf(All[I].Obj);
+      Threads[I].IsCurrent := All[I].Obj = FThread;
+      Threads[I].Name := FClient.ThreadName(All[I].Obj);
+      S := FClient.ThreadStatus(All[I].Obj);
+      if (S >= 0) and (S <= High(States)) then Threads[I].Status := States[S];
+      if Places then
+      begin
+        Frames := FClient.Frames(All[I].Obj);
+        for J := 0 to High(Frames) do
+        begin
+          F := FrameOf(Frames[J]);
+          if F.Line > 0 then
+          begin
+            Threads[I].Location := Format('%s(%d) %s', [ExtractFileName(F.FileName), F.Line, F.ProcName]);
+            Break;
+          end;
+        end;
+      end;
+    end;
+  except
+    on E: EJdwp do Log(lkProcess, E.Message);
+  end;
 end;
 
 function TDroidDebugSession.CurrentThreadId: Cardinal;
 begin
-  if FState = dsPaused then Result := DroidThreadId else Result := 0;
+  if FState = dsPaused then Result := IdOf(FThread) else Result := 0;
+end;
+
+function TDroidDebugSession.CanWatch(const Expr: string; out Err: string): Boolean;
+var
+  V: TJdwpValue;
+  Sig: string;
+begin
+  Err := '';
+  Result := (FState = dsPaused) and Resolve(Trim(Expr), V, Sig) and (FPlace.Kind in [dpField, dpStatic]);
+  if not Result then
+    Err := Format('''%s'' cannot be watched: on Android a data breakpoint watches a global variable or an ' +
+      'object''s field', [Expr]);
+end;
+
+{ another thread inspected: its call stack, its first frame of the program's own sources chosen }
+function TDroidDebugSession.SelectThread(ThreadId: Cardinal): Boolean;
+var
+  T: TJdwpId;
+  I: Integer;
+begin
+  T := ThreadOf(ThreadId);
+  Result := (FState = dsPaused) and (T <> 0);
+  if not Result then Exit;
+  try
+    TakeThread(T);
+  except
+    on E: EJdwp do
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+  for I := 0 to High(FFrames) do
+    if MakeFrame(I).Line > 0 then
+    begin
+      FCurrent := I;
+      Break;
+    end;
+  Inc(FStands);
 end;
 
 function TDroidDebugSession.StandCount: Integer;
@@ -1877,25 +2069,19 @@ end;
   1 again after it) and its actions - a message, an expression logged, no stop }
 function TDroidDebugSession.BreakpointStops(RequestId: Integer; Thread: TJdwpId): Boolean;
 var
-  I: Integer;
   BP: TDbgBreakpoint;
   V: TDbgVar;
   Err: string;
   Was: TDbgState;
 begin
-  Result := True;
-  BP := nil;
-  for I := 0 to High(FBpIds) do
-    if FBpIds[I] = RequestId then BP := FBpOwners[I];
+  BP := RequestOwner(RequestId);
   { a request cleared since: its breakpoint was removed or switched off }
   Result := BP <> nil;
   if not Result then Exit;
   Was := FState;
   FState := dsPaused;
   try
-    FThread := Thread;
-    FFrames := FClient.Frames(Thread);
-    FCurrent := 0;
+    TakeThread(Thread);
     if (BP.Condition <> '') and not ConditionHolds(BP.Condition) then
     begin
       Result := False;

@@ -120,7 +120,7 @@ D6 Studio's help is the file `D6Studio.hlp`, which Setup puts in Delphi 6's Help
 | Object and Component Reference | Opens Delphi 6's reference of its other components and objects (`d7ref.hlp`). |
 | Developer's Guide | A submenu of Delphi 6's guides: Programming with Delphi, Developing Database Applications, Creating Internet and Intranet Applications, Creating Custom Components and Developing COM-based Applications. Each opens that guide. |
 | Windows SDK | Opens Microsoft's Win32 Programmer's Reference, when Delphi 6 installed it. |
-| Android Programs with D6 Studio | Opens `ANDROID.md`, the guide to building, running and debugging Android programs, on its Preview tab. See [[android_programs]]. |
+| Android Programs | Opens `ANDROID.md`, the guide to building, running and debugging Android programs, on its Preview tab: the text of this help's book [[android_programs]] as one page. |
 | Check for Updates | Looks for a newer release of D6 Studio. See [[updates]]. |
 | Create Bug Report | Writes a report of the errors D6 Studio logged. See [[bug_report]]. |
 | D6 Studio in a Nutshell | Opens `FEATURES.md`, the list of what D6 Studio's IDE has that Delphi 6's IDE does not, on its Preview tab. |
@@ -155,11 +155,11 @@ Close D6 Studio, Delphi 6, any WinHelp window and every program built with runti
 
 # What Setup changes in Delphi 6's folder
 - **The RTL and VCL are patched in place.** Setup carries none of Borland's files, only the differences: it makes each modernized file from Delphi 6's own, checks both by SHA-256 and puts the result in the original's place. It patches the runtime packages and `borlndmm.dll` in `Bin`, the DCUs and DCPs in `Lib` and `Lib\Debug`, the changed sources in `Source`, and the runtime packages in the 32-bit system folder where Delphi 6's installer put them there. The new units (`ModernMan`, `ModernManUtf8`, `Utf8Mode`, `ShellScaling`, `FastMM4` ...) come whole. See [[modern_rtl]].
-- **D6 Studio** goes into `Bin`: `D6Studio.exe`, its Scintilla editing component, `bugreport.exe`, the documents `README.md`, `FEATURES.md`, `RELEASE-NOTES.md` and `MODERNIZATION.md`, and the license. The JetBrains Mono font, the code editor's, is installed into Windows' `Fonts` folder for all users, and stays there when D6 Studio is removed.
+- **D6 Studio** goes into `Bin`: `D6Studio.exe`, its Scintilla editing component, `bugreport.exe`, the documents `README.md`, `FEATURES.md`, `RELEASE-NOTES.md` and `MODERNIZATION.md`, and the license. The JetBrains Mono font, the code editor's, is installed into Windows' `Fonts` folder for all users, and stays there when D6 Studio is removed; so is Roboto, Android's typeface, with the Material controls, which draw their texts in it when their font is MS Sans Serif or another raster font.
 - **This help** goes into Delphi 6's `Help` folder.
 - **The UTF-8 compiler** `dcc32u8.exe`, Delphi 6's own `dcc32.exe` under another name with a manifest that starts it with UTF-8 as its code page, goes into `Bin`. D6 Studio compiles programs that run in UTF-8 with it. See [[target_windows]].
 - **Microsoft's WinHelp viewer** takes the place of Windows' stub of it, for every program. A Windows update may put the stub back; installing D6 Studio again brings the viewer back.
-- **The demos** go into Delphi 6's `Demos` folder: ModernDemo, a tour of the modernized RTL/VCL, OtaDemo, the Open Tools API demo, and AndroidDemos, a project group of six Android programs, one feature of the Android runtime each: the controls, the common controls, canvas, touch and keys, threads, forms and dialogs, and a form that scrolls between its bars.
+- **The demos** go into Delphi 6's `Demos\D6Studio` folder: ModernDemo, a tour of the modernized RTL/VCL, OtaDemo, the Open Tools API demo, and AndroidDemo, a project group of fifteen Android programs and an Android library, one feature of the Android runtime each: the controls, the common controls, canvas, touch and keys, threads, forms and dialogs, a form that scrolls between its bars, more controls, sockets and the web, the device, a database, actions, notes, media, a web browser and the Material controls. Uninstalling removes them with what was built in them.
 - **A backup.** Before it changes anything, Setup copies every file it will patch to `D6Studio\Backup` in Delphi 6's folder. An installation that does not finish puts back what it backed up.
 
 # Setup's pages
@@ -169,7 +169,8 @@ Setup shows D6 Studio's license first. Its Components page lists what it install
 |---|---|
 | AI assistant | The AI assistant expert, in Delphi 6's `Projects\Bpl`, added to Delphi 6's installed packages. See [[ai_assistant]]. |
 | Git | The Git expert, in the same way. See [[git_expert]]. |
-| Windows 11 components | The Windows 11 components on four palette pages, their units on the library path, and the W11Demo gallery in `Demos`. See [[w11_components]]. |
+| Windows 11 components | The Windows 11 components on four palette pages, their units on the library path, and the W11Demo gallery in `Demos\D6Studio`. See [[w11_components]]. |
+| Material controls | The Material controls of Android forms on the palette page Material Controls, so that the Form Designer shows them as the device does, their units on the library path. See [[android_material]]. |
 
 The Shortcuts page offers a Start menu group (D6 Studio, its documents and Uninstall D6 Studio) and a desktop shortcut. The File associations page opens `.dpr`, `.dpk`, `.bpg`, `.pas`, `.dfm`, `.inc`, `.res`, `.rc` and `.tlb` files with D6 Studio; each is off by default. The associations are made for the user who installs, and each file type keeps the icon Explorer showed for it, or gets D6 Studio's when it had none. A program chosen for a file type in Explorer's Open with stays in force. Uninstalling D6 Studio, or leaving a file type out when Setup runs again, puts back the program the file type opened with before.
 
@@ -183,7 +184,7 @@ Uninstall D6 Studio from Windows' Settings (Apps) or from its Start menu group. 
 - puts Borland's files back into `Bin`, `Lib`, `Source` and the system folder, and removes the files Setup added;
 - brings Windows' stub of the WinHelp viewer back;
 - removes the files D6 Studio wrote in `Bin` (its settings, `error.log`, `import.log`, `bugreport.txt`), except such files that were there before the installation;
-- removes the experts and the Windows 11 components from Delphi 6's installed packages and library path.
+- removes the experts, the Windows 11 components and the Material controls from Delphi 6's installed packages and library path.
 What D6 Studio shares with Delphi 6 stays Delphi 6's (see [[shared_settings]]).
 
 Packages you built while D6 Studio was installed - your own, or a third party's built from its sources - and programs you built with runtime packages were compiled against the modernized RTL and VCL. Those that call only Delphi 6's own routines keep loading in Delphi 6 after uninstalling. Those built with D6 Studio 2.0.0.0 or earlier, and those that call the modernized RTL and VCL's new routines (the Windows 11 components, for example), import from its runtime packages what Borland's do not have: after uninstalling, Delphi 6 cannot load them and names the entry point it misses, such as `@Utf8mode@initialization$qqrv`. Build them again in Delphi 6 (**Project|Build**; a third-party package by its own installer or build script). Programs built without runtime packages keep working. The uninstaller names the packages of 2.0.0.0 or earlier it finds - among Delphi 6's installed and disabled design packages and in `Projects\Bpl` - and asks before it goes on.
@@ -331,6 +332,8 @@ D6 Studio has one main window. The code editor and the form designer are pages o
 
 # The menus
 The menu bar has Delphi 6's menus, with Delphi 6's commands in Delphi 6's order and D6 Studio's own commands after them: File, Edit, Search, View, Project, Run, Component, Tools, Tabs and Help. The Edit and View menus group some of their commands in submenus, such as Edit|Line, Edit|Selection and View|Code Windows. Delphi 6's Window menu is the Tabs menu (see [[file_area]]). The Help menu opens this help and the references Delphi 6 installed for the language, the compiler and the libraries (see [[using_help]]).
+
+File|Reopen lists the projects and files you opened last, the projects first. An entry whose file no longer exists or cannot be read is taken off the list when you choose it; one you did not open because you cancelled, or while a compile ran, stays. **Clear Recent Items**, at the end of the list, empties it after a question.
 
 # The tool bar
 Under the menu bar one tool bar holds the buttons of Delphi 6's Standard, View, Debug and Custom tool bars, a separator where each ended. The Open button drops down the Reopen list, the Run button the process being debugged. Right-click the tool bar for its menu:
@@ -856,7 +859,7 @@ The Compiling dialog box shows how a compile goes while the compiler works on th
 |---|---|
 | Project | The project being compiled; a long path is shortened in the middle. After it, [Win64] for a 64-bit project, [Android] for an Android program and the active build configuration of a project that has configurations. |
 | Compiling | The file the compiler reads now. When the compile ends, the label reads Done, followed by Compiled. or There are errors. Before an Android program runs, it reads Deploying while the program is installed on the device, started and, under the debugger, attached to. |
-| Current line | The line of that file the compiler has reached (for an Android program, the file's lines when the compiler has read it). |
+| Current line | The line of that file the compiler has reached (for an Android program, the file's lines when the compiler has read it); 0 once the compile is done. |
 | Total lines | The lines compiled so far, over every file. |
 | Hints | The hints the compiler has given. |
 | Warnings | The warnings it has given. |
@@ -902,6 +905,6 @@ bugreport [<error.log>] [-Out <file>] [-Last N] [-Source <folder>] [-Context N] 
 Choose Help|About to display the About D6 Studio dialog box. It shows:
 - D6 Studio's version, its copyright and its license, the MIT License;
 - the address of its GitHub repository - click it to open the page in your browser;
-- in a box under them, D6 Studio's license and those of the parts made by others: Scintilla and Lexilla, FastMM4, the Fastcode project's routines (FastMove and the Fastcode Libraries), the icons made from JetBrains' IntelliJ Platform icons, the JetBrains Mono font, and Microsoft's WinHelp viewer; and thanks to Synopse's Enhanced Run-Time Library for Delphi 6 (Arnaud Bouchez) and VCLFixPack (Andreas Hausladen), which showed which Delphi 6 bugs the modernized RTL/VCL fixes - none of their code is included.
+- in a box under them, D6 Studio's license and those of the parts made by others: Scintilla and Lexilla, FastMM4, the Fastcode project's routines (FastMove and the Fastcode Libraries), the icons made from JetBrains' IntelliJ Platform icons, the JetBrains Mono and Roboto fonts, and Microsoft's WinHelp viewer; and thanks to Synopse's Enhanced Run-Time Library for Delphi 6 (Arnaud Bouchez) and VCLFixPack (Andreas Hausladen), which showed which Delphi 6 bugs the modernized RTL/VCL fixes - none of their code is included.
 
 Choose Personal Note to read a note from the author. Choose Close to close the dialog box.

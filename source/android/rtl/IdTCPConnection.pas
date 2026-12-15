@@ -11,13 +11,14 @@ unit IdTCPConnection;
 
 { D6 Studio - Indy 9's TCP connection for Android programs, on AndroidNet: blocking reads and writes as Indy's - a
   read on the main thread waits with the screen going on -, the bytes that came kept in InputBuffer; text in UTF-8,
-  integers in the network's byte order. Not there: intercepts, I/O handlers of a program's own (SSL among them), the
-  write buffer, RFC replies and commands (SendCmd, GetResponse). }
+  integers in the network's byte order; TLS when the IOHandler is a TIdSSLIOHandlerSocket. Not there: intercepts, I/O
+  handlers of a program's own, the write buffer, RFC replies and commands (SendCmd, GetResponse). }
 
 interface
 
 uses
-  SysUtils, Classes, IdComponent, IdException, IdGlobal, IdStack, IdSocketHandle, IdIOHandlerSocket, AndroidNet;
+  SysUtils, Classes, IdComponent, IdException, IdGlobal, IdStack, IdSocketHandle, IdIOHandler, IdIOHandlerSocket,
+  AndroidNet;
 
 const
   GRecvBufferSizeDefault = 32 * 1024;
@@ -51,17 +52,19 @@ type
     FOpen: Boolean;                // connected, until Disconnect or the end is found
     FClosedGracefully, FReadLnSplit, FReadLnTimedOut, FASCIIFilter: Boolean;
     FInputBuffer: TIdManagedBuffer;
-    FSocket: TIdIOHandlerSocket;
+    FSocket: TIdIOHandlerSocket;   // the handler when IOHandler is none of the socket's
+    FIOHandler: TIdIOHandler;
     FMaxLineAction: TIdMaxLineAction;
     FMaxLineLength, FReadTimeout, FRecvBufferSize, FSendBufferSize: Integer;
     FOnDisconnected: TNotifyEvent;
+    function GetSocket: TIdIOHandlerSocket;
     { Count bytes, waited for }
     function TakeBytes(Count: Integer): TBytes;
     procedure SendBytes(const B: TBytes);
     function Buffered: Integer;
   protected
-    { the connection's socket from now on: Connect's, a server's accepted one }
-    procedure AttachSocket(ANet: TNetSocket);
+    { the connection's socket from now on: Connect's to AHost, a server's accepted one (AHost '') }
+    procedure AttachSocket(ANet: TNetSocket; const AHost: string = '');
     procedure DoOnDisconnected; virtual;
   public
     constructor Create(AOwner: TComponent); override;
@@ -110,7 +113,8 @@ type
     property InputBuffer: TIdManagedBuffer read FInputBuffer;
     property ReadLnSplit: Boolean read FReadLnSplit;
     property ReadLnTimedOut: Boolean read FReadLnTimedOut;
-    property Socket: TIdIOHandlerSocket read FSocket;
+    property Socket: TIdIOHandlerSocket read GetSocket;
+    property IOHandler: TIdIOHandler read FIOHandler write FIOHandler;
     property ASCIIFilter: Boolean read FASCIIFilter write FASCIIFilter;
     property MaxLineLength: Integer read FMaxLineLength write FMaxLineLength;
     property MaxLineAction: TIdMaxLineAction read FMaxLineAction write FMaxLineAction;
@@ -176,15 +180,27 @@ begin
   if FNet = nil then Result := 0 else Result := FNet.Count;
 end;
 
-procedure TIdTCPConnection.AttachSocket(ANet: TNetSocket);
+function TIdTCPConnection.GetSocket: TIdIOHandlerSocket;
 begin
+  if FIOHandler is TIdIOHandlerSocket then Result := TIdIOHandlerSocket(FIOHandler) else Result := FSocket;
+end;
+
+procedure TIdTCPConnection.AttachSocket(ANet: TNetSocket; const AHost: string);
+begin
+  { an SSL handler's TLS starts here: a failed negotiation leaves the connection closed }
+  try
+    Socket.Opened(ANet, AHost);
+  except
+    ANet.Close;
+    raise;
+  end;
   FNet := ANet;
   FOpen := True;
   FClosedGracefully := False;
-  FSocket.Binding.IP := ANet.LocalAddress;
-  FSocket.Binding.Port := ANet.LocalPort;
-  FSocket.Binding.PeerIP := ANet.RemoteAddress;
-  FSocket.Binding.PeerPort := ANet.RemotePort;
+  Socket.Binding.IP := ANet.LocalAddress;
+  Socket.Binding.Port := ANet.LocalPort;
+  Socket.Binding.PeerIP := ANet.RemoteAddress;
+  Socket.Binding.PeerPort := ANet.RemotePort;
 end;
 
 procedure TIdTCPConnection.DoOnDisconnected;

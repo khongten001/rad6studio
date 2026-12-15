@@ -6,6 +6,180 @@ enum TMsgDlgType { mtWarning, mtError, mtInformation, mtConfirmation, mtCustom }
 enum TMsgDlgBtn { mbYes, mbNo, mbOK, mbCancel, mbAbort, mbRetry, mbIgnore, mbAll, mbNoToAll, mbYesToAll, mbHelp };
 
 typedef Set<TMsgDlgBtn> TMsgDlgButtons;
+class TCommonDialog : public TComponent
+{
+  public:
+  private:
+  bool FCtl3D;
+  THelpContext FHelpContext;
+  TNotifyEvent FOnClose, FOnShow;
+  protected:
+  virtual void DoClose();
+  virtual void DoShow();
+  public:
+  virtual TCommonDialog(TComponent AOwner);
+  virtual bool Execute() = 0;
+  __property bool Ctl3D;
+  __property THelpContext HelpContext;
+  __property TNotifyEvent OnClose;
+  __property TNotifyEvent OnShow;
+};
+
+enum TOpenOption { ofReadOnly, ofOverwritePrompt, ofHideReadOnly, ofNoChangeDir, ofShowHelp, ofNoValidate, ofAllowMultiSelect, ofExtensionDifferent, ofPathMustExist, ofFileMustExist, ofCreatePrompt, ofShareAware, ofNoReadOnlyReturn, ofNoTestFileCreate, ofNoNetworkButton, ofNoLongNames, ofOldStyleDialog, ofNoDereferenceLinks, ofEnableIncludeNotify, ofEnableSizing, ofDontAddToRecent, ofForceShowHidden };
+
+typedef Set<TOpenOption> TOpenOptions;
+enum TOpenOptionEx { ofExNoPlacesBar };
+
+typedef Set<TOpenOptionEx> TOpenOptionsEx;
+enum TFileEditStyle { fsEdit, fsComboBox };
+
+class TOpenDialog : public TCommonDialog
+{
+  public:
+  private:
+  String FDefaultExt, FFileName, FFilter, FInitialDir, FTitle;
+  int FFilterIndex;
+  TStrings FFiles, FHistoryList;
+  TOpenOptions FOptions;
+  TOpenOptionsEx FOptionsEx;
+  TFileEditStyle FFileEditStyle;
+  TCloseQueryEvent FOnCanClose;
+  TNotifyEvent FOnFolderChange, FOnSelectionChange, FOnTypeChange;
+  void SetHistoryList(TStrings Value);
+  protected:
+  bool Pick(bool Save);
+  public:
+  virtual TOpenDialog(TComponent AOwner);
+  virtual ~TOpenDialog();
+  virtual bool Execute();
+  __property TStrings Files;
+  __property TStrings HistoryList;
+  __property String DefaultExt;
+  __property TFileEditStyle FileEditStyle;
+  __property String FileName;
+  __property String Filter;
+  __property int FilterIndex;
+  __property String InitialDir;
+  __property TOpenOptions Options;
+  __property TOpenOptionsEx OptionsEx;
+  __property String Title;
+  __property TCloseQueryEvent OnCanClose;
+  __property TNotifyEvent OnFolderChange;
+  __property TNotifyEvent OnSelectionChange;
+  __property TNotifyEvent OnTypeChange;
+};
+
+class TSaveDialog : public TOpenDialog
+{
+  public:
+  virtual bool Execute();
+};
+
+enum TColorDialogOption { cdFullOpen, cdPreventFullOpen, cdShowHelp, cdSolidColor, cdAnyColor };
+
+typedef Set<TColorDialogOption> TColorDialogOptions;
+class TColorDialog : public TCommonDialog
+{
+  public:
+  private:
+  TColor FColor, FShown;
+  TStrings FCustomColors;
+  TColorDialogOptions FOptions;
+  TPaintBox FGrid;
+  void SetCustomColors(TStrings Value);
+  TColor SwatchColor(int Index);
+  void GridPaint(TObject Sender);
+  void GridMouseUp(TObject Sender, TMouseButton Button, TShiftState Shift, int X, int Y);
+  public:
+  virtual TColorDialog(TComponent AOwner);
+  virtual ~TColorDialog();
+  virtual bool Execute();
+  __property TColor Color;
+  __property TStrings CustomColors;
+  __property TColorDialogOptions Options;
+};
+
+enum TFontDialogOption { fdAnsiOnly, fdTrueTypeOnly, fdEffects, fdFixedPitchOnly, fdForceFontExist, fdNoFaceSel, fdNoOEMFonts, fdNoSimulations, fdNoSizeSel, fdNoStyleSel, fdNoVectorFonts, fdShowHelp, fdWysiwyg, fdLimitSize, fdScalableOnly, fdApplyButton };
+
+typedef Set<TFontDialogOption> TFontDialogOptions;
+enum TFontDialogDevice { fdScreen, fdPrinter, fdBoth };
+
+class TFontDialog : public TCommonDialog
+{
+  public:
+  private:
+  TFont FFont;
+  TFontDialogOptions FOptions;
+  TFontDialogDevice FDevice;
+  int FMinFontSize, FMaxFontSize;
+  TNotifyEvent FOnApply;
+  TListBox FFaces, FStyles, FSizes;
+  TCheckBox FStrike, FUnder;
+  TColorBox FColors;
+  TLabel FSample;
+  void SetFont(TFont Value);
+  void Chosen(TFont Font);
+  void ChoiceChanged(TObject Sender);
+  public:
+  virtual TFontDialog(TComponent AOwner);
+  virtual ~TFontDialog();
+  virtual bool Execute();
+  __property TFont Font;
+  __property TFontDialogDevice Device;
+  __property int MinFontSize;
+  __property int MaxFontSize;
+  __property TFontDialogOptions Options;
+  __property TNotifyEvent OnApply;
+};
+
+enum TFindOption { frDown, frFindNext, frHideMatchCase, frHideWholeWord, frHideUpDown, frMatchCase, frDisableMatchCase, frDisableUpDown, frDisableWholeWord, frReplace, frReplaceAll, frWholeWord, frShowHelp };
+
+typedef Set<TFindOption> TFindOptions;
+class TFindDialog : public TCommonDialog
+{
+  public:
+  private:
+  String FFindText, FReplaceText;
+  TFindOptions FOptions;
+  TNotifyEvent FOnFind, FOnReplace;
+  int FLeft, FTop;
+  TForm FForm;
+  TEdit FFindEdit, FReplaceEdit;
+  TCheckBox FWholeWord, FMatchCase;
+  TRadioGroup FDirection;
+  void SetFindText(const String &Value);
+  void SetReplaceText(const String &Value);
+  TPoint GetPosition();
+  void SetPosition(const TPoint &Value);
+  void TakeChoices(TFindOption Flag);
+  void FindClick(TObject Sender);
+  void CancelClick(TObject Sender);
+  void FormClose(TObject Sender, TCloseAction &Action);
+  protected:
+  void ReplaceClick(TObject Sender);
+  void ReplaceAllClick(TObject Sender);
+  void MakeForm(bool Replace);
+  public:
+  virtual TFindDialog(TComponent AOwner);
+  virtual ~TFindDialog();
+  void CloseDialog();
+  virtual bool Execute();
+  __property int Left;
+  __property int Top;
+  __property TPoint Position;
+  __property String FindText;
+  __property TFindOptions Options;
+  __property TNotifyEvent OnFind;
+};
+
+class TReplaceDialog : public TFindDialog
+{
+  public:
+  virtual bool Execute();
+  __property String ReplaceText;
+  __property TNotifyEvent OnReplace;
+};
+
 int MessageDlg(const String &Msg, TMsgDlgType DlgType, TMsgDlgButtons Buttons, int HelpCtx);
 int MessageDlgPos(const String &Msg, TMsgDlgType DlgType, TMsgDlgButtons Buttons, int HelpCtx, int X, int Y);
 void ShowMessage(const String &Msg);

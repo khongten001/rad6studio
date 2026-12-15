@@ -24,7 +24,7 @@ uses
   form's .dfm's) }
 procedure FillFpu(Dbg: TDebugger; List: TListBox);
 { Thread Status: thread id, state, status, location (the current thread first column marked) }
-procedure FillThreads(Dbg: TDebugger; List: TListView; const StopStatus: string);
+procedure FillThreads(S: TDbgSession; List: TListView; const StopStatus: string);
 { Modules: name, base address, size, path, symbols }
 procedure FillModules(Dbg: TDebugger; List: TListView);
 
@@ -84,7 +84,7 @@ end;
 
 { ---------------------------------------------------------------- the lists }
 
-procedure FillThreads(Dbg: TDebugger; List: TListView; const StopStatus: string);
+procedure FillThreads(S: TDbgSession; List: TListView; const StopStatus: string);
 var
   T: TDbgThreadArray;
   I: Integer;
@@ -93,13 +93,17 @@ begin
   List.Items.BeginUpdate;
   try
     List.Items.Clear;
-    if (Dbg = nil) or not Dbg.GetThreads(T) then Exit;
+    if (S = nil) or not S.GetThreads(T, True) then Exit;
     for I := 0 to High(T) do
     begin
       It := List.Items.Add;
-      if T[I].IsCurrent then It.Caption := '> ' + IntToStr(T[I].ThreadId) else It.Caption := IntToStr(T[I].ThreadId);
+      It.Caption := IntToStr(T[I].ThreadId);
+      if T[I].Name <> '' then It.Caption := It.Caption + ' ' + T[I].Name;
+      if T[I].IsCurrent then It.Caption := '> ' + It.Caption;
       It.SubItems.Add('Stopped');
-      if T[I].IsCurrent then It.SubItems.Add(StopStatus) else It.SubItems.Add('Runnable');
+      if T[I].IsCurrent then It.SubItems.Add(StopStatus)
+      else if T[I].Status <> '' then It.SubItems.Add(T[I].Status)
+      else It.SubItems.Add('Runnable');
       It.SubItems.Add(T[I].Location);
       It.Data := Pointer(T[I].ThreadId);
     end;

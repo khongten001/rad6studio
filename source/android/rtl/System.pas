@@ -41,6 +41,8 @@ type
   {$JAVA 'java/lang/Class'}
   JClass = class(JObject)
   public
+    { the class of the Java name Name ('a.b.C') }
+    class function forName(Name: string): JClass;
     function getName: string;
     function getSimpleName: string;
     function newInstance: JObject;
@@ -235,6 +237,7 @@ type
     function mkdirs: Boolean;
     function getPath: string;
     function length: Int64;
+    function setReadOnly: Boolean;
   end;
 
   {$JAVA 'java/io/RandomAccessFile'}
@@ -366,6 +369,37 @@ type
 
   TClass = class of TObject;
 
+  { the root of the interfaces a program declares: a Java interface with nothing of its own - an interface is no
+    reference counted on Android, the garbage collector keeps an object while anything refers to it }
+  IInterface = interface
+  end;
+  IUnknown = IInterface;
+  { Automation's interface, as Delphi 7's: a COM control's events name it (TWebBrowser's pDisp, nil on Android) }
+  IDispatch = interface(IInterface)
+  end;
+  { Windows' Booleans of 1, 2 and 4 bytes: a Boolean on Android }
+  ByteBool = Boolean;
+  WordBool = Boolean;
+  LongBool = Boolean;
+
+  { an interface's identification, as Delphi 7's; an interface type where a TGUID is expected gives its own and
+    names its Java interface for Supports (_IntfGuid) }
+  TGUID = record
+    D1: LongWord;
+    D2: Word;
+    D3: Word;
+    D4: array[0..7] of Byte;
+  end;
+  PGUID = ^TGUID;
+
+  { a class that implements interfaces; RefCount stays 0: nothing counts references on Android }
+  TInterfacedObject = class(TObject, IInterface)
+  protected
+    FRefCount: Integer;
+  public
+    property RefCount: Integer read FRefCount;
+  end;
+
   { a method pointer: the object (nil for a routine of a unit), the class it is called on, the method's name and
     number of arguments; called through Java's reflection }
   TMethod = class(TObject)
@@ -418,6 +452,11 @@ type
     function getMessage: string; override;
   end;
 
+  { a throwable that is no error - Halt's, a modal loop's end (Forms) -: no handler of a class catches it, only a bare
+  except or a finally, as in Delphi 7 }
+  TFlowThrow = class(JRuntimeException)
+  end;
+
 type
   { a date and time: days since 1899-12-30, the time of day as the fraction }
   { types of their own, as Delphi 7's: a TDateTime in a Variant is a varDate }
@@ -464,6 +503,9 @@ type
   end;
 
 const
+  { Delphi 7's line break on Windows, which the programs' texts keep }
+  sLineBreak = #13#10;
+
   { TVarRec.VType, Delphi's values }
   vtInteger = 0;
   vtBoolean = 1;
@@ -507,6 +549,20 @@ procedure Delete(var S: string; Index, Count: Integer);
 procedure Insert(const Source: string; var S: string; Index: Integer);
 function StringOfChar(C: Char; Count: Integer): string;
 function GetTickCount: Cardinal;
+{ Delphi 7's Val: S as a number - blanks before it, a sign, $ or 0x before a hexadecimal integer, a float's point and
+  exponent -; Code 0, else the position of the first character that does not belong (V then what Delphi 7 leaves:
+  the digits read so far) }
+procedure Val(const S: string; var V: Integer; var Code: Integer); overload;
+procedure Val(const S: string; var V: Int64; var Code: Integer); overload;
+procedure Val(const S: string; var V: Cardinal; var Code: Integer); overload;
+procedure Val(const S: string; var V: Word; var Code: Integer); overload;
+procedure Val(const S: string; var V: Byte; var Code: Integer); overload;
+procedure Val(const S: string; var V: SmallInt; var Code: Integer); overload;
+procedure Val(const S: string; var V: ShortInt; var Code: Integer); overload;
+procedure Val(const S: string; var V: Double; var Code: Integer); overload;
+procedure Val(const S: string; var V: Single; var Code: Integer); overload;
+{ Val's integers: Bits 32 or 64; Code as Val's }
+function _ValInt(const S: string; Bits: Integer; var Code: Integer): Int64;
 
 type
   { the Activity's options menu (android.view.Menu, MenuItem): served by the Menus unit for a form's main menu }
@@ -518,6 +574,8 @@ type
 
 var
   OptionsMenuHook: TOptionsMenuHook;
+  { the shown form's own app bar actions (MaterialCtrls' TAppBar), after OptionsMenuHook's items and asked first }
+  AppBarMenuHook: TOptionsMenuHook;
 
 { the compiler's helpers }
 { the Activity's onCreateOptionsMenu and onOptionsItemSelected }
@@ -525,6 +583,9 @@ function _OptionsMenu(Menu: JObject): Boolean;
 function _OptionsItem(Item: JObject): Boolean;
 { the Activity's dispatchKeyEvent: True - the key taken (KeyEventHook's), else the Activity's own }
 function _KeyEvent(E: JObject): Boolean;
+{ the Activity's dispatchTouchEvent: True - the touch taken (TouchEventHook's: a drawer's swipe from the edge), else the
+  views' }
+function _TouchEvent(E: JObject): Boolean;
 procedure _SetActivity(A: JObject);
 function _Activity: JObject;
 { the Activity's onStart, onResume, onPause, onStop and onConfigurationChanged: Event ActivityStart ... }
@@ -533,7 +594,12 @@ procedure _ActivityEvent(Event: Integer);
   request (ActivityResultHook, PermissionsResultHook) }
 procedure _ActivityResult(RequestCode, ResultCode: Integer; Data: JObject);
 procedure _PermissionsResult(RequestCode: Integer; Permissions, Grants: JObject);
-procedure _SetThemeMode(Mode: Integer);
+{ the Activity's onNewIntent: the running program started again by an intent (NewIntentHook) }
+procedure _NewIntent(Intent: JObject);
+{ Project | Options | Android | Appearance's theme and controls' look, the activity's at its start (ThemeMode, ControlsLook) }
+procedure _SetLook(Mode, Controls: Integer);
+{ Project | Options | Android | App bar, the activity's at its start (the AppBar... variables) }
+procedure _SetAppBar(Kind, Color, TitleColor, Elevation: Integer; const Subtitle: string);
 procedure _Write(const S: string);
 procedure _Writeln(const S: string);
 function _Output: string;
@@ -613,15 +679,36 @@ var
   ReattachHook: procedure;
   { a key of the device's keyboard, Android's KeyEvent, to the form's controls (Forms); True: taken }
   KeyEventHook: function(E: JObject): Boolean;
+  TouchEventHook: function(E: JObject): Boolean;
   { the activity's lifecycle, to the forms and their application (Forms): Event one of ActivityStart ... }
   ActivityEventHook: procedure(Event: Integer);
   { an activity's answer to the program (Data its Intent, nil: none), the user's to a permission request (Grants its
     int[], 0 granted) - AndroidDevice's waits }
   ActivityResultHook: procedure(RequestCode, ResultCode: Integer; Data: JObject);
   PermissionsResultHook: procedure(RequestCode: Integer; Grants: JObject);
+  { an intent that brought the running program back - a share, a link -: the activity's intent is it now (AndroidShare) }
+  NewIntentHook: procedure(Intent: JObject);
+  { an intent of D6 Studio's Run | Apply Form Changes, before NewIntentHook: True, taken (Forms) }
+  FormChangesHook: function(Intent: JObject): Boolean;
   { the program's theme, Project | Options | Android's (the activity sets it): 0 the device's light or dark one, 1 light,
     2 dark }
   ThemeMode: Integer;
+  { the controls' look, Project | Options | Android's (the activity sets it): 0 as designed - Material 3 drawn at the
+    Form Designer's places and sizes -, 1 the device's own widgets, a control grown to its widget's height and those
+    below it moved down (Forms' FitDeviceControls) }
+  ControlsLook: Integer;
+  { the top app bar, Project | Options | Android's (the activity sets it): its ground (AppBarKind 0 the theme's, 1 its
+    primary colour, 2 AppBarColor, 3 no bar), its title's colour (AppBarTitleColor, a TColor; clDefault
+    $20000000: the ground's), its subtitle ('' none), its shadow in dp (AppBarElevation; -1 the theme's) }
+  AppBarKind, AppBarColor, AppBarTitleColor, AppBarElevation: Integer;
+  { a Java string, not a string variable: the activity sets it before the units' initialization, which gives every
+    string variable its empty value (nil: none) }
+  AppBarSubtitle: JString;
+  { the app bar's Up arrow tapped (Forms': the form shown closed, as Back does) - before the main menu's items }
+  UpHook: function(Item: JObject): Boolean;
+  { a Java throwable - an error of Java's: a null reference, an index out of bounds ... - as the exception object a
+  handler's on E: Exception takes (SysUtils: Delphi 7's class for it); nil for a TFlowThrow }
+  ExceptObjectHook: function(E: JThrowable): TObject;
   { as Delphi 7's: the main thread's id (the thread of the forms and their events); True once a TThread was made }
   MainThreadID: LongWord;
   IsMultiThread: Boolean;
@@ -656,6 +743,14 @@ procedure _UFill(P: TPtr; Count, Value: Integer);
 function _UCompare(P, Q: TPtr; Count: Integer): Boolean;
 function _PtrViewLen(P: TPtr; const Desc: string; Size: Integer): Integer;
 function _PtrView(P: TPtr; A: JObject; Size: Integer): TPtr;
+{ an interface type where a TGUID is expected: its identification S (a GUID's text in braces), and Cls, its Java interface, kept as the
+  one that identification names }
+function _IntfGuid(Cls: JClass; const S: string): TGUID;
+{ the Java interface IID names: an interface type that gave it (nil: none did) }
+function _IntfClass(const IID: TGUID): JClass;
+(* '{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}' read; False: not one *)
+function _GuidOf(const S: string; out Guid: TGUID): Boolean;
+function _SameGuid(const A, B: TGUID): Boolean;
 procedure _PtrPull(P: TPtr; Idx: Integer);
 procedure _PtrPush(P: TPtr; Idx: Integer);
 function _PtrDiff(P, Q: TPtr): Integer;
@@ -891,6 +986,210 @@ begin
     Result := C;
 end;
 
+{ ---- Val ---- }
+
+{ S's character I; #0 past its end }
+function _ValChar(const S: string; I: Integer): Char;
+begin
+  if (I >= 1) and (I <= _StrLen(S)) then Result := JString(S).charAt(I - 1) else Result := #0;
+end;
+
+function _ValInt(const S: string; Bits: Integer; var Code: Integer): Int64;
+var
+  I, D, Digits, Len, V32: Integer;
+  Neg, Hex: Boolean;
+  C: Char;
+begin
+  { as Delphi 7's _ValLong and _ValInt64: on an error the digits read so far, without the sign }
+  Result := 0;
+  Code := 0;
+  Len := _StrLen(S);
+  I := 1;
+  while (_ValChar(S, I) = ' ') or (_ValChar(S, I) = #9) do Inc(I);
+  Neg := False;
+  C := _ValChar(S, I);
+  if (C = '-') or (C = '+') then
+  begin
+    Neg := C = '-';
+    Inc(I);
+  end;
+  Hex := False;
+  C := _ValChar(S, I);
+  if C = '$' then
+  begin
+    Hex := True;
+    Inc(I);
+  end
+  else if (C = '0') and ((_ValChar(S, I + 1) = 'x') or (_ValChar(S, I + 1) = 'X')) then
+  begin
+    Hex := True;
+    Inc(I, 2);
+  end;
+  Digits := 0;
+  repeat
+    C := _ValChar(S, I);
+    if (C >= '0') and (C <= '9') then D := Ord(C) - Ord('0')
+    else if Hex and (C >= 'A') and (C <= 'F') then D := Ord(C) - Ord('A') + 10
+    else if Hex and (C >= 'a') and (C <= 'f') then D := Ord(C) - Ord('a') + 10
+    else Break;
+    if Hex then
+    begin
+      if (Bits = 32) and (Result > $0FFFFFFF) or (Bits = 64) and ((Result < 0) or (Result > $0FFFFFFFFFFFFFFF)) then
+      begin
+        Code := I;
+        Exit;
+      end;
+      Result := Result * 16 + D;
+    end
+    else if Bits = 32 then
+    begin
+      if Result > 214748364 then
+      begin
+        Code := I;
+        Exit;
+      end;
+      Result := Result * 10 + D;
+    end
+    else
+    begin
+      if Result > 922337203685477580 then
+      begin
+        Code := I;
+        Exit;
+      end;
+      Result := Result * 10 + D;
+      if Result < 0 then
+      begin
+        Code := I;
+        Exit;
+      end;
+    end;
+    Inc(Digits);
+    Inc(I);
+  until False;
+  if Digits = 0 then
+  begin
+    { a prefix without digits: Delphi 7 counts one more }
+    if Hex then Code := I + 1 else Code := I;
+    Exit;
+  end;
+  if I <= Len then
+  begin
+    Code := I;
+    Exit;
+  end;
+  if Bits = 32 then
+  begin
+    V32 := Integer(Result);
+    if Neg then V32 := -V32;
+    if not Hex and ((Neg and (V32 > 0)) or (not Neg and (V32 < 0))) then Code := I;
+    Result := V32;
+  end
+  else if Neg then
+    Result := -Result;
+end;
+
+procedure Val(const S: string; var V: Integer; var Code: Integer);
+begin
+  V := Integer(_ValInt(S, 32, Code));
+end;
+
+procedure Val(const S: string; var V: Int64; var Code: Integer);
+begin
+  V := _ValInt(S, 64, Code);
+end;
+
+procedure Val(const S: string; var V: Cardinal; var Code: Integer);
+begin
+  V := Cardinal(_ValInt(S, 64, Code));
+end;
+
+procedure Val(const S: string; var V: Word; var Code: Integer);
+begin
+  V := Word(_ValInt(S, 32, Code));
+end;
+
+procedure Val(const S: string; var V: Byte; var Code: Integer);
+begin
+  V := Byte(_ValInt(S, 32, Code));
+end;
+
+procedure Val(const S: string; var V: SmallInt; var Code: Integer);
+begin
+  V := SmallInt(_ValInt(S, 32, Code));
+end;
+
+procedure Val(const S: string; var V: ShortInt; var Code: Integer);
+begin
+  V := ShortInt(_ValInt(S, 32, Code));
+end;
+
+procedure Val(const S: string; var V: Double; var Code: Integer);
+var
+  I, First, Digits: Integer;
+  C: Char;
+  Mantissa: Double;
+begin
+  { as Delphi 7's _ValExt: on an error the digits read so far as one number, without the point, sign or exponent }
+  V := 0;
+  Code := 0;
+  Mantissa := 0;
+  I := 1;
+  while (_ValChar(S, I) = ' ') or (_ValChar(S, I) = #9) do Inc(I);
+  First := I;
+  C := _ValChar(S, I);
+  if (C = '-') or (C = '+') then Inc(I);
+  Digits := 0;
+  while (_ValChar(S, I) >= '0') and (_ValChar(S, I) <= '9') do
+  begin
+    Mantissa := Mantissa * 10 + (Ord(_ValChar(S, I)) - Ord('0'));
+    Inc(I);
+    Inc(Digits);
+  end;
+  if _ValChar(S, I) = '.' then
+  begin
+    Inc(I);
+    while (_ValChar(S, I) >= '0') and (_ValChar(S, I) <= '9') do
+    begin
+      Mantissa := Mantissa * 10 + (Ord(_ValChar(S, I)) - Ord('0'));
+      Inc(I);
+      Inc(Digits);
+    end;
+  end;
+  if Digits = 0 then
+  begin
+    Code := I;
+    Exit;
+  end;
+  if (_ValChar(S, I) = 'e') or (_ValChar(S, I) = 'E') then
+  begin
+    Inc(I);
+    C := _ValChar(S, I);
+    if (C = '-') or (C = '+') then Inc(I);
+    if (_ValChar(S, I) < '0') or (_ValChar(S, I) > '9') then
+    begin
+      Code := I;
+      V := Mantissa;
+      Exit;
+    end;
+    while (_ValChar(S, I) >= '0') and (_ValChar(S, I) <= '9') do Inc(I);
+  end;
+  if I <= _StrLen(S) then
+  begin
+    Code := I;
+    V := Mantissa;
+    Exit;
+  end;
+  V := JDouble.parseDouble(Copy(S, First, I - First));
+end;
+
+procedure Val(const S: string; var V: Single; var Code: Integer);
+var
+  D: Double;
+begin
+  Val(S, D, Code);
+  V := D;
+end;
 procedure Delete(var S: string; Index, Count: Integer);
 var
   L: Integer;
@@ -942,17 +1241,24 @@ function _OptionsMenu(Menu: JObject): Boolean;
 begin
   Result := False;
   if OptionsMenuHook <> nil then Result := OptionsMenuHook.Prepare(Menu);
+  if (AppBarMenuHook <> nil) and AppBarMenuHook.Prepare(Menu) then Result := True;
 end;
 
 function _OptionsItem(Item: JObject): Boolean;
 begin
-  Result := False;
-  if OptionsMenuHook <> nil then Result := OptionsMenuHook.Chosen(Item);
+  Result := Assigned(UpHook) and UpHook(Item);
+  if not Result and (AppBarMenuHook <> nil) then Result := AppBarMenuHook.Chosen(Item);
+  if not Result and (OptionsMenuHook <> nil) then Result := OptionsMenuHook.Chosen(Item);
 end;
 
 function _KeyEvent(E: JObject): Boolean;
 begin
   Result := Assigned(KeyEventHook) and KeyEventHook(E);
+end;
+
+function _TouchEvent(E: JObject): Boolean;
+begin
+  Result := Assigned(TouchEventHook) and TouchEventHook(E);
 end;
 
 procedure _SetActivity(A: JObject);
@@ -981,9 +1287,25 @@ begin
   if Assigned(PermissionsResultHook) then PermissionsResultHook(RequestCode, Grants);
 end;
 
-procedure _SetThemeMode(Mode: Integer);
+procedure _NewIntent(Intent: JObject);
+begin
+  if Assigned(FormChangesHook) and FormChangesHook(Intent) then Exit;
+  if Assigned(NewIntentHook) then NewIntentHook(Intent);
+end;
+
+procedure _SetLook(Mode, Controls: Integer);
 begin
   ThemeMode := Mode;
+  ControlsLook := Controls;
+end;
+
+procedure _SetAppBar(Kind, Color, TitleColor, Elevation: Integer; const Subtitle: string);
+begin
+  AppBarKind := Kind;
+  AppBarColor := Color;
+  AppBarTitleColor := TitleColor;
+  AppBarElevation := Elevation;
+  if Subtitle = '' then AppBarSubtitle := nil else AppBarSubtitle := JString(JObject(Subtitle));
 end;
 
 { a thread's text goes into its own line; a line ended joins the lines written whole, so the threads' lines never mix }
@@ -994,17 +1316,28 @@ begin
 end;
 
 procedure _Writeln(const S: string);
+var
+  Text: string;
+  I: Integer;
 begin
   _Write(S);
+  { a CR LF inside the line is one line break, as on a console }
+  Text := Line.toString;
+  I := Pos(#13#10, Text);
+  while I > 0 do
+  begin
+    Delete(Text, I, 1);
+    I := Pos(#13#10, Text);
+  end;
   SysLock.lock;
   try
     if OutText = nil then OutText := JStringBuilder.Create;
-    OutText.append(Line.toString);
+    OutText.append(Text);
     OutText.append(#10);
   finally
     SysLock.unlock;
   end;
-  JLog.i('D7', Line.toString);
+  JLog.i('D7', Text);
   Line.setLength(0);
 end;
 
@@ -1056,7 +1389,7 @@ end;
 
 procedure _Halt;
 begin
-  raise JRuntimeException.Create('Halt');
+  raise TFlowThrow.Create('Halt');
 end;
 
 { exceptions }
@@ -1830,6 +2163,99 @@ begin
   if Result < 1 then Result := 1;
 end;
 
+var
+  { the interfaces' identifications _IntfGuid has seen and their Java interfaces }
+  IntfGuids: array of TGUID;
+  IntfClasses: array of JClass;
+
+{ Count hexadecimal digits of S from From on into V; False: one is no digit }
+function GuidHex(const S: string; From, Count: Integer; var V: Int64): Boolean;
+var
+  I, D: Integer;
+begin
+  Result := False;
+  V := 0;
+  for I := From to From + Count - 1 do
+  begin
+    case S[I] of
+      '0'..'9': D := Ord(S[I]) - Ord('0');
+      'A'..'F': D := Ord(S[I]) - Ord('A') + 10;
+      'a'..'f': D := Ord(S[I]) - Ord('a') + 10;
+    else
+      Exit;
+    end;
+    V := V * 16 + D;
+  end;
+  Result := True;
+end;
+
+function _GuidOf(const S: string; out Guid: TGUID): Boolean;
+const
+  Bytes: array[0..7] of Integer = (21, 23, 26, 28, 30, 32, 34, 36);
+var
+  V: Int64;
+  I: Integer;
+begin
+  Guid.D1 := 0;
+  Guid.D2 := 0;
+  Guid.D3 := 0;
+  for I := 0 to 7 do Guid.D4[I] := 0;
+  Result := (Length(S) = 38) and (S[1] = '{') and (S[10] = '-') and (S[15] = '-') and (S[20] = '-') and
+    (S[25] = '-') and (S[38] = '}');
+  if not Result then Exit;
+  Result := GuidHex(S, 2, 8, V);
+  if Result then Guid.D1 := LongWord(V);
+  Result := Result and GuidHex(S, 11, 4, V);
+  if Result then Guid.D2 := Word(V);
+  Result := Result and GuidHex(S, 16, 4, V);
+  if Result then Guid.D3 := Word(V);
+  for I := 0 to 7 do
+  begin
+    Result := Result and GuidHex(S, Bytes[I], 2, V);
+    if Result then Guid.D4[I] := Byte(V);
+  end;
+end;
+
+function _SameGuid(const A, B: TGUID): Boolean;
+var
+  I: Integer;
+begin
+  Result := (A.D1 = B.D1) and (A.D2 = B.D2) and (A.D3 = B.D3);
+  for I := 0 to 7 do
+    Result := Result and (A.D4[I] = B.D4[I]);
+end;
+
+function _IntfGuid(Cls: JClass; const S: string): TGUID;
+var
+  I: Integer;
+begin
+  _GuidOf(S, Result);
+  for I := 0 to Length(IntfGuids) - 1 do
+    if _SameGuid(IntfGuids[I], Result) then
+    begin
+      IntfClasses[I] := Cls;
+      Exit;
+    end;
+  I := Length(IntfGuids);
+  SetLength(IntfGuids, I + 1);
+  SetLength(IntfClasses, I + 1);
+  IntfGuids[I] := Result;
+  IntfClasses[I] := Cls;
+end;
+
+function _IntfClass(const IID: TGUID): JClass;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Length(IntfGuids) - 1 do
+    if _SameGuid(IntfGuids[I], IID) then
+    begin
+      Result := IntfClasses[I];
+      Exit;
+    end;
+end;
+
 { A, a new array of the view's type, as a view of P's bytes: over P's own memory when P is a view itself }
 function _PtrView(P: TPtr; A: JObject; Size: Integer): TPtr;
 var
@@ -2569,8 +2995,10 @@ function _ExceptObject(E: JThrowable): TObject;
 begin
   if E is TPascalThrow then
     Result := TPascalThrow(E).Obj
+  else if (E is TFlowThrow) or not Assigned(ExceptObjectHook) then
+    Result := nil
   else
-    Result := nil;
+    Result := ExceptObjectHook(E);
 end;
 
 { method pointers }

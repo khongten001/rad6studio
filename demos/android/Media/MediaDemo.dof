@@ -1,0 +1,9 @@
+[RAD Studio]
+Platform=Android
+
+[Android]
+Package=org.rad6studio.demos.media
+Label=Media Demo
+
+[FileVersion]
+Version=6.0

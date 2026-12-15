@@ -15,7 +15,7 @@ class TSpeedButton : public TDrawnControl
   public:
   private:
   int FGroupIndex;
-  bool FDown, FAllowAllUp, FFlat, FTransparent;
+  bool FAllowAllUp, FFlat, FTransparent;
   TBitmap FGlyph;
   JBitmap FImage;
   TNumGlyphs FNumGlyphs;
@@ -24,6 +24,13 @@ class TSpeedButton : public TDrawnControl
   void GlyphChanged(TObject Sender);
   void SetGlyph(TBitmap Value);
   void SetDown(bool Value);
+  protected:
+  TMarkKind FMark;
+  bool FHasMark;
+  bool FDown;
+  virtual String ShownCaption();
+  virtual TRect ContentRect();
+  private:
   void SetFlat(bool Value);
   void SetNumGlyphs(TNumGlyphs Value);
   void SetLayout(TButtonLayout Value);

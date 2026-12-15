@@ -35,6 +35,11 @@ type
   EDivByZero = class(EIntError);
   ERangeError = class(EIntError);
   EInvalidCast = class(Exception);
+  EHeapException = class(Exception);
+  EOutOfMemory = class(EHeapException);
+  EExternal = class(Exception);
+  EAccessViolation = class(EExternal);
+  EStackOverflow = class(EExternal);
   EVariantError = class(Exception);
   EVariantTypeCastError = class(EVariantError);
   EInvalidOperation = class(Exception);
@@ -70,6 +75,13 @@ var
   DateSeparator: Char = '/';
   TimeSeparator: Char = ':';
   ShortDateFormat: string = 'dd/mm/yyyy';
+  { as Delphi 7's: the months' and days' names (Sunday first) FormatDateTime writes }
+  ShortMonthNames: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov',
+    'Dec');
+  LongMonthNames: array[1..12] of string = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December');
+  ShortDayNames: array[1..7] of string = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
+  LongDayNames: array[1..7] of string = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday');
   LongDateFormat: string = 'dddd, d mmmm yyyy';
   ShortTimeFormat: string = 'hh:nn';
   LongTimeFormat: string = 'hh:nn:ss';
@@ -81,7 +93,8 @@ function StrToInt(const S: string): Integer;
 function StrToIntDef(const S: string; Default: Integer): Integer;
 function FloatToStr(Value: Double): string;
 function StrToFloat(const S: string): Double;
-function BoolToStr(B: Boolean): string;
+{ as Delphi 7's: '-1' and '0', or with UseBoolStrs 'True' and 'False' }
+function BoolToStr(B: Boolean; UseBoolStrs: Boolean = False): string;
 { as Delphi 7's: the letters of ASCII changed and compared without their case, any other character as it is; the Ansi
   routines below by the device's locale, as Windows' }
 function UpperCase(const S: string): string;
@@ -158,6 +171,9 @@ function ExcludeTrailingPathDelimiter(const S: string): string;
 function TrimLeft(const S: string): string;
 function TrimRight(const S: string): string;
 function QuotedStr(const S: string): string;
+{ the last character of S that is one of Delimiters: its index, 0 none }
+function LastDelimiter(const Delimiters, S: string): Integer;
+function IsDelimiter(const Delimiters, S: string; Index: Integer): Boolean;
 function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags): string;
 function StrToInt64(const S: string): Int64;
 function StrToInt64Def(const S: string; Default: Int64): Int64;
@@ -218,10 +234,73 @@ function FormatDateTime(const Format: string; DateTime: TDateTime): string;
 function DateToStr(const DateTime: TDateTime): string;
 function TimeToStr(const DateTime: TDateTime): string;
 function DateTimeToStr(const DateTime: TDateTime): string;
+{ as Delphi 7's: a date in ShortDateFormat's order of day, month and year, its parts split by DateSeparator,
+  the year left out for this one, two digits for the years from 1950 to 2049; a time as h:n[:s[.z]] with AM or PM; a
+  date and a time after it. EConvertError for a text that is none }
+function StrToDate(const S: string): TDateTime;
+function StrToTime(const S: string): TDateTime;
+function StrToDateTime(const S: string): TDateTime;
+function StrToDateDef(const S: string; const Default: TDateTime): TDateTime;
+function StrToTimeDef(const S: string; const Default: TDateTime): TDateTime;
+function StrToDateTimeDef(const S: string; const Default: TDateTime): TDateTime;
+function TryStrToDate(const S: string; out Value: TDateTime): Boolean;
+function TryStrToTime(const S: string; out Value: TDateTime): Boolean;
+function TryStrToDateTime(const S: string; out Value: TDateTime): Boolean;
+function TryEncodeDate(Year, Month, Day: Word; out Date: TDateTime): Boolean;
+function TryEncodeTime(Hour, Min, Sec, MSec: Word; out Time: TDateTime): Boolean;
+
+{ Obj, an object variable, set to nil, then the object it held freed }
+procedure FreeAndNil(var Obj);
+
+{ interfaces: whether Instance implements the interface IID names (an interface type given for IID names its own), and
+  Intf, a variable of that interface, set to it (nil when it does not) }
+function Supports(const Instance: IInterface; const IID: TGUID; out Intf): Boolean; overload;
+function Supports(const Instance: TObject; const IID: TGUID; out Intf): Boolean; overload;
+function Supports(const Instance: IInterface; const IID: TGUID): Boolean; overload;
+function Supports(const Instance: TObject; const IID: TGUID): Boolean; overload;
+function Supports(const AClass: TClass; const IID: TGUID): Boolean; overload;
+function IsEqualGUID(const Guid1, Guid2: TGUID): Boolean;
+(* '{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}', in capitals *)
+function GUIDToString(const GUID: TGUID): string;
+{ EConvertError for a text that is no GUID }
+function StringToGUID(const S: string): TGUID;
+
+{ a Java throwable as Delphi 7's exception: a null reference EAccessViolation, an integer division by zero EDivByZero, an
+  index out of bounds ERangeError, a failed cast EInvalidCast, memory gone EOutOfMemory, the stack EStackOverflow, any
+  other an Exception of its text - what a handler's on E: Exception takes, and the application's error box shows }
+function JavaException(E: JThrowable): Exception;
 
 implementation
 
 type
+  {$JAVA 'java/lang/NullPointerException'}
+  JNullPointerException = class(JRuntimeException)
+  end;
+
+  {$JAVA 'java/lang/ArithmeticException'}
+  JArithmeticException = class(JRuntimeException)
+  end;
+
+  {$JAVA 'java/lang/IndexOutOfBoundsException'}
+  JIndexOutOfBoundsException = class(JRuntimeException)
+  end;
+
+  {$JAVA 'java/lang/ArrayIndexOutOfBoundsException'}
+  JArrayIndexOutOfBoundsException = class(JRuntimeException)
+  end;
+
+  {$JAVA 'java/lang/ClassCastException'}
+  JClassCastException = class(JRuntimeException)
+  end;
+
+  {$JAVA 'java/lang/OutOfMemoryError'}
+  JOutOfMemoryError = class(JThrowable)
+  end;
+
+  {$JAVA 'java/lang/StackOverflowError'}
+  JStackOverflowError = class(JThrowable)
+  end;
+
   {$JAVA 'java/text/Collator'}
   JCollator = class(JObject)
   public
@@ -262,21 +341,19 @@ begin
 end;
 
 function StrToInt(const S: string): Integer;
+var
+  Code: Integer;
 begin
-  try
-    Result := JInteger.parseInt(Trim(S));
-  except
-    raise EConvertError.Create('''' + S + ''' is not a valid integer value');
-  end;
+  Val(S, Result, Code);
+  if Code <> 0 then raise EConvertError.Create('''' + S + ''' is not a valid integer value');
 end;
 
 function StrToIntDef(const S: string; Default: Integer): Integer;
+var
+  Code: Integer;
 begin
-  try
-    Result := StrToInt(S);
-  except
-    Result := Default;
-  end;
+  Val(S, Result, Code);
+  if Code <> 0 then Result := Default;
 end;
 
 function FloatToStr(Value: Double): string;
@@ -293,9 +370,12 @@ begin
   end;
 end;
 
-function BoolToStr(B: Boolean): string;
+function BoolToStr(B: Boolean; UseBoolStrs: Boolean): string;
 begin
-  if B then Result := 'True' else Result := 'False';
+  if UseBoolStrs then
+    if B then Result := 'True' else Result := 'False'
+  else if B then Result := '-1'
+  else Result := '0';
 end;
 
 { S with ASCII's letters From .. From + 25 moved by Delta }
@@ -621,6 +701,17 @@ begin
   Result := AnsiQuotedStr(S, '''');
 end;
 
+function LastDelimiter(const Delimiters, S: string): Integer;
+begin
+  Result := Length(S);
+  while (Result > 0) and (Pos(S[Result], Delimiters) = 0) do Dec(Result);
+end;
+
+function IsDelimiter(const Delimiters, S: string; Index: Integer): Boolean;
+begin
+  Result := (Index > 0) and (Index <= Length(S)) and (Pos(S[Index], Delimiters) > 0);
+end;
+
 function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags): string;
 var
   Src, Pat: string;
@@ -653,21 +744,19 @@ begin
 end;
 
 function StrToInt64(const S: string): Int64;
+var
+  Code: Integer;
 begin
-  try
-    Result := JLong.parseLong(Trim(S));
-  except
-    raise EConvertError.Create('''' + S + ''' is not a valid integer value');
-  end;
+  Val(S, Result, Code);
+  if Code <> 0 then raise EConvertError.Create('''' + S + ''' is not a valid integer value');
 end;
 
 function StrToInt64Def(const S: string; Default: Int64): Int64;
+var
+  Code: Integer;
 begin
-  try
-    Result := StrToInt64(S);
-  except
-    Result := Default;
-  end;
+  Val(S, Result, Code);
+  if Code <> 0 then Result := Default;
 end;
 
 function StrToFloatDef(const S: string; Default: Double): Double;
@@ -1102,11 +1191,6 @@ begin
   Result := EncodeDate(Y, M, D) + (DateTime - Trunc(DateTime));
 end;
 
-const
-  MonthNames: array[1..12] of string = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-    'September', 'October', 'November', 'December');
-  DayNames: array[1..7] of string = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday');
-
 function FormatDateTime(const Format: string; DateTime: TDateTime): string;
 var
   Y, Mo, D, H, Mi, S, Ms: Word;
@@ -1154,9 +1238,9 @@ begin
         case Run of
           1: if AfterHour then Result := Result + IntToStr(Mi) else Result := Result + IntToStr(Mo);
           2: if AfterHour then Result := Result + Two(Mi) else Result := Result + Two(Mo);
-          3: Result := Result + Copy(MonthNames[Mo], 1, 3);
+          3: Result := Result + ShortMonthNames[Mo];
         else
-          Result := Result + MonthNames[Mo];
+          Result := Result + LongMonthNames[Mo];
         end;
         AfterHour := False;
         end;
@@ -1165,9 +1249,9 @@ begin
           case Run of
             1: Result := Result + IntToStr(D);
             2: Result := Result + Two(D);
-            3: Result := Result + Copy(DayNames[DayOfWeek(DateTime)], 1, 3);
+            3: Result := Result + ShortDayNames[DayOfWeek(DateTime)];
           else
-            Result := Result + DayNames[DayOfWeek(DateTime)];
+            Result := Result + LongDayNames[DayOfWeek(DateTime)];
           end;
           AfterHour := False;
         end;
@@ -1239,6 +1323,215 @@ function DateTimeToStr(const DateTime: TDateTime): string;
 begin
   Result := DateToStr(DateTime);
   if DateTime - Trunc(DateTime) <> 0 then Result := Result + ' ' + TimeToStr(DateTime);
+end;
+function TryEncodeDate(Year, Month, Day: Word; out Date: TDateTime): Boolean;
+const
+  Days: array[1..12] of Integer = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31);
+var
+  Last: Integer;
+begin
+  Result := False;
+  Date := 0;
+  if (Year < 1) or (Year > 9999) or (Month < 1) or (Month > 12) or (Day < 1) then Exit;
+  Last := Days[Month];
+  if (Month = 2) and IsLeapYear(Year) then Last := 29;
+  if Day > Last then Exit;
+  Date := EncodeDate(Year, Month, Day);
+  Result := True;
+end;
+
+function TryEncodeTime(Hour, Min, Sec, MSec: Word; out Time: TDateTime): Boolean;
+begin
+  Result := (Hour < 24) and (Min < 60) and (Sec < 60) and (MSec < 1000);
+  if Result then Time := EncodeTime(Hour, Min, Sec, MSec) else Time := 0;
+end;
+
+{ S's next number from P on (blanks before it skipped): its value and digits; False none }
+function ScanNumber(const S: string; var P: Integer; out Value, Digits: Integer): Boolean;
+begin
+  while (P <= Length(S)) and (S[P] = ' ') do Inc(P);
+  Value := 0;
+  Digits := 0;
+  while (P <= Length(S)) and (S[P] >= '0') and (S[P] <= '9') and (Digits < 9) do
+  begin
+    Value := Value * 10 + Ord(S[P]) - Ord('0');
+    Inc(P);
+    Inc(Digits);
+  end;
+  Result := Digits > 0;
+end;
+
+{ DateSeparator at P: skipped (Delphi 7 takes no other) }
+function ScanDateSep(const S: string; var P: Integer): Boolean;
+begin
+  while (P <= Length(S)) and (S[P] = ' ') do Inc(P);
+  Result := (P <= Length(S)) and (S[P] = DateSeparator);
+  if Result then Inc(P);
+end;
+
+function ScanDate(const S: string; var P: Integer; out Value: TDateTime): Boolean;
+var
+  N: array[0..2] of Integer;
+  L: array[0..2] of Integer;
+  Count, I, Y, M, D, Ys, Ms, Ds, Order, YearLen: Integer;
+  F: string;
+  Y0, M0, D0: Word;
+begin
+  Result := False;
+  Value := 0;
+  Count := 0;
+  while Count < 3 do
+  begin
+    if not ScanNumber(S, P, N[Count], L[Count]) then Break;
+    Inc(Count);
+    if (Count < 3) and not ScanDateSep(S, P) then Break;
+  end;
+  if Count < 2 then Exit;
+  { the order of day, month and year in ShortDateFormat }
+  F := LowerCase(ShortDateFormat);
+  Ds := Pos('d', F);
+  Ms := Pos('m', F);
+  Ys := Pos('y', F);
+  if Ys = 0 then Ys := MaxInt;
+  DecodeDate(Date, Y0, M0, D0);
+  if Count = 2 then
+  begin
+    Y := Y0;
+    YearLen := 4;
+    if Ms < Ds then
+    begin
+      M := N[0];
+      D := N[1];
+    end
+    else
+    begin
+      D := N[0];
+      M := N[1];
+    end;
+  end
+  else
+  begin
+    { the year's place among the three, then day and month in their order }
+    if (Ys < Ms) and (Ys < Ds) then Order := 0 else if (Ys > Ms) and (Ys > Ds) then Order := 2 else Order := 1;
+    Y := N[Order];
+    YearLen := L[Order];
+    if Order = 0 then I := 1 else I := 0;
+    if Ms < Ds then
+    begin
+      M := N[I];
+      if I + 1 = Order then D := N[I + 2] else D := N[I + 1];
+    end
+    else
+    begin
+      D := N[I];
+      if I + 1 = Order then M := N[I + 2] else M := N[I + 1];
+    end;
+  end;
+  if YearLen <= 2 then
+    if Y < 50 then Inc(Y, 2000) else Inc(Y, 1900);
+  Result := TryEncodeDate(Y, M, D, Value);
+end;
+
+function ScanTime(const S: string; var P: Integer; out Value: TDateTime): Boolean;
+var
+  H, N, Sec, Ms, L: Integer;
+  Rest: string;
+begin
+  Result := False;
+  Value := 0;
+  N := 0;
+  Sec := 0;
+  Ms := 0;
+  if not ScanNumber(S, P, H, L) then Exit;
+  if (P <= Length(S)) and ((S[P] = TimeSeparator) or (S[P] = ':')) then
+  begin
+    Inc(P);
+    if not ScanNumber(S, P, N, L) then Exit;
+    if (P <= Length(S)) and ((S[P] = TimeSeparator) or (S[P] = ':')) then
+    begin
+      Inc(P);
+      if not ScanNumber(S, P, Sec, L) then Exit;
+      if (P <= Length(S)) and (S[P] = '.') then
+      begin
+        Inc(P);
+        if not ScanNumber(S, P, Ms, L) then Exit;
+      end;
+    end;
+  end;
+  Rest := UpperCase(Trim(Copy(S, P, MaxInt)));
+  if (Rest = 'AM') or (Rest = 'PM') then
+  begin
+    if (H = 0) or (H > 12) then Exit;
+    if H = 12 then H := 0;
+    if Rest = 'PM' then Inc(H, 12);
+    P := Length(S) + 1;
+  end;
+  Result := TryEncodeTime(H, N, Sec, Ms, Value);
+end;
+
+function TryStrToDate(const S: string; out Value: TDateTime): Boolean;
+var
+  P: Integer;
+begin
+  P := 1;
+  Result := ScanDate(S, P, Value) and (Trim(Copy(S, P, MaxInt)) = '');
+end;
+
+function TryStrToTime(const S: string; out Value: TDateTime): Boolean;
+var
+  P: Integer;
+begin
+  P := 1;
+  Result := ScanTime(S, P, Value) and (Trim(Copy(S, P, MaxInt)) = '');
+end;
+
+function TryStrToDateTime(const S: string; out Value: TDateTime): Boolean;
+var
+  P, Q: Integer;
+  T: TDateTime;
+begin
+  P := 1;
+  if not ScanDate(S, P, Value) then
+  begin
+    Result := TryStrToTime(S, Value);
+    Exit;
+  end;
+  Result := Trim(Copy(S, P, MaxInt)) = '';
+  if Result then Exit;
+  Q := P;
+  Result := ScanTime(S, Q, T) and (Trim(Copy(S, Q, MaxInt)) = '');
+  if Result then
+    if Value < 0 then Value := Value - T else Value := Value + T;
+end;
+
+function StrToDate(const S: string): TDateTime;
+begin
+  if not TryStrToDate(S, Result) then raise EConvertError.Create('''' + S + ''' is not a valid date');
+end;
+
+function StrToTime(const S: string): TDateTime;
+begin
+  if not TryStrToTime(S, Result) then raise EConvertError.Create('''' + S + ''' is not a valid time');
+end;
+
+function StrToDateTime(const S: string): TDateTime;
+begin
+  if not TryStrToDateTime(S, Result) then raise EConvertError.Create('''' + S + ''' is not a valid date and time');
+end;
+
+function StrToDateDef(const S: string; const Default: TDateTime): TDateTime;
+begin
+  if not TryStrToDate(S, Result) then Result := Default;
+end;
+
+function StrToTimeDef(const S: string; const Default: TDateTime): TDateTime;
+begin
+  if not TryStrToTime(S, Result) then Result := Default;
+end;
+
+function StrToDateTimeDef(const S: string; const Default: TDateTime): TDateTime;
+begin
+  if not TryStrToDateTime(S, Result) then Result := Default;
 end;
 
 { System's I/O error raised as Delphi 7 raises it }
@@ -1570,8 +1863,111 @@ procedure StrDispose(Str: PChar);
 begin
 end;
 
+procedure FreeAndNil(var Obj);
+var
+  P: TPtr;
+  A: TJObjectArray;
+  O: TObject;
+begin
+  P := TPtr(@Obj);
+  A := TJObjectArray(P.A);
+  O := TObject(A[P.I]);
+  A[P.I] := nil;
+  if O <> nil then O.Free;
+end;
+
+{ Obj when it implements the interface IID names, else nil; into the variable P points at when there is one }
+function SupportsObj(Obj: JObject; const IID: TGUID; P: TPtr): Boolean;
+var
+  Cls: JClass;
+begin
+  Cls := _IntfClass(IID);
+  Result := (Obj <> nil) and (Cls <> nil) and Cls.isInstance(Obj);
+  if P = nil then Exit;
+  if Result then
+    TJObjectArray(P.A)[P.I] := Obj
+  else
+    TJObjectArray(P.A)[P.I] := nil;
+end;
+
+function Supports(const Instance: IInterface; const IID: TGUID; out Intf): Boolean;
+begin
+  Result := SupportsObj(Instance, IID, TPtr(@Intf));
+end;
+
+function Supports(const Instance: TObject; const IID: TGUID; out Intf): Boolean;
+begin
+  Result := SupportsObj(Instance, IID, TPtr(@Intf));
+end;
+
+function Supports(const Instance: IInterface; const IID: TGUID): Boolean;
+begin
+  Result := SupportsObj(Instance, IID, nil);
+end;
+
+function Supports(const Instance: TObject; const IID: TGUID): Boolean;
+begin
+  Result := SupportsObj(Instance, IID, nil);
+end;
+
+function Supports(const AClass: TClass; const IID: TGUID): Boolean;
+var
+  Cls: JClass;
+begin
+  Cls := _IntfClass(IID);
+  Result := (AClass <> nil) and (Cls <> nil) and Cls.isAssignableFrom(AClass);
+end;
+
+function IsEqualGUID(const Guid1, Guid2: TGUID): Boolean;
+begin
+  Result := _SameGuid(Guid1, Guid2);
+end;
+
+function GUIDToString(const GUID: TGUID): string;
+var
+  I: Integer;
+begin
+  Result := '{' + IntToHex(GUID.D1, 8) + '-' + IntToHex(GUID.D2, 4) + '-' + IntToHex(GUID.D3, 4) + '-';
+  for I := 0 to 7 do
+  begin
+    if I = 2 then Result := Result + '-';
+    Result := Result + IntToHex(GUID.D4[I], 2);
+  end;
+  Result := Result + '}';
+end;
+
+function StringToGUID(const S: string): TGUID;
+begin
+  if not _GuidOf(S, Result) then raise EConvertError.Create('''' + S + ''' is not a valid GUID value');
+end;
+
+function JavaException(E: JThrowable): Exception;
+var
+  Detail: string;
+begin
+  Detail := E.getMessage;
+  if E is JNullPointerException then
+  begin
+    if Detail = '' then Result := EAccessViolation.Create('Access violation')
+    else Result := EAccessViolation.Create('Access violation: ' + Detail);
+  end
+  else if E is JArithmeticException then Result := EDivByZero.Create('Division by zero')
+  else if (E is JIndexOutOfBoundsException) or (E is JArrayIndexOutOfBoundsException) then
+    Result := ERangeError.Create('Range check error')
+  else if E is JClassCastException then Result := EInvalidCast.Create('Invalid class typecast')
+  else if E is JOutOfMemoryError then Result := EOutOfMemory.Create('Out of memory')
+  else if E is JStackOverflowError then Result := EStackOverflow.Create('Stack overflow')
+  else Result := Exception.Create(E.toString);
+end;
+
+function JavaExceptObject(E: JThrowable): TObject;
+begin
+  Result := JavaException(E);
+end;
+
 initialization
   FileNameHook := ExpandFileName;
+  ExceptObjectHook := JavaExceptObject;
   IOErrorHook := RaiseIOError;
   VarErrorHook := RaiseVariantError;
   FloatTextHook := FloatToStr;

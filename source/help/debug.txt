@@ -22,6 +22,7 @@ The integrated debugger lets you follow your program from inside D6 Studio: it s
 | Show Execution Point | Opens the file of the line where the program stands and shows that line. |
 | Program Pause | Stops the running program wherever it is. |
 | Apply Code Changes | While the program is stopped: writes the routines you changed into the running program, which goes on with them (Alt+F10): [[edit_continue]]. |
+| Apply Form Changes | While an Android program runs on the device: gives it what you changed on its forms, without building it again (Shift+Alt+F10): [[android_form_changes]]. |
 | Restart Routine | While the program is stopped: the routine it stands in begins again, in its newest code: [[edit_continue]]. |
 | Program Reset | Ends the program (Ctrl+F2). |
 | Detach From Program | Takes the debugger away from the program, which runs on without it. The status bar says *Process detached.* |
@@ -254,7 +255,7 @@ Right-click the Watch List to display its context menu:
 | Add Group | Asks for a name and adds a group of watches. |
 | Delete Group | Deletes the group shown with its watches (when there is more than one group). |
 | Move Watch To Group | Moves the selected watches to the group you choose. |
-| Break When Changed | Sets a data breakpoint at the watch's value: the program stops when the value changes. Choose it again to remove the breakpoint. |
+| Break When Changed | Sets a data breakpoint at the watch's value: the program stops when the value changes. Choose it again to remove the breakpoint. In an Android program the watch must be a global variable or an object's field; the program stops at the line about to change it. |
 | Show Column Headers | Shows or hides the headers of the two columns. |
 
 The context menu ends with the dock's commands ([[docking]]).
@@ -947,12 +948,14 @@ The model in the status line is the one of the next message. Click it to choose 
 | get_diagnostics | Error Insight's errors, and the warnings and hints the Code editor shows, of a unit, program or package, without a compile | No |
 | rename_symbol | Plans D6 Studio's Rename and shows it in the Refactorings view, where you apply it or not | No (you apply it) |
 | run_tests | Runs the DUnit tests of a test project, or one class or test, in the Test Explorer, and reports each one's result, those that did not run too | Yes |
+| read_android_guide | Reads D6 Studio's guide to Android programs: its headings, or the section on what the AI Assistant is about to use | No |
+| read_android_log | Reads the Android device's log, as the Logcat view shows it: the last lines of the active project's program, or of every process | No |
 
-The last five work with D6 Studio's code insight, Error Insight, refactorings and Test Explorer; in Delphi 6's IDE the AI Assistant has no such tools.
+find_declaration to run_tests work with D6 Studio's code insight, Error Insight, refactorings and Test Explorer, the last two with its Android programs; in Delphi 6's IDE the AI Assistant has no such tools.
 
 `compile_project` never writes the project's own output: it compiles into a folder under `%TEMP%\D7AiHarness`. `build_project` and `run_program` build with the IDE, into the project's output folder.
 
-For an Android program the AI Assistant knows D6 Studio's Android compiler and its runtime: it compiles the program with that compiler, looks up units and classes in the runtime's units, and `run_program` installs the program on the device and starts it, under the debugger too, where `debug_state`, `debug_evaluate` and `debug_control` work as for a Windows program. An Android program runs as the active project only.
+For an Android program the AI Assistant knows D6 Studio's Android compiler and its runtime: it compiles the program with that compiler, looks up units and classes in the runtime's units, reads the section of D6 Studio's guide to Android programs on what it is about to use before it writes their code, and `run_program` installs the program on the device and starts it, under the debugger too, where `debug_state`, `debug_evaluate` and `debug_control` work as for a Windows program; after a run `read_android_log` reads the program's lines of the device's log - its exceptions and what it wrote. An Android program runs as the active project only.
 
 Note: The git tools read the files on disk, not the unsaved changes in the editor. They need Git for Windows: the git.exe of **Git executable** in Settings, else the one on the PATH or in Git for Windows' folder.
 
@@ -1291,7 +1294,7 @@ D6 Studio is extended as Delphi 6 is: an expert gets `BorlandIDEServices` and as
 
 # The OTA demo
 
-Setup installs the Open Tools API demo into Delphi 6's `Demos\OtaDemo`: an expert package that uses every service, with a dockable window, a DLL expert, and experts and a version control manager of Delphi 1-3's API. Open `OtaDemo.bpg` to build them; each tests itself in the IDE that loads it, D6 Studio or Delphi 6.
+Setup installs the Open Tools API demo into Delphi 6's `Demos\D6Studio\OtaDemo`: an expert package that uses every service, with a dockable window, a DLL expert, and experts and a version control manager of Delphi 1-3's API. Open `OtaDemo.bpg` to build them; each tests itself in the IDE that loads it, D6 Studio or Delphi 6.
 
 @topic w11_components
 @title Windows 11 components
@@ -1305,7 +1308,7 @@ Setup installs them unless you leave them out on its Components page:
 - the packages in Delphi 6's `Projects\Bpl`, the design-time package among the installed packages of D6 Studio and Delphi 6;
 - their units in Delphi 6's `Components\W11`, which Setup adds to the library path;
 - for Win64 programs, their run-time package in `Projects\Bpl\Win64` and its units in `Components\W11\Win64`, which every Win64 build of D6 Studio finds;
-- their gallery, W11Demo, in Delphi 6's `Demos\W11Demo`: open `W11Demo.dpr` and run it to see every control.
+- their gallery, W11Demo, in Delphi 6's `Demos\D6Studio\W11Demo`: open `W11Demo.dpr` and run it to see every control.
 
 The components are on four pages of the Components view (and of Delphi 6's palette):
 
@@ -1415,9 +1418,9 @@ Choose View|Debug Windows|Threads (Ctrl+Alt+T) to display the Thread Status wind
 
 | Column | Meaning |
 |---|---|
-| Thread Id | The thread's ID. The current thread - the one the Call Stack, Local Variables and the CPU window show - is marked with `>`. |
+| Thread Id | The thread's ID - an Android program's, with its Java name (main, Thread-2 ...). The current thread - the one the Call Stack, Local Variables and the CPU window show - is marked with `>`. |
 | State | Stopped: all the threads stand still while the program is stopped. |
-| Status | For the current thread, why the program stopped: Breakpoint, Stepped, Paused, Faulted (an exception), Run to cursor or Entry. The other threads are Runnable. |
+| Status | For the current thread, why the program stopped: Breakpoint, Stepped, Paused, Faulted (an exception), Run to cursor or Entry. The other threads are Runnable - an Android program's say what each does: Running, Sleeping, Waiting, Waiting for a lock, Ended. |
 | Location | Where the thread stands: the first routine of its stack that has source, with its file and line; else the nearest routine with a name; else the address and the module. |
 
 Double-click a thread to make it the current thread: the Call Stack, Local Variables and the CPU window show that thread, and the Code editor shows its line.
@@ -1472,6 +1475,30 @@ The Event Log page of Tools|Debugger Options chooses which of these the log reco
 
 The context menu ends with the dock's commands ([[docking]]).
 
+@topic logcat_view
+@title Logcat window
+@keywords Logcat window; Android programs, log; logcat; Android Device command; Program Only command (Logcat); Errors and Warnings command (Logcat)
+@f1 TLogcatView
+@see android_programs; event_log; docking
+
+Choose View|Debug Windows|Logcat to display the Logcat window. It shows the log of the Android device a Run goes to, as Android's `adb logcat` gives it: each line's time, process number (PID), level (V verbose, D debug, I information, W warning, E error, F fatal), tag and text, the newest at the bottom. While the last line is in view, new lines bring it along; scroll up to read, and it stays where it is.
+
+The window takes the device's log while it is shown, from the last 500 lines on, and stops when it is hidden. **Program Only** (on at first) keeps the lines of the active project's program - found by its package on the device, again when it is run -; **Errors and Warnings** keeps the levels W, E and F alone. **Pause** stops taking lines for now, **Clear** empties the window, **Copy** puts the lines chosen on the clipboard. The window's status line names the device, or says why there is none.
+
+The device is the one chosen in Run|Android Device: **Automatic**, the device the environment variable `ANDROID_SERIAL` names, else the one device attached (an error when there are several), or one of the devices `adb` reaches - phones by their model, emulators by their device's name. A Run installs and starts the program there, and the Logcat window and the debugger follow it.
+
+# Context menu
+
+| Command | Description |
+|---|---|
+| Pause | Stops taking the device's log; choose it again to go on. |
+| Clear | Empties the window. |
+| Program Only | Shows the lines of the active project's program alone. |
+| Errors and Warnings | Shows the lines of the levels W, E and F alone. |
+| Copy | Copies the lines chosen. |
+
+The context menu ends with the dock's commands ([[docking]]).
+
 @topic fpu_window
 @title FPU window
 @keywords FPU window; floating-point unit, debugging; FPU registers; FPU status word; FPU control word
@@ -1507,7 +1534,7 @@ D6 Studio keeps each project's breakpoints and loads them again when you open th
 
 | Column | Meaning |
 |---|---|
-| Filename/Address | The file of a source breakpoint, the address of an address or data breakpoint, the module of a module load breakpoint. |
+| Filename/Address | The file of a source breakpoint, the address of an address or data breakpoint (an Android program's: the variable it watches), the module of a module load breakpoint. |
 | Line/Length | The line of a source breakpoint; the number of bytes a data breakpoint watches. |
 | Condition | The expression that must be true for the breakpoint to count. |
 | Action | What a hit does: Break, Log message, Eval expression, Enable group or Disable group with the group's name, Ignore subsequent exceptions, Handle subsequent exceptions. |
@@ -1561,6 +1588,7 @@ This dialog box sets where a breakpoint is and what it does when the program rea
 | Line number | Source breakpoint: the line, from 1. |
 | Address | Address and data breakpoints: a hexadecimal address, with or without `$`, or while the program is stopped an expression whose value is an address, such as `@Total` or a pointer variable. An address breakpoint stops before the instruction at that address runs. |
 | Length | Data breakpoint: how many bytes are watched, 1, 2 or 4. The address must be a multiple of the length. The program stops right after an instruction writes to those bytes. |
+| Variable | Data breakpoint of an Android program, in place of Address and Length: the name of a global variable or an object's field, such as `Count` or `Form1.FTotal`. The program stops at the line about to change it. |
 
 # When it stops
 
@@ -1786,3 +1814,38 @@ The view is filled again at every stop and is empty while the program runs. Eval
 | Type Cast | Asks for a type and inspects the expression as that type: `TButton(Sender)`. |
 
 The context menu ends with the dock's commands ([[docking]]).
+
+@topic crash_reports_view
+@title Crash Reports window
+@keywords Crash Reports window; crash reports, reading; exception reports, reading; crash.txt, opening; build archive; map file, archive
+@f1 TCrashReportsView
+@see exception_reports; memory_leaks; prj_linker
+
+Choose View|Analysis Windows|Crash Reports to display the Crash Reports window. It reads the reports of the active project's program - a program built with *Report unhandled exceptions* ([[exception_reports]]) writes them to `<program>.crash.txt` beside it, or in the user's local application data -, and the report files you open with Open Reports or drop on the window: a report a user sent you, say. Its tab is red while it shows reports.
+
+Reports of the same crash - the same exception class, the same message, and the same top of the stack in the same build of the program - make one row, with how many there are, the program's versions they came from, and when the newest was written; the newest crash comes first. Under it is each report, and under a report its stack, the exceptions raised before it and the program's other threads, each frame with its routine and source line.
+
+| Column | Meaning |
+|---|---|
+| Count | The reports of the crash. |
+| Version | The versions of the program that wrote them. |
+| Time | When the report - the newest of a crash - was written. Point at it to read the program and the report's file. |
+| Where | The first line of your program's code in the stack, or the frame's line. Point at a frame's to read its module and offset. |
+
+# The build archive
+
+A report names the routines and lines of the program itself. When D6 Studio builds a program with *Report unhandled exceptions*, or a library or package with a detailed map file (*Map file* on the Linker page), it also keeps the map in its build archive - a folder of your local application data, the last 50 builds of each program -, under the program file's checksum and size, which every report records for each module. The Crash Reports window names the frames a report left without a routine or a line - a library's, a package's - from the map of exactly the build that wrote it, even after you have built the project again. A module whose build is not in the archive is looked up in the map beside it, while it is still the same build.
+
+# Commands
+
+The window's tool bar and context menu have these commands:
+
+| Command | Description |
+|---|---|
+| Go to Code | Opens the first line of your program's code at or below the row chosen (double-click or Enter does the same). A file the report names without its folder is looked for in the project's folders and search path. |
+| Refresh | Reads the reports of the active project's program and of the files opened again. |
+| Open Reports | Opens report files and shows their reports with the others. |
+| Expand All, Collapse All | Open or close every row. |
+| Copy | Copies the reports of the row chosen as text - a crash's, a report's. |
+| Save As | Saves the reports of the row chosen in a file. |
+| Delete | Takes the reports of the row chosen out of their files, after a question (Del does the same). |

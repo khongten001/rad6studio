@@ -1,23 +1,24 @@
 {**********************************************************}
 {                                                          }
-{     D6 Studio                                            }
+{     RAD Studio                                            }
 {                                                          }
 {     Copyright (c) 2026 iznoguuud                         }
 {     Licensed under the MIT License: see LICENSE.txt      }
-{     https://github.com/iznoguuud/d6studio                }
+{     https://github.com/tony2u/rad6studio                }
 {                                                          }
 {**********************************************************}
+
 unit SocketsMain;
 
 { Sockets on Android: a chat over ScktComp's TServerSocket and TClientSocket - listen on one device, connect from
-  another on the same network, or from the same device to 127.0.0.1 -, and a web page's headers read with Indy's
-  TIdTCPClient, whose calls wait while the screen goes on. }
+  another on the same network, or from the same device to 127.0.0.1 -, and a web page fetched with Indy's TIdHTTP -
+  http:// or https://, redirects followed -, whose calls wait while the screen goes on. }
 
 interface
 
 uses
   Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs, StdCtrls, ComCtrls, ScktComp,
-  IdBaseComponent, IdComponent, IdTCPConnection, IdTCPClient, IdStack;
+  IdBaseComponent, IdComponent, IdTCPConnection, IdTCPClient, IdHTTP, IdStack;
 
 type
   TSocketsForm = class(TForm)
@@ -42,7 +43,7 @@ type
     MemoWeb: TMemo;
     ServerSocket1: TServerSocket;
     ClientSocket1: TClientSocket;
-    IdTCPClient1: TIdTCPClient;
+    IdHTTP1: TIdHTTP;
     procedure FormCreate(Sender: TObject);
     procedure ButtonListenClick(Sender: TObject);
     procedure ButtonConnectClick(Sender: TObject);
@@ -176,77 +177,34 @@ end;
 
 { ---- the web ---- }
 
-{ the host, port and path of what was typed: a host name, or a web address - its scheme (http://, https://, also
-  with one slash) dropped; port 80 unless it names one, path / unless it has one }
-procedure SplitAddress(const Text: string; out Host: string; out Port: Integer; out Path: string);
-var
-  S: string;
-  P: Integer;
-begin
-  S := Trim(Text);
-  P := Pos(':/', S);
-  if P > 0 then
-  begin
-    Delete(S, 1, P);
-    while (S <> '') and (S[1] = '/') do Delete(S, 1, 1);
-  end;
-  P := Pos('/', S);
-  if P > 0 then
-  begin
-    Path := Copy(S, P, MaxInt);
-    S := Copy(S, 1, P - 1);
-  end
-  else
-    Path := '/';
-  Port := 80;
-  P := Pos(':', S);
-  if P > 0 then
-  begin
-    Port := StrToIntDef(Copy(S, P + 1, MaxInt), 80);
-    S := Copy(S, 1, P - 1);
-  end;
-  Host := S;
-end;
-
-{ HTTP by hand, without SSL: the request's lines, then the answer's lines up to the empty one - the headers. An https
-  site answers plain HTTP with a redirect to its https address, whose headers show too }
+{ the page at the address typed: its status line, its headers, then the start of its text; an address without
+  http:// or https:// is taken as http:// }
 procedure TSocketsForm.ButtonFetchClick(Sender: TObject);
 var
-  L, Host, Path: string;
-  Port: Integer;
+  URL, Page: string;
 begin
   MemoWeb.Lines.Clear;
-  SplitAddress(EditWebHost.Text, Host, Port, Path);
-  if Host = '' then
+  URL := Trim(EditWebHost.Text);
+  if URL = '' then
   begin
-    ShowMessage('Type a host name, such as example.com, or a web address.');
+    ShowMessage('Type a web address, such as https://example.com.');
     Exit;
   end;
-  MemoWeb.Lines.Add('HEAD http://' + Host + Path);
-  MemoWeb.Lines.Add('');
+  if Pos('://', URL) = 0 then URL := 'http://' + URL;
   ButtonFetch.Enabled := False;
   try
     try
-      IdTCPClient1.Host := Host;
-      IdTCPClient1.Port := Port;
-      IdTCPClient1.Connect(10000);
-      try
-        IdTCPClient1.WriteLn('HEAD ' + Path + ' HTTP/1.0');
-        IdTCPClient1.WriteLn('Host: ' + Host);
-        IdTCPClient1.WriteLn('');
-        repeat
-          L := IdTCPClient1.ReadLn;
-          if L <> '' then MemoWeb.Lines.Add(L);
-        until L = '';
-      finally
-        IdTCPClient1.Disconnect;
-      end;
+      Page := IdHTTP1.Get(URL);
+      MemoWeb.Lines.Add(IdHTTP1.ResponseText);
+      MemoWeb.Lines.AddStrings(IdHTTP1.Response.RawHeaders);
+      MemoWeb.Lines.Add('');
+      MemoWeb.Lines.Add(Copy(Page, 1, 2000));
     except
+      on E: EIdHTTPProtocolException do MemoWeb.Lines.Add(E.Message);
       on E: Exception do MemoWeb.Lines.Add(E.Message);
     end;
   finally
     ButtonFetch.Enabled := True;
   end;
 end;
-
 end.

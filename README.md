@@ -17,7 +17,7 @@ bar and the Diagram, with the unit's header declarations merged in.
 
 The setup is on the [Releases](https://github.com/tony2u/rad6studio/releases/latest) page:
 
-`RADStudio-2.1.0.0-setup.exe`
+`RADStudio-2.2.2.0-setup.exe`
 
 RAD Studio checks its [GitHub releases](https://github.com/tony2u/rad6studio/releases) for updates
 (*Help | Check for Updates*). **Update** downloads the new setup, verifies its SHA-256, restores the
@@ -390,6 +390,29 @@ RAD Studio now carries **d6studio 2.1.0.0** (d7studio 2.1.0.0):
 
 C++ specifics are in [RELEASE-NOTES-RAD6.md](RELEASE-NOTES-RAD6.md).
 
+### What the 2.2 alignment adds
+
+RAD Studio now carries **d6studio 2.2.2.0** (d7studio 2.2.2.0):
+
+- **the Android runtime, further** - databases through Delphi 6's ADO components on SQLite and the data-aware
+  controls, Indy's HTTP and HTTPS, XML, interfaces, actions, frames, tool, tab and header controls, rich and
+  masked edits, the common dialogs, a media player and a web browser; speech, background work, Bluetooth, NFC
+  and Android libraries (`.aar`); *Run | Android Device*, *View | Debug Windows | Logcat*, *Run | Apply Form
+  Changes* and the *Crash Reports* window;
+- **Material controls** on a palette page of their own - TSwitch, TSlider, TTextField, TCard, TChip, TSnackbar,
+  TBottomNavigation, TTabBar and the rest -, drawn in Material 3 on the phone, in the form designer and in
+  Windows programs; Setup's Material task installs their packages, their units and the Roboto font;
+- **sixteen Android demos** in `Demos\RAD6Studio\AndroidDemo` - seven more programs (Database, Actions, Notes,
+  Media, Web, Material) and an Android library -, the C++ demo in `AndroidDemoCpp`, and `ModernDemo` and
+  `OtaDemo` beside them;
+- **the C++ page keeps up**: the runtime's 84 units' headers (85 with `Android.hpp`) are regenerated in
+  `Include\Android\`, a C++ program compiles only the units its `#include`s name, and a form's inline frame
+  stops the build with the reason rather than being left out;
+- **the project options** are the `.dof`'s `[RAD Studio]` section, which a project's `[D6 Studio]` one is
+  moved over to when it is opened.
+
+C++ specifics are in [RELEASE-NOTES-RAD6.md](RELEASE-NOTES-RAD6.md).
+
 ## What you get
 
 
@@ -479,7 +502,7 @@ Build the C++Builder 6 patch payload and the setup:
 `Build-PatchBCB6.ps1` writes `patch\Update4` (`Files\` and `manifest.txt`); it is generated, not
 committed. `Make-InstallerBCB6.ps1` assembles `installer\payload-bcb6` (the IDE from `work\p2\ide`
 and `cb6build.exe` from `work\cb6build`) and compiles `installer\RAD6Studio.iss`, producing
-`dist\RADStudio-2.1.0.0-setup.exe`.
+`dist\RADStudio-2.2.2.0-setup.exe`.
 
 ## This repository
 

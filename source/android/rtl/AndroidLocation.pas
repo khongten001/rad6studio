@@ -95,7 +95,7 @@ type
 implementation
 
 uses
-  AndroidDevice;
+  Forms;
 
 type
   {$JAVA 'android/location/LocationManager'}

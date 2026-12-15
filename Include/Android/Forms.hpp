@@ -6,6 +6,7 @@ enum TCloseAction { caNone, caHide, caFree, caMinimize };
 enum TFormBorderStyle { bsNone, bsSingle, bsSizeable, bsDialog, bsToolWindow, bsSizeToolWin };
 
 typedef bsNone TBorderStyle;
+typedef void (__closure *)() TFormChanges;
 enum TBorderIcon { biSystemMenu, biMinimize, biMaximize, biHelp };
 
 typedef Set<TBorderIcon> TBorderIcons;
@@ -63,7 +64,10 @@ class TCustomForm : public TWinControl
   void SetClientWidth(int Value);
   void SetClientHeight(int Value);
   void Measure();
+  void ScaleToScreen();
+  void FitDeviceControls();
   void WindowSized();
+  void ApplyChanges(TFormChanges Changes);
   int DesignWidth();
   int DesignHeight();
   int AutoRange(bool Vert);
@@ -76,6 +80,7 @@ class TCustomForm : public TWinControl
   void SetModalResult(TModalResult Value);
   void SetVisible(bool Value);
   void SetBorderStyle(TFormBorderStyle Value);
+  void Setup(bool LoadDfm);
   protected:
   virtual void SetCaption(const String &Value);
   virtual void UpdateView();
@@ -83,12 +88,14 @@ class TCustomForm : public TWinControl
   virtual void _DfmLoad();
   public:
   virtual TCustomForm(TComponent AOwner);
+  virtual TCustomForm(TComponent AOwner, int Dummy);
   virtual ~TCustomForm();
   virtual int ClientW();
   virtual int ClientH();
   virtual double Scale();
   virtual void Realign();
   bool Floating();
+  void UpdateAppBar();
   void Show();
   void Hide();
   int ShowModal();
@@ -121,6 +128,23 @@ class TForm : public TCustomForm
   public:
 };
 
+class TCustomFrame : public TWinControl
+{
+  public:
+  private:
+  bool FAutoScroll;
+  protected:
+  virtual void _DfmLoad();
+  public:
+  virtual TCustomFrame(TComponent AOwner);
+  __property bool AutoScroll;
+};
+
+class TFrame : public TCustomFrame
+{
+  public:
+};
+
 class TScrollBox : public TWinControl
 {
   public:
@@ -147,10 +171,12 @@ class TScrollBox : public TWinControl
 };
 
 typedef TForm * TFormClass;
+typedef void (__closure *)() TIdleEvent;
 class TApplication : public TComponent
 {
   public:
   private:
+  TIdleEvent FOnIdle;
   TCustomForm FMainForm;
   String FTitle;
   bool FActive;
@@ -176,10 +202,41 @@ class TApplication : public TComponent
   __property TNotifyEvent OnMinimize;
   __property TNotifyEvent OnRestore;
   __property TSettingChangeEvent OnSettingChange;
+  __property TIdleEvent OnIdle;
 };
 
 TCustomForm GetParentForm(TControl C);
 void ModalLoop(TModalState State);
 void EndModal(TModalState State, int AResult);
 int AlertBox(const String &Title, const String &Msg, const DynamicArray<String> &Buttons, int Cancel, JView Field);
+const RESULT_OK = -1;
+const RESULT_CANCELED = 0;
+bool PermissionGranted(const String &Permission);
+bool RequestPermissions(const DynamicArray<String> &Permissions);
+bool RequestPermission(const String &Permission);
+int StartActivityAndWait(JIntent Intent, JIntent &Data);
+String DocumentsDir();
+String DocumentName(JUri Uri);
+String CopyDocument(JUri Uri);
+void CopyStream(JInputStream Src, JOutputStream Dest);
+struct TAppBarLook
+{
+  int Kind;
+  TColor Color, TitleColor;
+  int Elevation;
+  String Title, Subtitle;
+  bool Up, Centred;
+};
+
+typedef void (__closure *)() TAppBarQuery;
+typedef void (__closure *)() TAppBarNavIcon;
+typedef void (__closure *)() TAppBarNavigate;
 extern TApplication Application;
+extern TAppBarQuery AppBarQuery;
+extern TAppBarNavIcon AppBarNavIcon;
+extern TAppBarNavigate AppBarNavigate;
+extern void (__closure *)() BackHook;
+TCustomForm AppBarForm();
+void GetAppBarLook(TCustomForm F, TAppBarLook &Look);
+int AppBarInk(const TAppBarLook &Look, bool &HasInk);
+void ApplyFormChanges(TFormChanges Changes);

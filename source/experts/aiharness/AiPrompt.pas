@@ -154,16 +154,26 @@ begin
       'provide, and what the project''s own units provide.');
     {$ENDIF}
     if AndroidRuntimeFolder <> '' then
+    begin
       L.Add('- An Android project (Project | Options | Application, platform Android) is compiled by D6 Studio''s own ' +
-        'Android compiler, not by dcc32: Delphi 7 Pascal without asm, pointers and pointer arithmetic (^, @, ' +
-        'Pointer, PChar arithmetic), absolute, untyped var or const parameters, GetMem / FreeMem, Move / FillChar on ' +
-        'structured types, variant records'' overlay, Variant and goto, and without the Windows API. Its units are ' +
-        'D6 Studio''s Android runtime in ' + AndroidRuntimeFolder + ' - System, SysUtils, Classes, Contnrs, Math, ' +
-        'StrUtils, DateUtils, IniFiles, Graphics, Controls, StdCtrls, ExtCtrls, Menus, Forms, Dialogs (the VCL''s ' +
-        'names on Android''s views) and AndroidApi -, not Delphi''s RTL and VCL: before you use a class, routine or ' +
-        'property there, find it in those units (find_unit, read_file, search_code), as they hold less than Delphi''s. ' +
-        'compile_project, build_project and run_program work on it as on any project; run_program installs it on the ' +
-        'Android device and starts it there, under the debugger with debug true.');
+        'Android compiler into a package (.apk) - an Android library (File | New | Other, Android Library) into an ' +
+        '.aar whose exports Java calls -, not by dcc32. It takes Delphi 7 Pascal - pointers, records, objects, ' +
+        'interfaces, Variants, threads and exceptions too - but not asm, exports outside a library, the Windows API ' +
+        '(the units over it but Windows'' few routines that need no Windows), arithmetic on a pointer turned into an ' +
+        'integer, or a virtual class method called through a class reference; Java''s errors arrive as Delphi''s ' +
+        'exceptions. Its units are D6 Studio''s Android runtime in ' + AndroidRuntimeFolder + ' - the RTL''s and ' +
+        'the VCL''s names on Android''s views (System, SysUtils, Classes, Forms, Controls, StdCtrls, ComCtrls, Dialogs, ' +
+        'Graphics ...), sockets (ScktComp, Indy''s Id* units), databases (DB, ADODB on SQLite, the data-aware ' +
+        'controls), XML (XMLDoc) and the device''s Android* units -, not Delphi''s RTL and VCL: before you use a ' +
+        'class, routine or property there, find it in those units (find_unit, read_file, search_code), as they hold ' +
+        'less than Delphi''s.');
+      L.Add('- read_android_guide is the developers'' guide to Android programs: read its section on what you are ' +
+        'about to use (the language, a group of units, the project''s options, libraries, releasing) before you ' +
+        'write an Android program''s code. compile_project, build_project and run_program work on an Android ' +
+        'project as on any project; run_program installs it on the device and starts it there, under the debugger ' +
+        'with debug true; read_android_log reads the device''s log - the program''s exceptions and output - after ' +
+          'it ran or when it misbehaves.');
+    end;
     L.Add('- Source files use CR LF line ends. Keep the style of the code around a change: indentation, naming, ' +
       'comments.');
     L.Add('- The project''s options (folders, search path, conditional defines, compiler switches, warnings, ' +

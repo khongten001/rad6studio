@@ -13,7 +13,8 @@ param(
   [Parameter(Mandatory=$true)][string]$IdeOutDir,
   [Parameter(Mandatory=$true)][string]$Adb,
   [string]$Serial = '',
-  [string]$ExtraUnitDirs = ''
+  [string]$ExtraUnitDirs = '',
+  [string]$CompiledDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,8 +22,10 @@ $rtl  = Join-Path $root 'source\android\rtl'
 $dcc  = 'C:\Program Files (x86)\Borland\CBuilder6\Bin\dcc32.exe'
 if (-not (Test-Path -LiteralPath $dcc)) { throw "dcc32 not found at $dcc" }
 if (-not (Test-Path -LiteralPath $Adb)) { throw "adb not found at $Adb" }
-$unitPath = $IdeOutDir
-if ($ExtraUnitDirs -ne '') { $unitPath = $unitPath + ';' + $ExtraUnitDirs }
+. (Join-Path $PSScriptRoot 'IdeUnitPath.ps1')
+$ide = Get-IdeUnitPath -IdeOutDir $IdeOutDir -ExtraUnitDirs $ExtraUnitDirs -CompiledDir $CompiledDir -Dcc $dcc
+$unitPath = $ide.UnitPath
+$pkgArgs = $ide.PackageArgs
 $resPath = (Resolve-Path (Join-Path (Split-Path $dcc) '..\Lib\Obj') -ErrorAction SilentlyContinue)
 if (-not $resPath) { $resPath = '' }
 $adbArgs = @()
@@ -36,7 +39,7 @@ $pkg = 'org.rad6studio.cppevallive'
 try {
   Push-Location $tmp
   foreach ($p in 'TestCppEvalLive', 'TestCppEvalQuery') {
-    & $dcc -Q "-U$unitPath" "-I$unitPath" "-R$resPath" "-E$tmp" (Join-Path $root "tests\android\mixed\$p.dpr") 2>&1 | Out-Null
+    & $dcc @pkgArgs -Q "-U$unitPath" "-I$unitPath" "-R$resPath" "-E$tmp" (Join-Path $root "tests\android\mixed\$p.dpr") 2>&1 | Out-Null
     if (-not (Test-Path (Join-Path $tmp "$p.exe"))) { throw "$p did not build" }
   }
   & (Join-Path $tmp 'TestCppEvalLive.exe') $rtl $apk (Join-Path $tmp 'debug.key') 2>&1 | Out-Null

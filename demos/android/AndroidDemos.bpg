@@ -10,7 +10,7 @@ DCC = $(ROOT)\bin\dcc32.exe $**
 BRCC = $(ROOT)\bin\brcc32.exe $**
 #------------------------------------------------------------------------------
 PROJECTS = ControlsDemo.exe ComCtrlsDemo.exe CanvasDemo.exe ThreadsDemo.exe FormsDemo.exe ScrollingDemo.exe \
-  MoreControlsDemo.exe SocketsDemo.exe DeviceDemo.exe
+  MoreControlsDemo.exe SocketsDemo.exe DeviceDemo.exe DatabaseDemo.exe ActionsDemo.exe NotesDemo.exe MediaDemo.exe WebDemo.exe MaterialDemo.exe LibraryDemo.dll
 #------------------------------------------------------------------------------
 default: $(PROJECTS)
 #------------------------------------------------------------------------------
@@ -40,5 +40,26 @@ SocketsDemo.exe: Sockets\SocketsDemo.dpr
   $(DCC)
 
 DeviceDemo.exe: Device\DeviceDemo.dpr
+  $(DCC)
+
+DatabaseDemo.exe: Database\DatabaseDemo.dpr
+  $(DCC)
+
+ActionsDemo.exe: Actions\ActionsDemo.dpr
+  $(DCC)
+
+NotesDemo.exe: Notes\NotesDemo.dpr
+  $(DCC)
+
+MediaDemo.exe: Media\MediaDemo.dpr
+  $(DCC)
+
+WebDemo.exe: Web\WebDemo.dpr
+  $(DCC)
+
+MaterialDemo.exe: Material\MaterialDemo.dpr
+  $(DCC)
+
+LibraryDemo.dll: Library\LibraryDemo.dpr
   $(DCC)
 

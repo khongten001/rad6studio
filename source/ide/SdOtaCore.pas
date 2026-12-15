@@ -207,10 +207,14 @@ type
     { D6 Studio's Android programs for its own experts (SdOtaStudio): the project of ProjectFile - the group's, one
       beside it, '' the active one - when it is an Android program (nil: none, or no Android program); the project
       compiled as a check (TSdBuildJob.CheckAndroid); the active project run on the device as Run runs it - built,
-      installed, started, under the debugger with Debug -, the compile's and adb's lines into Lines }
+      installed, started, under the debugger with Debug -, the compile's and adb's lines into Lines; the developers' guide
+      ('' not installed); the device's log now (SdLogcatView.LogcatLines) }
     function StudioAndroidProject(const ProjectFile: string): TSdProject; virtual; abstract;
     function StudioCheckAndroid(P: TSdProject; Messages: TStrings; out Summary: string): Boolean; virtual; abstract;
     function StudioRunAndroid(Debug: Boolean; Lines: TStrings): Boolean; virtual; abstract;
+    function StudioAndroidGuide: string; virtual; abstract;
+    function StudioAndroidLog(Lines: TStrings; MaxLines: Integer; ProgramOnly: Boolean; out Error: string): Boolean;
+      virtual; abstract;
   end;
 
   { a call of one notifier: N is the interface Each asked for (cast it: IOTAFormNotifier(N)),

@@ -68,15 +68,17 @@ type
     FPitch, FBtnGap: Integer;
     FAddrFunc: TAddressFunc;
     FAddr: Int64;                       // the address OK took (address and data breakpoints)
+    FByName: Boolean;                   // a data breakpoint of a variable named (an Android program's), no address
     procedure Arrange;
     function AddressOf(const S: string; out A: Int64): Boolean;
     function Check(out Bad: TWinControl): string;
     procedure Take(BP: TDbgBreakpoint);
   public
     { BP holds the settings in and out (its Kind chooses the form); Groups: the groups there are;
-      KeyChanges False: the place (file name and line, address and length) is shown, not changed }
+      KeyChanges False: the place (file name and line, address and length) is shown, not changed; ByName: a data
+      breakpoint of a variable named - its watch -, no address or length }
     class function Execute(AOwner: TComponent; const ACaption: string; BP: TDbgBreakpoint;
-      Groups: TStrings; AddrFunc: TAddressFunc; KeyChanges: Boolean = True): Boolean;
+      Groups: TStrings; AddrFunc: TAddressFunc; KeyChanges: Boolean = True; ByName: Boolean = False): Boolean;
   end;
 
 var
@@ -136,6 +138,9 @@ begin
         lbLineNumber.Caption := '&Line number:';
       end;
     bkData:
+      if FByName then
+        xLabel1.Caption := 'Varia&ble:'
+      else
       begin
         xLabel1.Caption := 'Addre&ss:';
         lbLineNumber.Caption := '&Length:';
@@ -143,10 +148,11 @@ begin
   else
     xLabel1.Caption := 'Addre&ss:';
   end;
-  lbLineNumber.Visible := FKind <> bkAddress;
-  edLineNo.Visible := FKind <> bkAddress;
+  { an address breakpoint, or a data breakpoint of a variable named: no second row }
+  lbLineNumber.Visible := (FKind <> bkAddress) and not FByName;
+  edLineNo.Visible := lbLineNumber.Visible;
   Shift := 0;
-  if FKind = bkAddress then Shift := FPitch;
+  if not lbLineNumber.Visible then Shift := FPitch;
   for I := 0 to High(FMoved) do FMoved[I].Top := FTops[I] - Shift;
   gbActions.Visible := FAdvanced;
   if FAdvanced then
@@ -201,7 +207,15 @@ begin
         if S = '' then Bad := edFileName else Bad := edLineNo;
       end;
     bkAddress, bkData:
-      if not AddressOf(S, FAddr) then
+      if FByName then
+      begin
+        if S = '' then
+        begin
+          Result := 'A data breakpoint needs the name of a global variable or of an object''s field.';
+          Bad := edFileName;
+        end;
+      end
+      else if not AddressOf(S, FAddr) then
       begin
         Result := 'Invalid address: ' + S;
         Bad := edFileName;
@@ -239,6 +253,13 @@ begin
         BP.Line := StrToIntDef(Trim(edLineNo.Text), 0);
       end;
     bkAddress, bkData:
+      if FByName then
+      begin
+        BP.Watch := Trim(edFileName.Text);
+        BP.Address := 0;
+        BP.DataLength := 0;
+      end
+      else
       begin
         BP.Address := FAddr;
         if FKind = bkData then BP.DataLength := StrToIntDef(Trim(edLineNo.Text), 0);
@@ -258,7 +279,7 @@ begin
 end;
 
 class function TSourceBPDlg.Execute(AOwner: TComponent; const ACaption: string; BP: TDbgBreakpoint;
-  Groups: TStrings; AddrFunc: TAddressFunc; KeyChanges: Boolean): Boolean;
+  Groups: TStrings; AddrFunc: TAddressFunc; KeyChanges: Boolean; ByName: Boolean): Boolean;
 var
   D: TSourceBPDlg;
 begin
@@ -266,6 +287,7 @@ begin
   try
     if ACaption <> '' then D.Caption := ACaption;
     D.FKind := BP.Kind;
+    D.FByName := ByName and (BP.Kind = bkData);
     D.FAddrFunc := AddrFunc;
     D.edFileName.Enabled := KeyChanges;
     D.edLineNo.Enabled := KeyChanges;
@@ -276,6 +298,8 @@ begin
       D.edFileName.Text := BP.FileName;
       D.edLineNo.Text := IntToStr(BP.Line);
     end
+    else if D.FByName then
+      D.edFileName.Text := BP.Watch
     else
     begin
       if BP.Address <> 0 then D.edFileName.Text := Format('$%.8x', [BP.Address]);

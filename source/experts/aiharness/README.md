@@ -682,7 +682,11 @@ project's output: `AiIde.ProjectOutputFile`), `run_program` runs it as the IDE's
 installed on the device adb reaches, started, with `debug` under the IDE's debugger, whose Open Tools API answers for
 the Android session as for a Windows one; the active project only), `find_unit` and `search_code`'s `library` look in
 its folders and D6 Studio's Android runtime (`AiIde.UnitFolders`), and the system prompt names the runtime's units and
-what the compiler refuses. In another IDE, or a D6 Studio without it, none of this is there.
+what the compiler refuses. Two tools of their own: `read_android_guide` reads the developers' guide that Setup installs
+beside the IDE (`AndroidGuide`: `ANDROID.md`) - its headings, or one section to the next heading of its level, which the
+system prompt asks the model to read before it writes an Android program's code -, and `read_android_log` the log of the
+device a Run goes to (`AndroidLog`: `adb logcat -d`, the Logcat view's routines, by default only the active project's
+process). In another IDE, or a D6 Studio without it, none of this is there.
 
 | Tool | What it does | Asks first |
 |---|---|---|
@@ -691,6 +695,8 @@ what the compiler refuses. In another IDE, or a D6 Studio without it, none of th
 | `get_diagnostics` | Error Insight's errors - and, without errors, the inspections' warnings and the unused code's hints, as Editor Options turn them on - of a unit's, program's or package's text, without a compile | no |
 | `rename_symbol` | D6 Studio's Rename: the rename planned and shown in the Refactorings view, where you apply it or not | no (you apply it there; not in Ask mode) |
 | `run_tests` | The DUnit tests of a test project, or one class or test (by its name, or as the results name it, after its unit), run in the Test Explorer, each one's result - those that did not run too, with the Test Explorer's own summary | yes |
+| `read_android_guide` | D6 Studio's guide to Android programs: its headings, or a section by its heading or a word of it | no |
+| `read_android_log` | The Android device's log (logcat): its last lines (`max_lines`, 200 by default, at most 2000), the active project's process only unless `all` | no |
 
 **Inline completion** (off until **Complete code in the editor as you type** is on in Settings), as Visual Studio
 Code's inline suggestions, in D6 Studio's, Delphi 6's and RAD Studio's code editors alike: one engine decides
@@ -823,7 +829,7 @@ projects.
 | `AiCodeTools`, `AiCompile`, `AiFormTools`, `AiOptionTools`, `AiProjectTools`, `AiDebugTools`, `AiIdeCommandTools`, `AiGitTools`, `AiCommandTools`, `AiWebTools` | The tools; `form_restore_component`, which Changes calls to make a deleted component again, is hidden from the model (`TAiToolList.AddHidden`). `AiCommandTools` also holds what `run_program` shares with `run_command` (`TimeoutArg`, `ProcessOutcome`), the one command runner of `run_command`, the project's tools and the hooks (`RunHooks`, `SaveWithHooks`, `LoadProjectRules`, `UpdateProjectTools`); `AiWebTools` the checks of an address (`UrlProblem`, `SiteAllowed`) |
 | `AiRules` | The rules of the harness's settings files (`settings.json`: the user's and the project's folders', `AiCore.HarnessPlaces`): `run_command`'s allow and deny patterns, a command line split into its commands, Always Allow written into a file, the hooks, the project's tools (`TAiToolDef`, its command line from the call's values), and the trust of a project's file (its hash; `SettingsSummary` for the question) |
 | `AiHtml` | A web page as text for `fetch_url`: its charset, its title, headings, lists, links with their addresses, entities |
-| `AiStudioTools` | The tools of D6 Studio's own services, which the kit's `KitStudio.inc` declares (`IKitStudioServices`: `Supports(BorlandIDEServices, ...)`; D6 Studio's `SdOtaStudio` answers it); D6 Studio's Android programs for the other tools (`StudioAndroid`, `AndroidProjectFile`, `AndroidRuntimeFolder`) |
+| `AiStudioTools` | The tools of D6 Studio's own services, which the kit's `KitStudio.inc` declares (`IKitStudioServices`: `Supports(BorlandIDEServices, ...)`; D6 Studio's `SdOtaStudio` answers it); D6 Studio's Android programs for the other tools (`StudioAndroid`, `AndroidProjectFile`, `AndroidRuntimeFolder`) and their own, `read_android_guide` and `read_android_log` |
 | `AiInlineEngine` | Inline completion's engine, the same in every IDE (`TInlineEngine`): when it asks, the request's lines, the layout, the alternatives, the cache and type-through, the keys; `TInlineBridge`, an IDE's editor as it sees it; `IInlineProvider`, what asks a model |
 | `AiEditorBridges` | Inline completion's editor bridges: D6 Studio's (`TStudioBridge`, over its `IKitStudioEditor`), and `TOtaBridge` for RAD Studio's and Delphi 6's editors - the editor polled, a key binding, the context by the words of the open files -, drawn by RAD Studio's `ToolsAPI.Editor` events (`TRadBridge`) or in Delphi 6 by a hook of its editor window's messages (`TD7Bridge`) |
 | `AiInline` | Inline completion's provider and its engine on the IDE's code editor (`InlineEngine`) while the setting is on: one backend kept, a request of its own in a worker thread - a chat's or a fill-in-the-middle one -, its answer streamed in parts and ended once it has said enough, cleaned (`CleanAnswer`) |

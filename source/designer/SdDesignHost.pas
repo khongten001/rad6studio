@@ -296,9 +296,10 @@ function ComponentDisplayName(const ClassName: string): string;
   class group active again, which a CLX package's initialization replaces with CLX's }
 procedure InstallIdeHooks;
 
-{ the palette offers only the components of these class names (a platform's: Android's runtime) - nil, every one; True
-  when that changed what it offers }
-function SetPaletteOnly(ClassNames: TStrings): Boolean;
+{ the palette offers only the components of these class names (a platform's: Android's runtime) and those that descend
+  from a class named in Bases (its bases for components of one's own) - nil, every one; True when that changed what it
+  offers }
+function SetPaletteOnly(ClassNames: TStrings; Bases: TStrings = nil): Boolean;
 
 implementation
 
@@ -313,6 +314,7 @@ var
   CbtHook: HHOOK;
   SuppressedDialogs: Integer;
   PaletteOnly: TStringList;           // sorted; nil: every class
+  PaletteBases: TStringList;          // sorted: the classes whose descendants PaletteOnly lets through too
 
 type
   { what of the IDE a package imports: nothing, the Open Tools API (BorlandIDEServices), or the
@@ -613,10 +615,22 @@ begin
   Result := IsFrames or ClassInFormGroup(ComponentClass);
 end;
 
+{ C or one of its ancestors named in PaletteBases }
+function DescendsFromBase(C: TClass): Boolean;
+begin
+  Result := True;
+  while C <> nil do
+  begin
+    if (PaletteBases <> nil) and (PaletteBases.IndexOf(C.ClassName) >= 0) then Exit;
+    C := C.ClassParent;
+  end;
+  Result := False;
+end;
+
 function TPaletteItem.Offered: Boolean;
 begin
   Result := not Hidden and InFormGroup and ((PaletteOnly = nil) or
-    (not IsFrames and (PaletteOnly.IndexOf(ComponentClass.ClassName) >= 0)));
+    (not IsFrames and ((PaletteOnly.IndexOf(ComponentClass.ClassName) >= 0) or DescendsFromBase(ComponentClass))));
   if Result then
     case Lang of
       plCpp: Result := CppProject;
@@ -624,27 +638,35 @@ begin
     end;
 end;
 
-function SetPaletteOnly(ClassNames: TStrings): Boolean;
+{ List (made when nil) holding Names sorted: True when that changed it }
+function SetSortedNames(var List: TStringList; Names: TStrings): Boolean;
 var
   Old: string;
+begin
+  Result := List = nil;
+  if Result then
+  begin
+    List := TStringList.Create;
+    List.Sorted := True;
+    List.Duplicates := dupIgnore;
+    List.CaseSensitive := False;
+  end;
+  Old := List.Text;
+  if Names <> nil then List.Assign(Names) else List.Clear;
+  Result := Result or (List.Text <> Old);
+end;
+
+function SetPaletteOnly(ClassNames: TStrings; Bases: TStrings = nil): Boolean;
 begin
   if ClassNames = nil then
   begin
     Result := PaletteOnly <> nil;
     FreeAndNil(PaletteOnly);
+    FreeAndNil(PaletteBases);
     Exit;
   end;
-  Result := PaletteOnly = nil;
-  if Result then
-  begin
-    PaletteOnly := TStringList.Create;
-    PaletteOnly.Sorted := True;
-    PaletteOnly.Duplicates := dupIgnore;
-    PaletteOnly.CaseSensitive := False;
-  end;
-  Old := PaletteOnly.Text;
-  PaletteOnly.Assign(ClassNames);
-  Result := Result or (PaletteOnly.Text <> Old);
+  Result := SetSortedNames(PaletteOnly, ClassNames);
+  if SetSortedNames(PaletteBases, Bases) then Result := True;
 end;
 
 function TPalettePage.AnyOffered: Boolean;

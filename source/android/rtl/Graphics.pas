@@ -200,6 +200,11 @@ type
     procedure LoadFromFile(const FileName: string); override;
     { a picture the program's APK carries under assets/ }
     procedure LoadFromAsset(const Name: string);
+    { a BMP, PNG, JPEG, GIF or WebP picture from the stream's position on; SaveToStream writes a PNG (Android writes no
+      BMP) }
+    procedure LoadFromStream(Stream: TStream);
+    procedure SaveToStream(Stream: TStream);
+    procedure SaveToFile(const FileName: string);
     property Canvas: TCanvas read GetCanvas;
     property Handle: JBitmap read FHandle write SetHandle;
   end;
@@ -266,12 +271,33 @@ const
   cl3DLight = -16777194;
   clInfoText = -16777193;
   clInfoBk = -16777192;
+  clActiveCaption = -16777214;
+  clInactiveCaption = -16777213;
+  clWindowFrame = -16777210;
+  clCaptionText = -16777207;
+  clActiveBorder = -16777206;
+  clInactiveBorder = -16777205;
+  clAppWorkSpace = -16777204;
+  clInactiveCaptionText = -16777197;
+  clHotLight = -16777190;
+  clGradientActiveCaption = -16777189;
+  clGradientInactiveCaption = -16777188;
+  clMenuHighlight = -16777187;
+  clMenuBar = -16777186;
 
 { a TColor as Android's 0xAARRGGBB: a system colour (clBtnFace ...) Windows' light one, or in the dark theme
   (DarkColors) Material 3's dark surfaces and texts }
 function ColorToArgb(Color: TColor): Integer;
 { Android's colour as a TColor (its alpha dropped) }
 function ArgbToColor(Argb: Integer): TColor;
+{ as the VCL's: a system colour (clBtnFace ...) as the plain colour it stands for now, light or dark; another as it is }
+function ColorToRGB(Color: TColor): TColor;
+{ as Delphi 7's: a colour's name (clRed ...) or $00BBGGRR, and back; the names of Delphi 7's colours, in its order }
+function ColorToString(Color: TColor): string;
+function StringToColor(const S: string): TColor;
+function ColorToIdent(Color: Longint; var Ident: string): Boolean;
+function IdentToColor(const Ident: string; var Color: Longint): Boolean;
+procedure GetColorValues(Proc: TGetStrProc);
 { the font's face and style on Android: its name's family (an unknown one: the default's), bold and italic }
 function FontTypeface(Font: TFont): JTypeface;
 { W x H of Src from X, Y, its pixels of the colour Key (Android's ARGB) transparent: a glyph's background, an image
@@ -287,6 +313,79 @@ implementation
 var
   StrokeStyle, FillStyle: JPaintStyle;
   Argb8888: JBitmapConfig;
+
+const
+  { Delphi 7's colours and their names, in its order: the standard 16, the extended 4, the system ones, none, default }
+  ColorIdents: array[0..51] of record Value: TColor; Name: string; end = (
+    (Value: clBlack; Name: 'clBlack'), (Value: clMaroon; Name: 'clMaroon'), (Value: clGreen; Name: 'clGreen'),
+    (Value: clOlive; Name: 'clOlive'), (Value: clNavy; Name: 'clNavy'), (Value: clPurple; Name: 'clPurple'),
+    (Value: clTeal; Name: 'clTeal'), (Value: clGray; Name: 'clGray'), (Value: clSilver; Name: 'clSilver'),
+    (Value: clRed; Name: 'clRed'), (Value: clLime; Name: 'clLime'), (Value: clYellow; Name: 'clYellow'),
+    (Value: clBlue; Name: 'clBlue'), (Value: clFuchsia; Name: 'clFuchsia'), (Value: clAqua; Name: 'clAqua'),
+    (Value: clWhite; Name: 'clWhite'), (Value: clMoneyGreen; Name: 'clMoneyGreen'), (Value: clSkyBlue; Name: 'clSkyBlue'),
+    (Value: clCream; Name: 'clCream'), (Value: clMedGray; Name: 'clMedGray'),
+    (Value: clActiveBorder; Name: 'clActiveBorder'), (Value: clActiveCaption; Name: 'clActiveCaption'),
+    (Value: clAppWorkSpace; Name: 'clAppWorkSpace'), (Value: clBackground; Name: 'clBackground'),
+    (Value: clBtnFace; Name: 'clBtnFace'), (Value: clBtnHighlight; Name: 'clBtnHighlight'),
+    (Value: clBtnShadow; Name: 'clBtnShadow'), (Value: clBtnText; Name: 'clBtnText'),
+    (Value: clCaptionText; Name: 'clCaptionText'), (Value: clDefault; Name: 'clDefault'),
+    (Value: clGradientActiveCaption; Name: 'clGradientActiveCaption'),
+    (Value: clGradientInactiveCaption; Name: 'clGradientInactiveCaption'), (Value: clGrayText; Name: 'clGrayText'),
+    (Value: clHighlight; Name: 'clHighlight'), (Value: clHighlightText; Name: 'clHighlightText'),
+    (Value: clHotLight; Name: 'clHotLight'), (Value: clInactiveBorder; Name: 'clInactiveBorder'),
+    (Value: clInactiveCaption; Name: 'clInactiveCaption'), (Value: clInactiveCaptionText; Name: 'clInactiveCaptionText'),
+    (Value: clInfoBk; Name: 'clInfoBk'), (Value: clInfoText; Name: 'clInfoText'), (Value: clMenu; Name: 'clMenu'),
+    (Value: clMenuBar; Name: 'clMenuBar'), (Value: clMenuHighlight; Name: 'clMenuHighlight'),
+    (Value: clMenuText; Name: 'clMenuText'), (Value: clNone; Name: 'clNone'), (Value: clScrollBar; Name: 'clScrollBar'),
+    (Value: cl3DDkShadow; Name: 'cl3DDkShadow'), (Value: cl3DLight; Name: 'cl3DLight'), (Value: clWindow; Name: 'clWindow'),
+    (Value: clWindowFrame; Name: 'clWindowFrame'), (Value: clWindowText; Name: 'clWindowText'));
+
+function ColorToIdent(Color: Longint; var Ident: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ColorIdents) do
+    if ColorIdents[I].Value = Color then
+    begin
+      Ident := ColorIdents[I].Name;
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+function IdentToColor(const Ident: string; var Color: Longint): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ColorIdents) do
+    if SameText(ColorIdents[I].Name, Ident) then
+    begin
+      Color := ColorIdents[I].Value;
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+function ColorToString(Color: TColor): string;
+begin
+  if not ColorToIdent(Color, Result) then Result := '$' + IntToHex(Color, 8);
+end;
+
+function StringToColor(const S: string): TColor;
+var
+  C: Longint;
+begin
+  if IdentToColor(S, C) then Result := C else Result := StrToInt(S);
+end;
+
+procedure GetColorValues(Proc: TGetStrProc);
+var
+  I: Integer;
+begin
+  for I := 0 to High(ColorIdents) do Proc(ColorIdents[I].Name);
+end;
 
 function ColorToArgb(Color: TColor): Integer;
 begin
@@ -316,15 +415,49 @@ begin
       21: Color := $696969;                  // 3D dark shadow
       23: Color := $000000;                  // info text
       24: Color := $E1FFFF;                  // info background
+      2: Color := $D1B499;                   // active caption ... Windows 10's light colours
+      3: Color := $DBCDBF;
+      6: Color := $646464;
+      10: Color := $B4B4B4;
+      11: Color := $FCF7F4;
+      12: Color := $ABABAB;
+      26: Color := $CC6600;
+      27: Color := $EAD1B9;
+      28: Color := $F2E4D7;
+      29: Color := $FF9933;
     else
       Color := $F0F0F0;
     end;
   Result := $FF000000 or ((Color and $FF) shl 16) or (Color and $FF00) or ((Color shr 16) and $FF);
 end;
 
+function ColorToRGB(Color: TColor): TColor;
+begin
+  Result := ArgbToColor(ColorToArgb(Color));
+end;
+
 function ArgbToColor(Argb: Integer): TColor;
 begin
   Result := ((Argb shr 16) and $FF) or (Argb and $FF00) or ((Argb and $FF) shl 16);
+end;
+
+{ the device's family that draws a Windows font: monospaced, serif and casual faces by theirs, others by their own name
+  (Android's sans-serif when it has no family of that name) }
+function FontFamily(const Name: string): string;
+var
+  N: string;
+begin
+  N := LowerCase(Name);
+  if (N = 'courier new') or (N = 'courier') or (N = 'consolas') or (N = 'lucida console') or (N = 'fixedsys') or
+    (N = 'terminal') then
+    Result := 'monospace'
+  else if (N = 'times new roman') or (N = 'times') or (N = 'georgia') or (N = 'garamond') or
+    (N = 'book antiqua') or (N = 'palatino linotype') or (N = 'cambria') then
+    Result := 'serif'
+  else if N = 'comic sans ms' then
+    Result := 'casual'
+  else
+    Result := Name;
 end;
 
 function FontTypeface(Font: TFont): JTypeface;
@@ -334,7 +467,7 @@ begin
   S := 0;
   if fsBold in Font.Style then S := S or 1;
   if fsItalic in Font.Style then S := S or 2;
-  Result := JTypeface.create(Font.Name, S);
+  Result := JTypeface.create(FontFamily(Font.Name), S);
 end;
 
 function BitmapConfig: JBitmapConfig;
@@ -483,7 +616,9 @@ begin
   FPen := TPen.Create;
   FBrush := TBrush.Create;
   FFont := TFont.Create;
-  FPaint := JPaint.Create(PAINT_ANTI_ALIAS);
+  { a canvas is scaled by its form (a control's is the form's scale): text laid out at its own size would round each
+    glyph's advance there and come out narrower than the font is - as the Form Designer draws it }
+  FPaint := JPaint.Create(PAINT_ANTI_ALIAS or PAINT_LINEAR_TEXT or PAINT_SUBPIXEL_TEXT);
   if StrokeStyle = nil then
   begin
     StrokeStyle := JPaintStyle.valueOf('STROKE');
@@ -1025,6 +1160,44 @@ begin
   B := JBitmapFactory.decodeFile(ExpandFileName(FileName));
   if B = nil then raise EInvalidGraphic.CreateFmt('The picture %s cannot be read', [FileName]);
   SetHandle(B);
+end;
+
+procedure TBitmap.LoadFromStream(Stream: TStream);
+var
+  B: TBytes;
+  N: Integer;
+  J: JBitmap;
+begin
+  N := Stream.Size - Stream.Position;
+  SetLength(B, N);
+  if N > 0 then N := Stream.Read(B[0], N);
+  J := JBitmapFactory.decodeByteArray(B, 0, N);
+  if J = nil then raise EInvalidGraphic.Create('Bitmap image is not valid');
+  SetHandle(J);
+end;
+
+procedure TBitmap.SaveToStream(Stream: TStream);
+var
+  S: JByteArrayOutputStream;
+  B: TBytes;
+begin
+  if FHandle = nil then Exit;
+  S := JByteArrayOutputStream.Create;
+  FHandle.compress(JBitmapCompressFormat.valueOf('PNG'), 100, S);
+  B := S.toByteArray;
+  if Length(B) > 0 then Stream.Write(B[0], Length(B));
+end;
+
+procedure TBitmap.SaveToFile(const FileName: string);
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(FileName, fmCreate);
+  try
+    SaveToStream(F);
+  finally
+    F.Free;
+  end;
 end;
 
 procedure TBitmap.LoadFromAsset(const Name: string);

@@ -73,7 +73,7 @@ Setup changes Delphi 6's own folder:
   `Lexilla.dll`, and Scintilla's license as `Scintilla-License.txt`), `bugreport.exe` (*Help | Create
   Bug Report*), `d6build.exe` (the command-line build, below), `D6RemoteDebugger.exe` (D6 Studio Remote Debugger, to copy to a computer a program is debugged
   on), `D6RemoteDebugger64.exe` (the debugger of Win64 programs, which D6 Studio starts itself), this file,
-  [FEATURES.md](FEATURES.md), [ANDROID.md](ANDROID.md) (Android programs, *Help | Android Programs with D6 Studio*),
+  [FEATURES.md](FEATURES.md), [ANDROID.md](ANDROID.md) (Android programs, *Help | Android Programs*),
   [RELEASE-NOTES.md](../RELEASE-NOTES.md) (what changed in each version),
   [MODERNIZATION.md](MODERNIZATION.md), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (the
   third-party notices: the IntelliJ Platform icons that D6 Studio's icons are made of, Scintilla,
@@ -93,15 +93,21 @@ Setup changes Delphi 6's own folder:
   their run-time package goes into `Projects\Bpl\Win64` and its units into `Components\W11\Win64`,
   which D6 Studio's Win64 builds find (built with RAD Studio's dcc64, they suit that RAD Studio
   version). Uninstalling takes all of it out again.
-
-  Setup's **Components** page lists the two experts and the Windows 11 components, each on by
+- **The Material controls** of Android forms - switch, slider, text field, search bar, card, chips, segmented button,
+  floating action button, progress circle, list, badges, bottom navigation, tab bar, app bar, snackbar, navigation drawer,
+  bottom sheet, and date and time pickers, units of the Android runtime -
+  on the palette page Material Controls, so that the Form Designer draws them as the device does: the packages Material
+  Controls for D6 Studio, `MaterialControls60.bpl` with its `.dcp` and `dclMaterialControls60.bpl`, into `Projects\Bpl`, added to Delphi 6's installed packages, their
+  units into `Components\Android`, which Setup adds to Delphi 6's library path - Windows programs can use them too.
+  Uninstalling takes them out again.
+  Setup's **Components** page lists the two experts, the Windows 11 components and the Material controls, each on by
   default: leave out what you do not want. One left out of an update is taken out of the
   installation that had it.
-- **The demos** go into Delphi 6's `Demos` folder, as sources to open and build: `ModernDemo`, a
-  tour of the modernized RTL/VCL, `OtaDemo`, the Open Tools API demo, and `AndroidDemos`, a project group of nine
-  Android programs, one feature of the Android runtime each - the controls, the common controls, canvas, touch and
+- **The demos** go into Delphi 6's `Demos\D6Studio` folder, as sources to open and build: `ModernDemo`, a
+  tour of the modernized RTL/VCL, `OtaDemo`, the Open Tools API demo, and `AndroidDemo`, a project group of fifteen
+  Android programs and an Android library, one feature of the Android runtime each - the controls, the common controls, canvas, touch and
   keys, threads, forms and dialogs, a form that scrolls between its bars, more controls (buttons, trees, grids,
-  pickers), sockets (a chat, a web page's headers), and the device (sensors, location, camera, notifications). Uninstalling removes them with what was
+  pickers), sockets (a chat, a web page fetched over http:// or https://), the device (sensors, location, camera, notifications, speech, work in the background, Bluetooth, NFC), a database (a contact list on SQLite, exported as XML), actions (an action list, a scroll bar, a colour box), notes (a tool bar over a rich edit, tabs, a masked edit, a month calendar, a value list, the dialogs), media (sounds and videos played), the web (a browser that other apps share links with), and the Material controls (a task list). Uninstalling removes them with what was
   built in them.
 - **The UTF-8 compiler** goes into `Bin` too: `dcc32u8.exe`, Delphi 6's own `dcc32.exe` under
   another name (a hard link to it, else a copy), with `dcc32u8.exe.manifest`, which starts it with
@@ -130,8 +136,9 @@ Windows update or `sfc /scannow` may put the stub back; installing D6 Studio aga
 viewer back.
 
 **Font.** Setup installs **JetBrains Mono** (SIL Open Font License 1.1) for all users, into Windows' `Fonts`
-folder: it is the default font of the code editor and of the AI Assistant's conversation. Uninstalling D6 Studio leaves
-it installed, as other programs may use it.
+folder: it is the default font of the code editor and of the AI Assistant's conversation. With the Material controls it
+installs **Roboto** (the same license), Android's typeface, in which they draw their texts in the form designer and in
+Win32 programs when their font is MS Sans Serif or another raster font; other fonts are drawn as they are. Uninstalling D6 Studio leaves both installed, as other programs may use them.
 
 Uninstalling D6 Studio puts Delphi 6's `Bin`, `Lib` and `Source` back as they were:
 - The patched files get Borland's back from the backup; the files Setup added go.
@@ -335,13 +342,17 @@ modernized RTL/VCL's, can be used there. The same project builds for both platfo
 
 *Project ▸ Options ▸ Application ▸ Target platform* Android builds the program with D6 Studio's own
 compiler into Android's bytecode and a signed package, `<project>.apk` - no RAD Studio, Free Pascal or
-Android SDK; *File ▸ New ▸ Other ▸ Android Application* makes such a project. Run installs the package on
+Android SDK; *File ▸ New ▸ Android Application* makes such a project. Run installs the package on
 the device Android's `adb` reaches and starts it (`adb` from Android's platform tools, on the PATH or in the
-Android SDK). *Project ▸ Options ▸ Android* has the package's name, label, versions, SDK levels (Android 7.0
-and later by default), the theme (the device's light or dark one by default), permissions and a release keystore;
+Android SDK) - with several attached, the one chosen in *Run ▸ Android Device* -; *View ▸ Debug Windows ▸ Logcat*
+shows the device's log, and *Run ▸ Apply Form Changes* gives the running program what you changed on its forms, its
+state kept. *Project ▸ Options ▸ Android* has the package's name, label, versions, SDK levels (Android 7.0
+and later by default), permissions and a release keystore on its *General* page, the theme (the device's light or dark one by default), the controls' look (as designed, or the device's own widgets grown to their heights) and the top app bar on *Appearance*;
 without one, D6 Studio's debug key signs it. A check box there
-writes the App Bundle (`.aab`) Google Play takes beside the package. The whole
-guide - your first program, forms, the language, debugging, releasing: [ANDROID.md](ANDROID.md), beside this file.
+writes the App Bundle (`.aab`) Google Play takes beside the package. A `library` builds an Android library (`.aar`)
+whose exports an app made with Android Studio calls (*File ▸ New ▸ Other... ▸ Android Library*). The whole
+guide - your first program, forms, the language, debugging, releasing - is the book *Android programs* of D6 Studio's help
+(*Help ▸ Help Topics*), and [ANDROID.md](ANDROID.md) beside this file, which *Help ▸ Android Programs* opens.
 
 - **The language.** Delphi 6 Pascal without `asm` or the Windows API; `string` is Android's, in UTF-16. Nested
   routines, array properties, structured constants, open arrays, `array of const`, `set of Char`, `goto`, pointers (`New`,

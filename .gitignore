@@ -53,3 +53,10 @@ source/experts/git/GitIcons.res
 # the C++Builder 6 payload Build-PatchBCB6.ps1 assembles (whole files, built
 # from the work tree; the installer takes it from the build machine)
 patch/Update4/
+# the demos' builds: cb6build's packages and the forms it lowers (the sources are the demos)
+demos/**/*.apk
+demos/**/*.aar
+demos/**/*.forms
+demos/**/*.cfg
+# the WinHelp build's output (source\help\build.ps1; RAD Studio's Setup ships no help file)
+/bin/

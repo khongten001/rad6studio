@@ -4,9 +4,9 @@
   compiler makes its package, signed by RAD Studio's debug key. With -Run <folder> one of them is installed on the device
   adb reaches - a phone with USB debugging on, or an emulator - and started.
 
-  Usage:  .\build.ps1 [-Run Controls|ComCtrls|Canvas|Threads|Forms|Scrolling|MoreControls|Sockets|Device]
+  Usage:  .\build.ps1 [-Run Controls|ComCtrls|Canvas|Threads|Forms|Scrolling|MoreControls|Sockets|Device|Database|Actions|Notes|Media|Web|Material]
 #>
-param([ValidateSet('', 'Controls', 'ComCtrls', 'Canvas', 'Threads', 'Forms', 'Scrolling', 'MoreControls', 'Sockets', 'Device')][string]$Run = '')
+param([ValidateSet('', 'Controls', 'ComCtrls', 'Canvas', 'Threads', 'Forms', 'Scrolling', 'MoreControls', 'Sockets', 'Device', 'Database', 'Actions', 'Notes', 'Media', 'Web', 'Material')][string]$Run = '')
 $ErrorActionPreference = 'Stop'
 $cb6build = (Get-Command cb6build.exe -ErrorAction SilentlyContinue).Source
 if (-not $cb6build) {

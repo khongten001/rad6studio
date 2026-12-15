@@ -79,7 +79,7 @@ begin
   Net := TNetSocket.Create;
   Code := Net.Connect(FHost, FPort, Wait, FBoundIP, FBoundPort);
   if Code <> 0 then GStack.RaiseSocketError(Code);
-  AttachSocket(Net);
+  AttachSocket(Net, FHost);
   DoStatus(hsConnected);
   DoOnConnected;
 end;

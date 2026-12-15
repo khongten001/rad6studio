@@ -2265,6 +2265,7 @@ const
 var
   S: IKitStudioAndroid;
   Dir, Dpr, Apk: string;
+  I: Integer;
 begin
   if FTools = nil then FTools := NewTools;
   if not StudioAndroid(S) or (S.AndroidRuntime = '') then
@@ -2295,6 +2296,13 @@ begin
   begin
     Check(Tool('run_program', '{}') and Has('installed it on the device and started it'),
       'run_program: the Android program on the device');
+    { run_program returns once the program started: its line comes a moment later }
+    for I := 1 to 20 do
+    begin
+      if Tool('read_android_log', '{}') and Has(' D7      : 42') then Break;
+      Sleep(500);
+    end;
+    Check(Has(' D7      : 42'), 'read_android_log: what the Android program wrote');
     Check(Tool('debug_breakpoint', Format('{"action":"add","path":"Droid1.dpr","line":%d}', [WriteLine])),
       'debug_breakpoint in the Android program');
     Check(Tool('run_program', '{"debug":true,"timeout_seconds":120}') and Has(Format('Droid1.dpr(%d)', [WriteLine])),
@@ -2306,6 +2314,16 @@ begin
     Check(Tool('debug_breakpoint', Format('{"action":"remove","path":"Droid1.dpr","line":%d}', [WriteLine])),
       'debug_breakpoint removed from the Android program');
   end;
+  if S.AndroidGuide <> '' then
+  begin
+    Check(Tool('read_android_guide', '{}') and Has('## The language') and not Has('Delphi 7 evaluates'),
+      'read_android_guide: the headings');
+    Check(Tool('read_android_guide', '{"section":"not available"}') and Has('### What is not available') and
+      Has('asm') and not Has('### Unlike Delphi 7'), 'read_android_guide: a section to the next heading');
+    Check(not Tool('read_android_guide', '{"section":"no such heading"}') and Has('has no section'),
+      'read_android_guide: a section not there');
+  end
+  else Say('the guide to Android programs is not installed: read_android_guide not checked');
   Check(Tool('find_unit', '{"unit":"StdCtrls"}') and Has(IdeToUtf8(IncludeTrailingPathDelimiter(S.AndroidRuntime))),
     'find_unit: the Android runtime''s unit');
   Check(Tool('search_code', '{"text":"TComboBox = class","scope":"library"}') and Has('StdCtrls.pas'),

@@ -64,6 +64,7 @@ class TDateTimePicker : public TControl, public JOnDateSetListener, public JOnTi
   virtual void Change();
   public:
   virtual TDateTimePicker(TComponent AOwner);
+  virtual int DeviceHeight();
   virtual void Click();
   void onDateSet(JDatePicker View, int Year, int Month, int DayOfMonth);
   void onTimeSet(JTimePicker View, int HourOfDay, int Minute);
@@ -419,6 +420,61 @@ class TStatusBar : public TDrawnControl
 };
 
 class TPageControl;
+class TCustomTabControl : public TWinControl
+{
+  public:
+  private:
+  TTabPosition FTabPosition;
+  bool FMultiLine;
+  int FTabHeight, FTabWidth;
+  TNotifyEvent FOnChange;
+  TTabChangingEvent FOnChanging;
+  protected:
+  virtual int TabCount() = 0;
+  virtual String TabCaption(int Index) = 0;
+  virtual bool TabShown(int Index);
+  bool AnyTabShown();
+  virtual int ActiveTab() = 0;
+  virtual void TabChosen(int Index) = 0;
+  void TabPlace(int Index, int &Left, int &Right);
+  virtual JView CreateView(JContext Ctx);
+  virtual void Paint();
+  virtual bool WantsTouches();
+  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual void Change();
+  virtual bool CanChange();
+  virtual void AdjustClientRect(TRect &Rect);
+  public:
+  TRect DisplayRect();
+  __property TTabPosition TabPosition;
+  __property bool MultiLine;
+  __property TCanvas Canvas;
+  __property int TabHeight;
+  __property int TabWidth;
+  __property TNotifyEvent OnChange;
+  __property TTabChangingEvent OnChanging;
+};
+
+class TTabControl : public TCustomTabControl
+{
+  public:
+  private:
+  TStrings FTabs;
+  int FTabIndex;
+  void TabsChanged(TObject Sender);
+  void SetTabIndex(int Value);
+  protected:
+  virtual int TabCount();
+  virtual String TabCaption(int Index);
+  virtual int ActiveTab();
+  virtual void TabChosen(int Index);
+  public:
+  virtual TTabControl(TComponent AOwner);
+  virtual ~TTabControl();
+  __property TStrings Tabs;
+  __property int TabIndex;
+};
+
 class TTabSheet : public TWinControl
 {
   public:
@@ -441,50 +497,315 @@ class TTabSheet : public TWinControl
   __property int ImageIndex;
 };
 
-class TPageControl : public TWinControl
+class TPageControl : public TCustomTabControl
 {
   public:
   private:
   TList FPages;
   TTabSheet FActivePage;
-  TTabPosition FTabPosition;
-  bool FMultiLine;
-  int FTabHeight, FTabWidth;
-  TNotifyEvent FOnChange;
-  TTabChangingEvent FOnChanging;
   TTabSheet GetPage(int Index);
   int GetPageCount();
   int GetActivePageIndex();
   void SetActivePage(TTabSheet Value);
   void SetActivePageIndex(int Value);
-  void TabPlace(TTabSheet Sheet, int &Left, int &Right);
   void ShowPages();
   protected:
-  virtual JView CreateView(JContext Ctx);
-  virtual void Paint();
-  virtual bool WantsTouches();
-  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
-  virtual void Change();
-  virtual bool CanChange();
+  virtual int TabCount();
+  virtual String TabCaption(int Index);
+  virtual bool TabShown(int Index);
+  virtual int ActiveTab();
+  virtual void TabChosen(int Index);
   public:
   virtual TPageControl(TComponent AOwner);
   virtual void InsertControl(TControl AControl);
   virtual void Realign();
   virtual void KeepAnchors();
-  TRect DisplayRect();
   TTabSheet FindNextPage(TTabSheet CurPage, bool GoForward, bool CheckTabVisible);
   void SelectNextPage(bool GoForward);
   __property int PageCount;
   __property TTabSheet Pages;
   __property TTabSheet ActivePage;
   __property int ActivePageIndex;
-  __property TTabPosition TabPosition;
-  __property bool MultiLine;
+};
+
+class TToolBar;
+enum TToolButtonStyle { tbsButton, tbsCheck, tbsDropDown, tbsSeparator, tbsDivider };
+
+class TToolButton : public TSpeedButton, public JOnMenuItemClickListener
+{
+  public:
+  private:
+  TToolButtonStyle FStyle;
+  int FImageIndex;
+  bool FGrouped, FMarked, FIndeterminate, FWrap, FAutoSize;
+  TPopupMenu FDropdownMenu;
+  TMenuItem FMenuItem;
+  TMenuItem FShown;
+  int FPressX;
+  void SetStyle(TToolButtonStyle Value);
+  void SetImageIndex(int Value);
+  void SetDownState(bool Value);
+  bool GetDown();
+  void ShowItems(TMenuItem Item);
+  protected:
+  virtual String ShownCaption();
+  virtual TRect ContentRect();
+  virtual void Paint();
+  virtual bool NeedsClicks();
+  virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual bool WantsTouches();
+  public:
+  virtual TToolButton(TComponent AOwner);
+  virtual void Click();
+  void SyncImage();
+  TToolBar ToolBar();
+  bool onMenuItemClick(JMenuItem Item);
+  __property TToolButtonStyle Style;
+  __property int ImageIndex;
+  __property bool Down;
+  __property bool Grouped;
+  __property bool Marked;
+  __property bool Indeterminate;
+  __property bool Wrap;
+  __property bool AutoSize;
+  __property TPopupMenu DropdownMenu;
+  __property TMenuItem MenuItem;
+};
+
+class TToolBar : public TToolWindow
+{
+  public:
+  private:
+  TCustomImageList FImages, FDisabledImages, FHotImages;
+  int FButtonWidth, FButtonHeight, FIndent;
+  bool FShowCaptions, FList, FFlat, FWrapable, FTransparent, FAutoSize;
+  TMainMenu FMenu;
+  void SetImages(TCustomImageList Value);
+  void SetButtonWidth(int Value);
+  void SetButtonHeight(int Value);
+  void SetShowCaptions(bool Value);
+  void SetList(bool Value);
+  TToolButton GetButton(int Index);
+  int GetButtonCount();
+  void SyncButtons();
+  protected:
+  virtual JView CreateView(JContext Ctx);
+  virtual void Paint();
+  public:
+  virtual TToolBar(TComponent AOwner);
+  virtual void InsertControl(TControl AControl);
+  virtual void Loaded();
+  __property int ButtonCount;
+  __property TToolButton Buttons;
+  __property TCustomImageList Images;
+  __property TCustomImageList DisabledImages;
+  __property TCustomImageList HotImages;
+  __property int ButtonWidth;
+  __property int ButtonHeight;
+  __property int Indent;
+  __property bool ShowCaptions;
+  __property bool List;
+  __property bool Flat;
+  __property bool Wrapable;
+  __property bool Transparent;
+  __property bool AutoSize;
+  __property TMainMenu Menu;
   __property TCanvas Canvas;
-  __property int TabHeight;
-  __property int TabWidth;
-  __property TNotifyEvent OnChange;
-  __property TTabChangingEvent OnChanging;
+};
+
+class TRichEdit;
+enum TAttributeType { atSelected, atDefaultText };
+
+enum TConsistentAttribute { caBold, caColor, caFace, caItalic, caSize, caStrikeOut, caUnderline, caProtected };
+
+typedef Set<TConsistentAttribute> TConsistentAttributes;
+class TTextAttributes : public TPersistent
+{
+  public:
+  private:
+  TRichEdit FRichEdit;
+  TAttributeType FType;
+  TColor FColor;
+  String FName;
+  int FSize;
+  TFontStyles FStyle;
+  void SetColor(TColor Value);
+  void SetName(const String &Value);
+  void SetSize(int Value);
+  void SetStyle(TFontStyles Value);
+  int GetHeight();
+  void SetHeight(int Value);
+  TConsistentAttributes GetConsistentAttributes();
+  void Applied(JObject Span);
+  public:
+  TTextAttributes(TRichEdit AOwner, TAttributeType AttributeType);
+  virtual void Assign(TPersistent Source);
+  __property TColor Color;
+  __property String Name;
+  __property int Size;
+  __property int Height;
+  __property TFontStyles Style;
+  __property TConsistentAttributes ConsistentAttributes;
+};
+
+enum TNumberingStyle { nsNone, nsBullet };
+
+class TParaAttributes : public TPersistent
+{
+  public:
+  private:
+  TRichEdit FRichEdit;
+  TAlignment FAlignment;
+  int FFirstIndent, FLeftIndent, FRightIndent;
+  TNumberingStyle FNumbering;
+  void SetAlignment(TAlignment Value);
+  public:
+  TParaAttributes(TRichEdit AOwner);
+  __property TAlignment Alignment;
+  __property int FirstIndent;
+  __property int LeftIndent;
+  __property int RightIndent;
+  __property TNumberingStyle Numbering;
+};
+
+enum TSearchType { stWholeWord, stMatchCase };
+
+typedef Set<TSearchType> TSearchTypes;
+class TRichEdit : public TMemo
+{
+  public:
+  private:
+  TTextAttributes FDefAttributes, FSelAttributes;
+  TParaAttributes FParagraph;
+  bool FPlainText, FHideScrollBars, FWantTabs;
+  TNotifyEvent FOnSelectionChange;
+  void SetDefAttributes(TTextAttributes Value);
+  void SetSelAttributes(TTextAttributes Value);
+  public:
+  virtual TRichEdit(TComponent AOwner);
+  virtual ~TRichEdit();
+  int FindText(const String &SearchStr, int StartPos, int SearchLength, TSearchTypes Options);
+  __property TTextAttributes DefAttributes;
+  __property TTextAttributes SelAttributes;
+  __property TParaAttributes Paragraph;
+  __property bool PlainText;
+  __property bool HideScrollBars;
+  __property bool WantTabs;
+  __property TNotifyEvent OnSelectionChange;
+};
+
+enum TCalDayOfWeek { dowMonday, dowTuesday, dowWednesday, dowThursday, dowFriday, dowSaturday, dowSunday, dowLocaleDefault };
+
+class TMonthCalendar : public TDrawnControl
+{
+  public:
+  private:
+  TDateTime FDate, FMinDate, FMaxDate, FEndDate;
+  TDateTime FShown;
+  TCalDayOfWeek FFirstDayOfWeek;
+  bool FShowToday, FShowTodayCircle, FWeekNumbers, FMultiSelect, FAutoSize;
+  int FMaxSelectRange;
+  void SetDate(TDateTime Value);
+  void SetFirstDayOfWeek(TCalDayOfWeek Value);
+  int RowH();
+  TDateTime FirstShown();
+  protected:
+  virtual void Paint();
+  virtual bool NeedsClicks();
+  virtual bool WantsTouches();
+  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
+  public:
+  virtual TMonthCalendar(TComponent AOwner);
+  __property TDateTime Date;
+  __property TDateTime EndDate;
+  __property TDateTime MinDate;
+  __property TDateTime MaxDate;
+  __property TCalDayOfWeek FirstDayOfWeek;
+  __property bool ShowToday;
+  __property bool ShowTodayCircle;
+  __property bool WeekNumbers;
+  __property bool MultiSelect;
+  __property int MaxSelectRange;
+  __property bool AutoSize;
+};
+
+class THeaderControl;
+enum THeaderSectionStyle { hsText, hsOwnerDraw };
+
+enum TSectionTrackState { tsTrackBegin, tsTrackMove, tsTrackEnd };
+
+class THeaderSection : public TCollectionItem
+{
+  public:
+  private:
+  String FText;
+  int FWidth, FMinWidth, FMaxWidth, FImageIndex;
+  TAlignment FAlignment;
+  bool FAllowClick, FAutoSize;
+  THeaderSectionStyle FStyle;
+  void SetText(const String &Value);
+  void SetWidth(int Value);
+  void SetAlignment(TAlignment Value);
+  int GetLeft();
+  int GetRight();
+  public:
+  virtual THeaderSection(TCollection Collection);
+  __property int Left;
+  __property int Right;
+  __property String Text;
+  __property int Width;
+  __property int MinWidth;
+  __property int MaxWidth;
+  __property TAlignment Alignment;
+  __property bool AllowClick;
+  __property bool AutoSize;
+  __property int ImageIndex;
+  __property THeaderSectionStyle Style;
+};
+
+class THeaderSections : public TCollection
+{
+  public:
+  private:
+  THeaderControl FHeaderControl;
+  THeaderSection GetItem(int Index);
+  protected:
+  virtual void Update(TCollectionItem Item);
+  public:
+  THeaderSections(THeaderControl HeaderControl);
+  THeaderSection Add();
+  __property THeaderSection Items;
+};
+
+typedef void (__closure *)() TSectionNotifyEvent;
+typedef void (__closure *)() TSectionTrackEvent;
+class THeaderControl : public TDrawnControl
+{
+  public:
+  private:
+  THeaderSections FSections;
+  int FResizing;
+  int FDragFrom, FDragWidth;
+  bool FHotTrack, FDragReorder, FFullDrag;
+  TSectionNotifyEvent FOnSectionClick, FOnSectionResize;
+  TSectionTrackEvent FOnSectionTrack;
+  int SectionAt(int X, bool Edge);
+  protected:
+  virtual void Paint();
+  virtual bool WantsTouches();
+  virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual void MouseMove(TShiftState Shift, int X, int Y);
+  virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
+  public:
+  virtual THeaderControl(TComponent AOwner);
+  virtual ~THeaderControl();
+  __property THeaderSections Sections;
+  __property bool HotTrack;
+  __property bool DragReorder;
+  __property bool FullDrag;
+  __property TSectionNotifyEvent OnSectionClick;
+  __property TSectionNotifyEvent OnSectionResize;
+  __property TSectionTrackEvent OnSectionTrack;
 };
 
 class TListView;

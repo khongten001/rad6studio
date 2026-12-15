@@ -242,6 +242,21 @@ type
     miKeyRename: TMenuItem;
     miKeyDelete: TMenuItem;
     tsAndroid: TTabSheet;
+    tsAndroidAppearance: TTabSheet;
+    abGroupTheme: TGroupBox;
+    abGroupAppBar: TGroupBox;
+    lblAppBar: TLabel;
+    lblAppBarTitle: TLabel;
+    lblAppBarSubtitle: TLabel;
+    lblAppBarElevation: TLabel;
+    lblAppBarElevationNote: TLabel;
+    lblAppBarBackNote: TLabel;
+    cbAppBar: TComboBox;
+    clrAppBar: TColorBox;
+    cbAppBarTitle: TComboBox;
+    clrAppBarTitle: TColorBox;
+    edAppBarSubtitle: TEdit;
+    edAppBarElevation: TEdit;
     anGroupBox1: TGroupBox;
     lblAndroidPackage: TLabel;
     lblAndroidLabel: TLabel;
@@ -265,6 +280,8 @@ type
     chkAndroidBundle: TCheckBox;
     lblAndroidTheme: TLabel;
     cbAndroidTheme: TComboBox;
+    lblAndroidControls: TLabel;
+    cbAndroidControls: TComboBox;
     bpBrowseKeystore: TButton;
     aBrowseKeystore: TAction;
     procedure FormsMoveExecute(Sender: TObject);
@@ -288,6 +305,7 @@ type
     procedure KeyDeleteUpdate(Sender: TObject);
     procedure ValueGridDrawCell(Sender: TObject; ACol, ARow: Integer; Rect: TRect; State: TGridDrawState);
     procedure cbPlatformChange(Sender: TObject);
+    procedure cbAppBarChange(Sender: TObject);
     procedure FormListDblClick(Sender: TObject);
     procedure MainFormChange(Sender: TObject);
     procedure PackageClick(Sender: TObject);
@@ -323,8 +341,9 @@ type
     procedure SaveOptions(var DprSource: string);
     { Sheet is one of Project's pages: the default options (Project.IsDefaults, Project | Options without a
       project) have Application, Compiler, Compiler Messages, Linker, Directories/Conditionals and Packages, not
-      the pages that hold only a program's own (Forms, Build Events, Version Info, Android); Application's title, help file
-      and icon, which are the project source's and the .res's, are greyed there }
+      the pages that hold only a program's own (Forms, Build Events, Version Info); Application's title, help file
+      and icon, which are the project source's and the .res's, are greyed there, and so are the Android General page's
+      package name and label: the Android pages are the new Android programs' defaults }
     function PageShown(Sheet: TTabSheet; Project: TSdProject): Boolean;
     { the dialog's caption: Project Options for <program> (with ' - <name> configuration' when the project
       has build configurations of its own), Default Project Options }
@@ -531,11 +550,28 @@ begin
     '*.p12;*.pfx;*.keystore;*.jks|All files (*.*)|*.*', bfOpenAny, '', '', ProjectBase);
 end;
 
+{ a colour box only with its 'This colour:'; the title's colour and the shadow only with an app bar }
+procedure TProjOptionsFrame.cbAppBarChange(Sender: TObject);
+var
+  Bar: Boolean;
+begin
+  Bar := cbAppBar.ItemIndex <> 3;
+  clrAppBar.Enabled := cbAppBar.Enabled and (cbAppBar.ItemIndex = 2);
+  cbAppBarTitle.Enabled := cbAppBar.Enabled and Bar;
+  lblAppBarTitle.Enabled := cbAppBarTitle.Enabled;
+  clrAppBarTitle.Enabled := cbAppBarTitle.Enabled and (cbAppBarTitle.ItemIndex = 1);
+  edAppBarSubtitle.Enabled := cbAppBar.Enabled and Bar;
+  lblAppBarSubtitle.Enabled := edAppBarSubtitle.Enabled;
+  edAppBarElevation.Enabled := cbAppBar.Enabled and Bar;
+  lblAppBarElevation.Enabled := edAppBarElevation.Enabled;
+  lblAppBarElevationNote.Enabled := edAppBarElevation.Enabled;
+end;
+
 { the folder relative names of the project's options start from ('' for the default options) }
 function TProjOptionsFrame.PageShown(Sheet: TTabSheet; Project: TSdProject): Boolean;
 begin
   Result := (Project = nil) or not Project.IsDefaults or
-    ((Sheet <> tsForms) and (Sheet <> tsBuildEvents) and (Sheet <> tsVersionInfo) and (Sheet <> tsAndroid));
+    ((Sheet <> tsForms) and (Sheet <> tsBuildEvents) and (Sheet <> tsVersionInfo));
 end;
 
 function TProjOptionsFrame.ProjectBase: string;
@@ -549,11 +585,22 @@ end;
 procedure TProjOptionsFrame.cbPlatformChange(Sender: TObject);
 var
   Why: string;
-  Windows: Boolean;
+  Windows, Defaults: Boolean;
 begin
   cbTargetWindows.Enabled := cbPlatform.ItemIndex = Ord(spWin32);
   Windows := cbPlatform.ItemIndex <> Ord(spAndroid);
-  UIEnableChildren(tsAndroid, not Windows);
+  { the default options' Android pages are those of the Android programs to come, whatever the default platform }
+  Defaults := (FProject <> nil) and FProject.IsDefaults;
+  UIEnableChildren(tsAndroid, not Windows or Defaults);
+  UIEnableChildren(tsAndroidAppearance, not Windows or Defaults);
+  if not Windows or Defaults then cbAppBarChange(nil);
+  if Defaults then
+  begin
+    edAndroidPackage.Enabled := False;
+    lblAndroidPackage.Enabled := False;
+    edAndroidLabel.Enabled := False;
+    lblAndroidLabel.Enabled := False;
+  end;
   AppFileExt.Enabled := Windows;
   chkThemes.Enabled := Windows;
   cbDpiAwareness.Enabled := Windows and ((FProject = nil) or not FProject.IsLibrary and not FProject.IsPackage);
@@ -1255,8 +1302,16 @@ begin
     UIEnableChildren(tsBuildEvents, HasSource);
     { Android: an Android project's own (the page is greyed for the other platforms: cbPlatformChange) }
     ReadAndroidOptions(P, Android);
-    edAndroidPackage.Text := Android.Package;
-    edAndroidLabel.Text := Android.AppLabel;
+    if P.IsDefaults then
+    begin
+      edAndroidPackage.Text := '';
+      edAndroidLabel.Text := '';
+    end
+    else
+    begin
+      edAndroidPackage.Text := Android.Package;
+      edAndroidLabel.Text := Android.AppLabel;
+    end;
     edAndroidVersionCode.Text := IntToStr(Android.VersionCode);
     edAndroidVersionName.Text := Android.VersionName;
     edAndroidMinSdk.Text := IntToStr(Android.MinSdk);
@@ -1266,6 +1321,16 @@ begin
     edAndroidKeystore.Text := Android.Keystore;
     chkAndroidBundle.Checked := Android.Bundle;
     cbAndroidTheme.ItemIndex := Android.Theme;
+    cbAndroidControls.ItemIndex := Android.Controls;
+    cbAppBar.ItemIndex := Android.AppBar;
+    if Android.AppBar = 2 then clrAppBar.Selected := TColor(Android.AppBarColor) else clrAppBar.Selected := clNavy;
+    cbAppBarTitle.ItemIndex := Ord(Android.AppBarTitleColor <> clDefault);
+    if Android.AppBarTitleColor <> clDefault then clrAppBarTitle.Selected := TColor(Android.AppBarTitleColor)
+    else clrAppBarTitle.Selected := clWhite;
+    edAppBarSubtitle.Text := Android.AppBarSubtitle;
+    if Android.AppBarElevation >= 0 then edAppBarElevation.Text := IntToStr(Android.AppBarElevation)
+    else edAppBarElevation.Text := '';
+    cbAppBarChange(nil);
   finally
     Keys.Free;
     OldClasses.Free;
@@ -1331,8 +1396,8 @@ begin
     Modern program header }
   P.SetOptStr(ThemeSection, 'TargetExt', Trim(AppFileExt.Text));
   P.SetPlatform(TSdPlatform(cbPlatform.ItemIndex));
-  { Android: written only into an Android project's options }
-  if (P.Platform = spAndroid) and not P.IsDefaults then
+  { Android: written into an Android project's options, and into the default options for the Android programs to come }
+  if (P.Platform = spAndroid) or P.IsDefaults then
   begin
     ReadAndroidOptions(P, Android);
     Android.Package := Trim(edAndroidPackage.Text);
@@ -1346,6 +1411,13 @@ begin
     Android.Keystore := Trim(edAndroidKeystore.Text);
     Android.Bundle := chkAndroidBundle.Checked;
     if cbAndroidTheme.ItemIndex >= 0 then Android.Theme := cbAndroidTheme.ItemIndex;
+    if cbAndroidControls.ItemIndex >= 0 then Android.Controls := cbAndroidControls.ItemIndex;
+    if cbAppBar.ItemIndex >= 0 then Android.AppBar := cbAppBar.ItemIndex;
+    Android.AppBarColor := ColorToRGB(clrAppBar.Selected);
+    if cbAppBarTitle.ItemIndex = 1 then Android.AppBarTitleColor := ColorToRGB(clrAppBarTitle.Selected)
+    else Android.AppBarTitleColor := clDefault;
+    Android.AppBarSubtitle := Trim(edAppBarSubtitle.Text);
+    Android.AppBarElevation := StrToIntDef(Trim(edAppBarElevation.Text), -1);
     WriteAndroidOptions(P, Android);
   end;
   P.SetOptInt(ThemeSection, ThemeKey, Ord(chkThemes.Checked));

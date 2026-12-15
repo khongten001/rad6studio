@@ -189,7 +189,8 @@
 2 Build Events=prj_build_events
 2 Version Info=prj_versioninfo
 2 Packages=prj_packages
-2 Android=prj_android
+2 Android General=prj_android
+2 Android Appearance=prj_android_appearance
 2 Path list editor=path_list_editor
 2 Build configurations=build_configurations
 2 Configuration Manager dialog box=build_configs_dialog
@@ -200,7 +201,28 @@
 3 Modern program header=modern_header
 3 Exception reports=exception_reports
 3 Target platform (Win64)=target_platform
-3 Android programs=android_programs
+1 Android programs
+2 Android programs=android_programs
+2 Your first Android program=android_first
+2 Applying form changes=android_form_changes
+2 Android General page=prj_android
+2 Android Appearance page=prj_android_appearance
+2 Forms and controls=android_forms
+2 Material controls=android_material
+2 Writing a Material control of your own=android_material_own
+2 Several forms, drawing and input=android_input
+2 The language=android_language
+2 Android Inspections=ed_android_inspections
+2 The runtime's units=android_units
+2 Sockets=android_sockets
+2 HTTP and HTTPS=android_http
+2 Databases=android_databases
+2 XML=android_xml
+2 The device's features=android_device
+2 Android libraries=android_libraries
+2 Debugging=android_debugging
+2 Logcat window=logcat_view
+2 Releasing a program=android_releasing
 1 Environment Options
 2 Tools|Environment Options=env_options
 2 Preferences=env_preferences
@@ -234,10 +256,12 @@
 2 Thread Status window=thread_status
 2 Modules window=modules_window
 2 Event Log window=event_log
+2 Logcat window=logcat_view
 2 CPU window=cpu_view
 2 FPU window=fpu_window
 2 Memory Leaks window=memory_leaks
 2 Recording allocation stacks=leaks_record_stacks
+2 Crash Reports window=crash_reports_view
 2 Heap Snapshots window=heap_snapshots
 2 Diagnostic Tools window=diagnostic_tools
 2 Debugger options

@@ -21,6 +21,7 @@ uses
   Types, Classes, Graphics, AndroidApi;
 
 type
+  TImageIndex = type Integer;
   TDrawingStyle = (dsFocus, dsSelected, dsNormal, dsTransparent);
   TImageType = (itImage, itMask);
 

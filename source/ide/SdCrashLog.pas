@@ -39,10 +39,7 @@ procedure LogException(E: Exception; const Context, LogFile: string);
   now would be another exception's }
 procedure LogMessage(const Context, Text, LogFile: string);
 
-{ the procedure and the source line of an address of a module (RVA), from its map read by Info:
-  Name a map's name, "Unit.TClass.Method" ('' none), SrcFile as the map names the file and Line
-  (0: none) }
-procedure MapAddress(Info: TTD32Info; RVA: Cardinal; out Name, SrcFile: string; out Line: Integer);
+
 { a frame's symbol as the log writes it: Name, then "  (<file>:<line>)" when Line > 0 }
 function FrameSymbolText(const Name, SrcFile: string; Line: Integer): string;
 { a frame's line of the log without its indent: the module padded to 18, the offset from its base,
@@ -52,7 +49,7 @@ function FrameText(const Module: string; Offset: Cardinal; const Symbol: string)
 implementation
 
 uses
-  SdSysInfo, SdDiag;
+  SdSysInfo, SdDiag, SdCrashReports;
 
 const
   MaxFrames = 60;
@@ -131,25 +128,6 @@ function Own: TOwnProcess;
 begin
   if OwnProcess = nil then OwnProcess := TOwnProcess.Create;
   Result := OwnProcess;
-end;
-
-{ the procedure and the line of an address of the program (RVA), from its detailed map file -
-  read by the debugger's reader (SdDbgTD32) the first time it is needed }
-procedure MapAddress(Info: TTD32Info; RVA: Cardinal; out Name, SrcFile: string; out Line: Integer);
-var
-  I: Integer;
-  L: TTDLine;
-begin
-  Name := '';
-  SrcFile := '';
-  Line := 0;
-  I := Info.ProcByAddr(RVA);
-  if I >= 0 then Name := Info.ProcShortName(I);
-  if Info.AddrToLine(RVA, L) and (L.Src >= 0) and (L.Src < Info.SrcCount) then
-  begin
-    SrcFile := Info.SrcName[L.Src];
-    Line := L.Line;
-  end;
 end;
 
 function FrameSymbolText(const Name, SrcFile: string; Line: Integer): string;

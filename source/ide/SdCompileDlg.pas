@@ -187,6 +187,8 @@ begin
     ModalResult := mrCancel;
     Exit;
   end;
+  { done: no line is being compiled any more (Current line 0, as Delphi 7's dialog shows it), the total of all of them }
+  FCurLine := 0;
   FCurTotal := FCompiler.TotalLines;
   ShowProgress;
   lblAction.Caption := 'Done:';

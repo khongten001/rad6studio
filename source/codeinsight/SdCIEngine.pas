@@ -1330,7 +1330,9 @@ begin
   begin
     if (D.Ancestors <> nil) and (D.Ancestors.Count > 0) then
       AncName := D.Ancestors[0]
-    else if IsRootType(D) then
+    { a Java class or interface that names no ancestor is a root of Java's (Android's JObject, under which TObject
+      lies): nothing of Delphi's above it }
+    else if IsRootType(D) or D.IsJava then
       AncName := ''
     else if D.Kind = tyClass then
       AncName := 'TObject'
@@ -1344,6 +1346,10 @@ begin
       if Result = D then Result := nil;
       if (Result <> nil) and not (Result.Kind in [tyClass, tyInterface, tyObject, tyRecord]) then
         Result := nil;
+      { no cycle: an ancestor that descends from D itself - the implicit TObject of a root under it (Android's
+        JObject, TObject = class(JObject)), or classes that name each other while being typed - leaves D a root.
+        D counts as a root meanwhile (its cache is nil while this runs), so the walk ends. }
+      if (Result <> nil) and InheritsFrom(Result, D) then Result := nil;
     end;
   end;
   D.AncCache := Result;

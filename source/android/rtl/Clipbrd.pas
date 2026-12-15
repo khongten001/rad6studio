@@ -39,20 +39,6 @@ function Clipboard: TClipboard;
 implementation
 
 type
-  {$JAVA 'android/content/ClipData$Item'}
-  JClipDataItem = class(JObject)
-  public
-    function coerceToText(Ctx: JContext): JCharSequence;
-  end;
-
-  {$JAVA 'android/content/ClipData'}
-  JClipData = class(JObject)
-  public
-    class function newPlainText(LabelText, Text: JCharSequence): JClipData;
-    function getItemCount: Integer;
-    function getItemAt(Index: Integer): JClipDataItem;
-  end;
-
   {$JAVA 'android/content/ClipboardManager'}
   JClipboardManager = class(JObject)
   public
