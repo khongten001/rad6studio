@@ -63,6 +63,20 @@ const
   LOCALE_SNAME = $5C;
   RuntimeModules: array[0..5] of string = ('rtl60.bpl', 'vcl60.bpl', 'vclx60.bpl', 'designide60.bpl',
     'coreide60.bpl', 'borlndmm.dll');
+  { the IDE the report is of, and the IDE installation RAD Studio's - or D6 Studio's - patch modernizes }
+{$IFDEF RAD6}
+  ProductTitle = 'RAD Studio';
+  ProductExe = 'RAD6Studio.exe';
+  ProductDir = 'RAD6Studio';
+  HostTitle = 'C++Builder 6';
+  HostExe = 'bcb.exe';
+{$ELSE}
+  ProductTitle = 'D6 Studio';
+  ProductExe = 'D6Studio.exe';
+  ProductDir = 'D6Studio';
+  HostTitle = 'Delphi 6';
+  HostExe = 'delphi32.exe';
+{$ENDIF}
 
 type
   { a frame of an entry's stack (SdCrashReports): as logged, or resolved by this report from the map }
@@ -315,8 +329,8 @@ begin
   inherited Create;
   FOptions := Options;
   FLogDir := ExtractFilePath(ExpandFileName(Options.LogFile));
-  FStudioExe := FLogDir + 'D6Studio.exe';
-  if not FileExists(FStudioExe) then FStudioExe := ExtractFilePath(ParamStr(0)) + 'D6Studio.exe';
+  FStudioExe := FLogDir + ProductExe;
+  if not FileExists(FStudioExe) then FStudioExe := ExtractFilePath(ParamStr(0)) + ProductExe;
   if not FileExists(FStudioExe) then FStudioExe := '';
   if FStudioExe <> '' then FStudioVersion := FileVersionOf(FStudioExe);
   FOut := TStringList.Create;
@@ -475,7 +489,7 @@ var
   G: TBugGroup;
   Key, StudioName: string;
 begin
-  if FStudioExe <> '' then StudioName := ExtractFileName(FStudioExe) else StudioName := 'D6Studio.exe';
+  if FStudioExe <> '' then StudioName := ExtractFileName(FStudioExe) else StudioName := ProductExe;
   Keys := TStringList.Create;
   try
     Keys.Sorted := True;
@@ -694,12 +708,12 @@ procedure TBugReport.WriteSystem;
 var
   L: TStringList;
   I, N: Integer;
-  Dir, F, S: string;
+  Dir, F, S, Rel, Unins: string;
   CP: Cardinal;
 begin
   Heading('System');
-  if FStudioExe <> '' then Field('D6 Studio', FileFacts(FStudioExe))
-  else Field('D6 Studio', '(D6Studio.exe not found beside the log)');
+  if FStudioExe <> '' then Field(ProductTitle, FileFacts(FStudioExe))
+  else Field(ProductTitle, '(' + ProductExe + ' not found beside the log)');
   Field('Windows', WindowsDescription);
   CP := SystemEncoding.CodePage;
   S := Format('%d for programs', [CP]);
@@ -714,10 +728,18 @@ begin
   finally
     L.Free;
   end;
-  Field('Delphi 6', DelphiRoot);
-  Field('delphi32.exe', FileFacts(FindOnPath(DelphiBin, 'delphi32.exe')));
-  { the modernized RTL/VCL: D6 Studio's Setup and patch.ps1 list the files they patched }
-  F := DelphiRoot + 'D6Studio\patch.txt';
+  Field(HostTitle, DelphiRoot);
+  Field(HostExe, FileFacts(FindOnPath(DelphiBin, HostExe)));
+  { the modernized RTL/VCL: Setup and the patch list the files they patched - D6 Studio's patch.txt, RAD Studio's
+    applier's installed-manifest.txt of its backup }
+{$IFDEF RAD6}
+  Rel := ProductDir + '\backup\installed-manifest.txt';
+  Unins := DelphiRoot + 'unins000.exe';
+{$ELSE}
+  Rel := ProductDir + '\patch.txt';
+  Unins := DelphiRoot + ProductDir + '\unins000.exe';
+{$ENDIF}
+  F := DelphiRoot + Rel;
   if FileExists(F) then
   begin
     L := TStringList.Create;
@@ -729,12 +751,17 @@ begin
     finally
       L.Free;
     end;
-    S := Format('applied: %d files (D6Studio\patch.txt, %s)', [N, TimeText(FileTime(F))]);
-    if FileExists(DelphiRoot + 'D6Studio\unins000.exe') then S := S + ', installed by Setup';
+    S := Format('applied: %d files (%s, %s)', [N, Rel, TimeText(FileTime(F))]);
+    if FileExists(Unins) then S := S + ', installed by Setup';
   end
   else
-    S := 'not applied (no D6Studio\patch.txt)';
+    S := 'not applied (no ' + Rel + ')';
+{$IFDEF RAD6}
+  if not FileExists(DelphiRoot + 'Lib\Obj\Utf8Mode.dcu') then S := S + ', Lib\Obj without Utf8Mode.dcu';
+{$ELSE}
   if not FileExists(DelphiRoot + 'Lib\Utf8Mode.dcu') then S := S + ', Lib without Utf8Mode.dcu';
+{$ENDIF}
+
   Field('RTL/VCL patch', S);
   { the run-time packages and the memory manager D6Studio.exe loads: beside it first, then the PATH }
   if FStudioExe <> '' then Dir := ExtractFilePath(FStudioExe) else Dir := '';
@@ -744,7 +771,7 @@ begin
     S := FileFacts(F);
     if (F <> '') and (Dir <> '') and SameText(ExtractFilePath(F), Dir) and
       not SameText(Dir, DelphiBin) then
-      S := S + ' - beside D6Studio.exe: loaded before Delphi 6''s';
+      S := S + ' - beside ' + ProductExe + ': loaded before ' + HostTitle + '''s';
     Field(RuntimeModules[I], S);
   end;
 end;
@@ -760,7 +787,7 @@ begin
   L := TStringList.Create;
   try
     if not SettingsPackages(L) then
-      Add('  Design packages: Borland''s standard ones (Delphi 6 lists none)')
+      Add('  Design packages: Borland''s standard ones (' + HostTitle + ' lists none)')
     else
     begin
       Add('  Design packages:');
@@ -874,7 +901,7 @@ begin
   begin
     Heading('Errors');
     if FileExists(FOptions.LogFile) then Add('  The log holds no error.')
-    else Add('  There is no log: D6 Studio has logged no error.');
+    else Add('  There is no log: ' + ProductTitle + ' has logged no error.');
     Exit;
   end;
   Heading(Format('Errors: %d, %d different (the newest first)', [FEntries.Count, FGroups.Count]));
@@ -933,8 +960,8 @@ begin
     for K := 0 to Length(E.Frames) - 1 do Module(E.Frames[K].Module);
   end;
   Resolve;
-  Add('D6 Studio - bug report');
-  Add('======================');
+  Add(ProductTitle + ' - bug report');
+  Add(StringOfChar('=', Length(ProductTitle + ' - bug report')));
   Add('');
   Field('Made', FormatDateTime(CrashTimeFormat, Now));
   Field('Log', ExpandFileName(FOptions.LogFile));

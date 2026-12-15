@@ -492,6 +492,15 @@ Build the command-line build:
 This writes `work\cb6build\cb6build.exe` - it links the rebuilt packages and the units no package
 holds, as the IDE does.
 
+Build *Help | Create Bug Report*'s tool (`bugreport.exe`, which Setup installs into C++Builder 6's `Bin`):
+
+```powershell
+.\tools\port\Build-BugReport.ps1 -IdeDir work\p2\ide -CompiledDir work\p1\build -ExtraDir work\p1\extra
+```
+
+It links the same packages the IDE's build used, into `work\bugreport\bugreport.exe` (or `-OutDir`), which
+`Make-InstallerBCB6.ps1` copies into the payload (`-BugReportExe` names another file).
+
 Build the C++Builder 6 patch payload and the setup:
 
 ```powershell

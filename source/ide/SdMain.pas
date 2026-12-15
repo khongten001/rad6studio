@@ -7052,7 +7052,7 @@ end;
 
 procedure TAppBuilder.ReportMissingFile(const FileName: string);
 begin
-  MessageBox(Handle, PChar(Format('%s is missing: install D6 Studio again.', [FileName])), AppTitle,
+  MessageBox(Handle, PChar(Format('%s is missing: install %s again.', [FileName, AppTitle])), AppTitle,
     MB_OK or MB_ICONERROR);
 end;
 

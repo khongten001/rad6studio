@@ -64,10 +64,16 @@ type
   TSetProcessDEPPolicy = function(Flags: DWORD): BOOL; stdcall;
   TGetSystemDEPPolicy = function: Integer; stdcall;
 
+{ the Data Execution Prevention text of the system's policy: "opt-in: off for RAD Studio" ... }
 function DepPolicyText: string;
 const
+{$IFDEF RAD6}
+  Names: array[0..3] of string = ('always off', 'always on: on for RAD Studio too', 'opt-in: off for RAD Studio',
+    'opt-out: RAD Studio turns it off for itself');
+{$ELSE}
   Names: array[0..3] of string = ('always off', 'always on: on for D6 Studio too', 'opt-in: off for D6 Studio',
     'opt-out: D6 Studio turns it off for itself');
+{$ENDIF}
 var
   GetPolicy: TGetSystemDEPPolicy;
   P: Integer;

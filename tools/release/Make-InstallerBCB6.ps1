@@ -9,7 +9,7 @@
 
   The IDE comes from a build made by tools\port\Build-IdeBCB6.ps1.
 
-  Usage:  .\Make-InstallerBCB6.ps1 [-IdeDir <folder>] [-Cb6BuildExe <file>] [-Compile] [-Iscc <ISCC.exe>]
+  Usage:  .\Make-InstallerBCB6.ps1 [-IdeDir <folder>] [-Cb6BuildExe <file>] [-BugReportExe <file>] [-MaterialDir <folder>] [-Compile] [-Iscc <ISCC.exe>]
 
   Without -Compile the payload is assembled only. The command-line build is
   built by tools\port\Build-CB6Build.ps1; without -Cb6BuildExe it is taken from
@@ -18,6 +18,7 @@
 param(
   [string]$IdeDir = '',
   [string]$Cb6BuildExe = '',
+  [string]$BugReportExe = '',
   [string]$MaterialDir = '',
   [switch]$Compile,
   [string]$Iscc = ''
@@ -27,6 +28,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $IdeDir) { $IdeDir = Join-Path $repo 'work\p2\ide' }
 if (-not $Cb6BuildExe) { $Cb6BuildExe = Join-Path $repo 'work\cb6build\cb6build.exe' }
+if (-not $BugReportExe) { $BugReportExe = Join-Path $repo 'work\bugreport\bugreport.exe' }
 if (-not $MaterialDir) { $MaterialDir = Join-Path $repo 'work\material' }
 $installer = Join-Path $repo 'installer'
 $payload = Join-Path $installer 'payload-bcb6'
@@ -61,9 +63,11 @@ $mapPath = Join-Path $IdeDir 'RAD6Studio.map'
 if (-not (Test-Path -LiteralPath $mapPath)) { $mapPath = Join-Path $IdeDir 'D6Studio.map' }
 if (Test-Path -LiteralPath $mapPath) { CopyTo $mapPath $bin 'RAD6Studio.map' }
 
-# the command-line build, beside the IDE (it links the patched packages too)
+# the command-line build, beside the IDE (it links the patched packages too), and Help | Create Bug Report's tool
 $cb6 = Need $Cb6BuildExe 'cb6build.exe'
 CopyTo $cb6.FullName $bin 'cb6build.exe'
+$bug = Need $BugReportExe 'bugreport.exe'
+CopyTo $bug.FullName $bin 'bugreport.exe'
 
 # Scintilla and its license
 CopyTo (Join-Path $repo 'scintilla\Scintilla.dll') $bin
