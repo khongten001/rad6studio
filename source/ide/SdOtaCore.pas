@@ -59,12 +59,18 @@ type
     { a shortcut an enabled command of the main window's menus or actions has: Delphi's menus take such
       a key before an expert's binding of it in the code editor }
     function MenuShortCut(SC: TShortCut): Boolean; virtual; abstract;
-    { the file pages }
+    { the file pages: those with a tab in the order of the tabs, then those without one }
     function PageCount: Integer; virtual; abstract;
     function Pages(Index: Integer): TEditorPage; virtual; abstract;
     function ActivePage: TEditorPage; virtual; abstract;
     function FindPage(const FileName: string): TEditorPage; virtual; abstract;
+    { a file's page with its tab (one without a tab gets it), shown when Activate }
     function OpenFile(const FileName: string; Activate: Boolean): TEditorPage; virtual; abstract;
+    { a file's page without a tab, as Delphi 6 opens a module without a view (IOTAModuleInfo.OpenModule, the
+      source editor of a closed module): an open page as it is; it gets its tab when it is opened or shown }
+    function OpenFileBehind(const FileName: string): TEditorPage; virtual; abstract;
+    { False: the page has no tab (OpenFileBehind) - no edit view, as Delphi 6's module without a view }
+    function PageHasTab(Page: TEditorPage): Boolean; virtual; abstract;
     { IOTAActionServices.OpenFile (Delphi's default open procedure): a project, a package or a
       project group in a group of its own (the open group closed first; File | Open alone opens a
       package beside the group), a type library in its view, any other file as a page; True: it is

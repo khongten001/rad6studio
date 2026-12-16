@@ -1515,8 +1515,9 @@ type
     FProjView: TProjectManagerView;
     FInspector: TObjectInspector;
     FDesignWindows: TDesignWindows; // the floating design-time windows of the packages
-    FPages: TList; // the files' pages (TEditorPage), in the order of their tabs
+    FPages: TList; // the files' pages (TEditorPage): those with a tab in the order of their tabs, then FBehind's
     FDocs: TList; // every page of the file area in its tabs' order: the files' and the resources' (TSdResPage)
+    FBehind: TList; // the files' pages without a tab (OpenFileBehind), in the order they were opened
     FDesignWinHost: ISdDesignHost;
     FProject: TSdProject; // the active project: one of FGroup's (the group owns it)
     FMatchEdit: TSciEdit; // Find / Replace in Files: the search's own text, shown in no window
@@ -1956,6 +1957,10 @@ type
       (TSdResPage); FDocs holds both in the order of their tabs, a "page" below is either }
     function GetPage(Index: Integer): TEditorPage;
     function GetDoc(Index: Integer): TWinControl;
+    { every open page: FDocs' (the tabs), then FBehind's - what is saved, asked about and closed }
+    function AllDocCount: Integer;
+    function AllDoc(Index: Integer): TWinControl;
+    function DocOpen(Doc: TWinControl): Boolean; // one of AllDoc's
     function GetSampler: TSdSamplerBase;
     function ActiveDoc: TWinControl; // the page shown, of either kind
     { Doc's tab to place ToIndex (a dragged tab's place, the desktop's order); FDocs and FPages follow }
@@ -2011,10 +2016,18 @@ type
     function ActivePreview: TSdRichView; // the active page's Preview tab while it is shown (nil: none)
     function FileOfGroup(const FileName: string): Boolean;
     function OpenFile(const FileName: string; Activate: Boolean): TEditorPage;
+    { FileName's page without a tab, as Delphi 6 opens a module without a view (IOTAModuleInfo.OpenModule, a
+      source editor an expert writes to, a project source changed): read, hidden, a module for the experts, not
+      in the tab row, the desktop or the recent files; an open page as it is. It gets its tab when it is opened
+      or shown (GiveTab). nil: not opened }
+    function OpenFileBehind(const FileName: string): TEditorPage;
+    function OpenPage(const FileName: string; Activate, Tab: Boolean): TEditorPage;
+    procedure GiveTab(Page: TEditorPage);
+    procedure AddRecentFile(const FileName: string);
     { a Markdown file opened and activated on its Preview tab, at the heading Anchor ('' its top); nil:
       it could not be opened or shown so }
     function OpenPreview(const FileName: string; const Anchor: WideString): TEditorPage;
-    procedure AdoptPage(Page: TEditorPage; const FileName: string; Activate: Boolean);
+    procedure AdoptPage(Page: TEditorPage; const FileName: string; Activate: Boolean; Tab: Boolean = True);
     procedure SwapPage(Page, Old: TWinControl);
     function FollowingPage(Page, Skip: TWinControl): TWinControl;
     function FollowingPageOf(Page: TWinControl; Going: TList; Skip: TWinControl): TWinControl;
@@ -2605,6 +2618,8 @@ type
     function ActivePage: TEditorPage; override;
     function FindPage(const FileName: string): TEditorPage; override;
     function OpenFile(const FileName: string; Activate: Boolean): TEditorPage; override;
+    function OpenFileBehind(const FileName: string): TEditorPage; override;
+    function PageHasTab(Page: TEditorPage): Boolean; override;
     function OpenAny(const FileName: string): Boolean; override;
     procedure ShowPage(Page: TEditorPage); override;
     procedure ShowFileLine(const FileName: string; Line, Col: Integer); override;
@@ -2806,6 +2821,16 @@ end;
 function TOtaMainHost.OpenFile(const FileName: string; Activate: Boolean): TEditorPage;
 begin
   Result := FMain.OpenFile(FileName, Activate);
+end;
+
+function TOtaMainHost.OpenFileBehind(const FileName: string): TEditorPage;
+begin
+  Result := FMain.OpenFileBehind(FileName);
+end;
+
+function TOtaMainHost.PageHasTab(Page: TEditorPage): Boolean;
+begin
+  Result := FMain.FBehind.IndexOf(Page) < 0;
 end;
 
 { a project, package or group in a group of its own: Delphi's default open procedure leaves the
@@ -4341,6 +4366,7 @@ begin
   ContextHelpHandler := ContextHelp;
   FPages := TList.Create;
   FDocs := TList.Create;
+  FBehind := TList.Create;
   FLockedPages := TList.Create;
   FFormZooms := TStringList.Create;
   FHistory := TSdNavHistory.Create;
@@ -7205,6 +7231,10 @@ begin
     for I := FDocs.Count - 1 downto 0 do
       TObject(FDocs[I]).Free;
   FreeAndNil(FDocs);
+  if FBehind <> nil then
+    for I := FBehind.Count - 1 downto 0 do
+      TObject(FBehind[I]).Free;
+  FreeAndNil(FBehind);
   FreeAndNil(FPages);
   FLockedPages.Free;
   FreeAndNil(FFormZooms);
@@ -7403,6 +7433,7 @@ var
   Page: TEditorPage;
   D: TFormDesigner;
   C: TComponent;
+  OtaProj: IOTAProject;
   L: TList;
   Names, Warn: TStringList;
   I: Integer;
@@ -7887,6 +7918,16 @@ begin
     if FindNamed(Arg) is TCustomAction then
       RunEnabled(TCustomAction(FindNamed(Arg)));
   end
+  else if Verb = 'openmodule' then // openmodule <file>: an expert's IOTAModuleInfo.OpenModule of a project unit
+  begin
+    if (FProject <> nil) and Supports(OtaModules.ModuleIntf(FProject.FileName), IOTAProject, OtaProj) then
+      for I := 0 to OtaProj.GetModuleCount - 1 do
+        if SameText(OtaProj.GetModule(I).GetFileName, ExpandFileName(Arg)) then
+        begin
+          OtaProj.GetModule(I).OpenModule;
+          Break;
+        end;
+  end
   else if Verb = 'newapp' then // newapp <file.dpr>: File | New | Application without
     NewApplication(Arg) // its Save dialog
   else if Verb = 'newandroidapp' then // newandroidapp <file.dpr>: New Items' Android
@@ -8362,6 +8403,10 @@ begin
     for I := 0 to FDocs.Count - 1 do
       S := S + FPageTabs.DebugTitle(I) + ';';
     L.Add('pages=' + S);
+    S := '';
+    for I := 0 to FBehind.Count - 1 do
+      S := S + ExtractFileName(TEditorPage(FBehind[I]).FileName) + ';';
+    L.Add('behind=' + S);
     L.Add('filetabs=' + FPageTabs.DebugTabs);
     L.Add('history=' + FHistory.DebugText);
     P := ActivePage;
@@ -9174,12 +9219,12 @@ begin
   { a form's text (View as Text) is saved with its unit, under the unit's names }
   FileSaveAsCommand.Enabled := (P <> nil) and (P.FormOwner = nil);
   { Save All and Close All also act on the projects (their options, the group, the packages beside
-    it): a package opens without a page, a project's pages may all be closed }
-  FileSaveAllCommand.Enabled := (FDocs.Count > 0) or (FGroup.AllCount > 0);
+    it): a package opens without a page, a project's pages may all be closed; and on the pages without a tab }
+  FileSaveAllCommand.Enabled := (AllDocCount > 0) or (FGroup.AllCount > 0);
   FileCloseCommand.Enabled := ActiveDoc <> nil;
   { a compile whose messages are pumped still uses the project: nothing replaces it meanwhile
     (CloseGroup refuses it as well) }
-  FileCloseAllCommand.Enabled := ((FDocs.Count > 0) or (FGroup.AllCount > 0)) and not FCompiler.Running;
+  FileCloseAllCommand.Enabled := ((AllDocCount > 0) or (FGroup.AllCount > 0)) and not FCompiler.Running;
   FileOpenProjectCommand.Enabled := not FCompiler.Running;
   FileNewVclFormCommand.Enabled := HasProj;
   FileNewVclDataModuleCommand.Enabled := HasProj;
@@ -13082,6 +13127,24 @@ begin
   Result := FDocs.Count;
 end;
 
+function TAppBuilder.AllDocCount: Integer;
+begin
+  Result := FDocs.Count + FBehind.Count;
+end;
+
+function TAppBuilder.AllDoc(Index: Integer): TWinControl;
+begin
+  if Index < FDocs.Count then
+    Result := TWinControl(FDocs[Index])
+  else
+    Result := TWinControl(FBehind[Index - FDocs.Count]);
+end;
+
+function TAppBuilder.DocOpen(Doc: TWinControl): Boolean;
+begin
+  Result := (FDocs.IndexOf(Doc) >= 0) or (FBehind.IndexOf(Doc) >= 0);
+end;
+
 { The file tabs (FPageTabs, Windows' tab control with close boxes): tab I is FDocs[I]; the pages
   lie on the centre below their row (FTabRow). }
 function TAppBuilder.ActiveDoc: TWinControl;
@@ -13126,11 +13189,16 @@ begin
   Page.BoundsRect := CenterPanel.ClientRect;
 end;
 
-{ ... it is one of the file area's, its tab the last }
+{ ... it is one of the file area's, its tab the last: a file's page after the others with a tab in FPages, before
+  those without one - a page without a tab (FBehind) gets its tab so }
 procedure TAppBuilder.AddDoc(Doc: TWinControl);
 begin
   if Doc is TEditorPage then
-    FPages.Add(Doc);
+  begin
+    FBehind.Remove(Doc);
+    FPages.Remove(Doc);
+    FPages.Insert(FPages.Count - FBehind.Count, Doc);
+  end;
   FDocs.Add(Doc);
   UpdatePageTab(Doc);
 end;
@@ -13623,51 +13691,83 @@ begin
   FLockedPages.Add(P);
 end;
 
+{ a file's page with its tab: the open one (one without a tab gets it), else read into a new one; shown when
+  Activate }
 function TAppBuilder.OpenFile(const FileName: string; Activate: Boolean): TEditorPage;
+begin
+  Result := OpenPage(FileName, Activate, True);
+  if Result = nil then
+    Exit;
+  GiveTab(Result);
+  if Activate then
+    ActivatePage(Result);
+end;
+
+function TAppBuilder.OpenFileBehind(const FileName: string): TEditorPage;
+begin
+  Result := OpenPage(FileName, False, False);
+end;
+
+{ the open page of FileName, else a new one with its text, which joins the file area with its tab (Tab; shown when
+  Activate) or without one (FBehind); nil: not found, refused by an expert or unreadable (said) }
+function TAppBuilder.OpenPage(const FileName: string; Activate, Tab: Boolean): TEditorPage;
 var
   Full: string;
 begin
   Full := ExpandPathU(FileName);
   Result := FindPage(Full);
-  if Result = nil then
+  if Result <> nil then
+    Exit;
+  if not FileExistsU(Full) then
   begin
-    if not FileExistsU(Full) then
-    begin
-      MessageBox(Handle, PChar('File not found: ' + Full), AppTitle, MB_OK or MB_ICONERROR);
-      Exit;
-    end;
-    { an expert may refuse it (IOTAIDENotifier.FileNotification) }
-    if not OtaFileNotification(ofnFileOpening, Full) then
-      Exit;
-    Result := TEditorPage.Create(Self);
-    AddPageTab(Result);
-    try
-      Result.LoadFromFile(Full);
-    except
-      on E: Exception do
-      begin
-        ReportCaughtError('file ' + ExtractFileName(Full) + ' opened', E);
-        FreePage(Result);
-        Result := nil;
-        FUnreadable := Full;
-        MessageBox(Handle, PChar('Cannot open ' + Full + #13#10 + E.Message), AppTitle, MB_OK or MB_ICONERROR);
-        Exit;
-      end;
-    end;
-    RefreshBreakMarkers(Result);
-    { Reopen's files: the ones no project of the group has }
-    if not IsProjectFile(Full) and not FileOfGroup(Full) then
-    begin
-      AddRecent('RecentFiles', Full);
-      if FReopenBatch then
-        FReopenStale := True
-      else
-        UpdateReopenMenu;
-    end;
-    AdoptPage(Result, Full, Activate);
+    MessageBox(Handle, PChar('File not found: ' + Full), AppTitle, MB_OK or MB_ICONERROR);
+    Exit;
   end;
-  if Activate then
-    ActivatePage(Result);
+  { an expert may refuse it (IOTAIDENotifier.FileNotification) }
+  if not OtaFileNotification(ofnFileOpening, Full) then
+    Exit;
+  Result := TEditorPage.Create(Self);
+  AddPageTab(Result);
+  try
+    Result.LoadFromFile(Full);
+  except
+    on E: Exception do
+    begin
+      ReportCaughtError('file ' + ExtractFileName(Full) + ' opened', E);
+      FreePage(Result);
+      Result := nil;
+      FUnreadable := Full;
+      MessageBox(Handle, PChar('Cannot open ' + Full + #13#10 + E.Message), AppTitle, MB_OK or MB_ICONERROR);
+      Exit;
+    end;
+  end;
+  RefreshBreakMarkers(Result);
+  if Tab then
+    AddRecentFile(Full);
+  AdoptPage(Result, Full, Activate, Tab);
+end;
+
+{ a page without a tab (OpenFileBehind) gets one, the last, as a file opened now: it is opened or shown; its module
+  has a view from now on (the experts' editor notifiers are told) }
+procedure TAppBuilder.GiveTab(Page: TEditorPage);
+begin
+  if FBehind.IndexOf(Page) < 0 then
+    Exit;
+  AddDoc(Page);
+  AddRecentFile(Page.FileName);
+  OtaModules.PageOpened(Page);
+end;
+
+{ Reopen's files: a file opened with its tab that no project of the group has }
+procedure TAppBuilder.AddRecentFile(const FileName: string);
+begin
+  if IsProjectFile(FileName) or FileOfGroup(FileName) then
+    Exit;
+  AddRecent('RecentFiles', FileName);
+  if FReopenBatch then
+    FReopenStale := True
+  else
+    UpdateReopenMenu;
 end;
 
 function TAppBuilder.OpenPreview(const FileName: string; const Anchor: WideString): TEditorPage;
@@ -13684,22 +13784,29 @@ begin
 end;
 
 { a page whose text has been read (a file's, a file of an expert's file system) joins the file
-  area: its tab, locked while a debug session lasts (Mark buffers read-only on run), hidden unless
-  it is shown now; the To-Do List takes its text from its editor from now on, and scans the file again once
+  area: its tab (Tab, else none: FBehind), locked while a debug session lasts (Mark buffers read-only on run), hidden
+  unless it is shown now; the To-Do List takes its text from its editor from now on, and scans the file again once
   it is closed even when no collection came while it was open (its encoding may be chosen anew meanwhile -
   Reopen with Encoding, remembered for the file -, its stamp then not: ForgetFile); the experts are told
   (ofnFileOpened, the view notifiers of its module) }
-procedure TAppBuilder.AdoptPage(Page: TEditorPage; const FileName: string; Activate: Boolean);
+procedure TAppBuilder.AdoptPage(Page: TEditorPage; const FileName: string; Activate: Boolean; Tab: Boolean);
 begin
   FTodo.ForgetFile(FileName);
   Page.DesignZoomText := FormZoomValue(FileName); // the zoom the form had when it closed
-  AddDoc(Page);
+  if Tab then
+    AddDoc(Page)
+  else
+  begin
+    FPages.Add(Page);
+    FBehind.Add(Page);
+  end;
   if FRunLocked then
     LockForRun(Page);
   if not Activate then
     Page.Visible := False;
   OtaFileNotification(ofnFileOpened, FileName);
-  OtaModules.PageOpened(Page);
+  if Tab then
+    OtaModules.PageOpened(Page); // without a tab its view comes with the tab (GiveTab)
   FRun.ApplyProfileHeat(Page);
   FTests.ApplyMarks(Page);
   FEnc.ApplyMarks(Page);
@@ -13782,14 +13889,16 @@ begin
     end;
 end;
 
-{ a page comes up with its tab. A resource is no place of the browse history, and the Object
-  Inspector and the Object TreeView have nothing of it }
+{ a page comes up with its tab (one without a tab gets it: an expert shows it). A resource is no place of the
+  browse history, and the Object Inspector and the Object TreeView have nothing of it }
 procedure TAppBuilder.ActivatePage(Page: TWinControl);
 var
   Idx: Integer;
   P: TEditorPage;
   Came: Boolean;
 begin
+  if Page is TEditorPage then
+    GiveTab(TEditorPage(Page));
   Idx := FDocs.IndexOf(Page);
   if Idx < 0 then
     Exit;
@@ -13839,9 +13948,9 @@ begin
     FFileExp.ActiveFileChanged;
 end;
 
-{ the chosen tab's page shown when it is hidden (AppIdle). A file opened in the background (OpenFile
-  without Activate: an expert's IOTAModuleInfo.OpenModule, a project source changed with no tab open)
-  while no page is shown has the tab row's choice - its tab is the first - but stays hidden, so the
+{ the chosen tab's page shown when it is hidden (AppIdle). A file opened in the background with its tab
+  (OpenFile without Activate: Peek Definition's page, a page opened to be shown after it is set up) while
+  no page is shown has the tab row's choice - its tab is the first - but stays hidden, so the
   chosen tab showed the centre's ground. Callers that show a page themselves (OpenFileView: a form in
   its designer) have done so before the IDE is idle. }
 procedure TAppBuilder.ShowChosenPage;
@@ -14120,9 +14229,9 @@ var
   I: Integer;
 begin
   Result := True;
-  for I := 0 to FDocs.Count - 1 do
-    if DocModified(TWinControl(FDocs[I])) then
-      if not SaveDoc(TWinControl(FDocs[I])) then
+  for I := 0 to AllDocCount - 1 do
+    if DocModified(AllDoc(I)) then
+      if not SaveDoc(AllDoc(I)) then
         Result := False;
 end;
 
@@ -14192,6 +14301,12 @@ var
   Follower, Active: TWinControl;
   Shown: Boolean;
 begin
+  { a page without a tab is never shown: the tabs and the page shown stay as they are }
+  if FBehind.IndexOf(Page) >= 0 then
+  begin
+    FreePage(Page);
+    Exit;
+  end;
   Follower := FollowingPage(Page, nil);
   Shown := Page.Visible;
   Active := ActiveDoc;
@@ -14240,12 +14355,13 @@ begin
     LeavePage(Doc, not(FClosing or FClosingAll));
 end;
 
-{ every page closes, the last first; False: one did not (Prompt: its changes were not let go) }
+{ every page closes, the last first - those without a tab before them; False: one did not (Prompt: its changes
+  were not let go) }
 function TAppBuilder.CloseAllDocs(Prompt: Boolean): Boolean;
 begin
   Result := True;
-  while FDocs.Count > 0 do
-    if not CloseDoc(TWinControl(FDocs[FDocs.Count - 1]), Prompt) then
+  while AllDocCount > 0 do
+    if not CloseDoc(AllDoc(AllDocCount - 1), Prompt) then
     begin
       Result := False;
       Exit;
@@ -14367,6 +14483,7 @@ begin
     if OtaHost <> nil then
       OtaModules.PageClosing(P);
     FPages.Remove(P);
+    FBehind.Remove(P);
     FLockedPages.Remove(P);
   end;
   Idx := FDocs.IndexOf(Page);
@@ -14525,8 +14642,8 @@ end;
 
 { Changes the text of a project source as one undo step of its page, not saved - as Delphi 6
   keeps the project source of an added or removed unit until the project is saved (a project
-  source not open is opened in the background). Only when no page can be opened (an expert
-  refused it) is the file written, in its encoding. }
+  source not open is opened without a tab, as Delphi 6 changes it without showing it). Only when no
+  page can be opened (an expert refused it) is the file written, in its encoding. }
 procedure TAppBuilder.SetSourceOf(const FileName, Source: string);
 var
   P: TEditorPage;
@@ -14538,7 +14655,7 @@ var
 begin
   P := FindPage(FileName);
   if (P = nil) and FileExistsU(FileName) then
-    P := OpenFile(FileName, False);
+    P := OpenFileBehind(FileName);
   if P <> nil then
     P.SetSourceUndoable(Source)
 {$IFDEF RAD6}
@@ -14696,8 +14813,8 @@ begin
     end;
   StopDebugNow;
   SaveDesktop;
-  for I := 0 to FDocs.Count - 1 do
-    if not ConfirmSave(TWinControl(FDocs[I])) then
+  for I := 0 to AllDocCount - 1 do
+    if not ConfirmSave(AllDoc(I)) then
     begin
       Result := False;
       Exit;
@@ -15124,7 +15241,7 @@ begin
 end;
 
 { the pages that go with a project that leaves the group: its project file's, its units' that no
-  other loaded project has (a form's text goes with its unit), its resources' pages }
+  other loaded project has (a form's text goes with its unit), its resources' pages - with a tab or without }
 procedure TAppBuilder.ProjectOwnDocs(P: TSdProject; const ProjectFile: string; Docs: TList);
 var
   I: Integer;
@@ -15135,9 +15252,9 @@ begin
   Docs.Clear;
   L := TList.Create;
   try
-    for I := 0 to FDocs.Count - 1 do
+    for I := 0 to AllDocCount - 1 do
     begin
-      D := TWinControl(FDocs[I]);
+      D := AllDoc(I);
       if D is TSdResPage then
       begin
         if SameText(TSdResPage(D).ProjectFile, ProjectFile) then
@@ -15180,7 +15297,7 @@ begin
   FClosingAll := True;
   try
     for I := Docs.Count - 1 downto 0 do
-      if (FDocs.IndexOf(Docs[I]) >= 0) and not CloseDoc(TWinControl(Docs[I]), False) then
+      if DocOpen(TWinControl(Docs[I])) and not CloseDoc(TWinControl(Docs[I]), False) then
         Result := False;
   finally
     FClosingAll := False;
@@ -15394,10 +15511,11 @@ var
   L: TStringList;
   V: string;
 
-  { an untitled file and a file of an expert's file system cannot be opened again }
+  { an untitled file and a file of an expert's file system cannot be opened again; a page without a tab was not
+    opened by the user }
   function Reopens(Page: TEditorPage): Boolean;
   begin
-    Result := not Page.Untitled and (Page.FileSystem = '');
+    Result := not Page.Untitled and (Page.FileSystem = '') and (FBehind.IndexOf(Page) < 0);
   end;
 
 begin
@@ -23243,9 +23361,9 @@ begin
   Result := True;
   L := TList.Create;
   try
-    for I := 0 to FDocs.Count - 1 do
+    for I := 0 to AllDocCount - 1 do
     begin
-      D := TWinControl(FDocs[I]);
+      D := AllDoc(I);
       if not DocModified(D) then
         Continue;
       if D is TSdResPage then
@@ -23262,7 +23380,7 @@ begin
         L.Add(D);
     end;
     for I := 0 to L.Count - 1 do
-      if (FDocs.IndexOf(L[I]) >= 0) and DocModified(TWinControl(L[I])) and not SaveDoc(TWinControl(L[I])) then
+      if DocOpen(TWinControl(L[I])) and DocModified(TWinControl(L[I])) and not SaveDoc(TWinControl(L[I])) then
         Result := False;
   finally
     L.Free;
@@ -25111,6 +25229,3 @@ begin
 end;
 
 end.
-
-
-

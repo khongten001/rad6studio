@@ -11,6 +11,18 @@ installing in [README.md](source/README.md).
 
 ## [Unreleased]
 
+## [2.2.2.2]
+
+> **Experts no longer open every unit.** Opening a project or package no longer opens all of its units in the editor
+> when an expert asks for their modules, and a project source changed while it is not open gets no tab until it is shown.
+
+### Fixed
+
+- **IDE**
+  - Opening a project or package no longer opens all of its units in the editor when an expert asks for their modules
+    (Devart's DataSet Manager does it for every project opened).
+  - A project source changed while it is not open (a unit added or removed) gets no tab until you show it.
+
 ## [2.2.2.1]
 
 > **Text that lines up.** The Form Designer's snap lines now align a control with the text of the Material controls and
@@ -2315,7 +2327,8 @@ The first release.
   - Updates in place, keeping the settings.
   - Installs Microsoft's WinHelp viewer for Delphi 7's help.
 
-[Unreleased]: https://github.com/iznoguuud/d6studio/compare/v2.2.2.1...HEAD
+[Unreleased]: https://github.com/tony2u/d6studio/compare/v2.2.2.2...HEAD
+[2.2.2.2]: https://github.com/tony2u/d6studio/compare/v2.2.2.1...v2.2.2.2
 [2.2.2.1]: https://github.com/iznoguuud/d6studio/compare/v2.2.2.0...v2.2.2.1
 [2.2.2.0]: https://github.com/iznoguuud/d6studio/compare/v2.2.1.0...v2.2.2.0
 [2.2.1.0]: https://github.com/iznoguuud/d6studio/compare/v2.2.0.0...v2.2.1.0

@@ -17,7 +17,7 @@ bar and the Diagram, with the unit's header declarations merged in.
 
 The setup is on the [Releases](https://github.com/tony2u/rad6studio/releases/latest) page:
 
-`RADStudio-2.2.2.2-setup.exe`
+`RADStudio-2.2.2.3-setup.exe`
 
 RAD Studio checks its [GitHub releases](https://github.com/tony2u/rad6studio/releases) for updates
 (*Help | Check for Updates*). **Update** downloads the new setup, verifies its SHA-256, restores the
@@ -26,7 +26,7 @@ new patch; `D6Studio.ini` and the user's settings are kept.
 
 It needs:
 
-- **C++Builder 6 with Update 4**, English, 32-bit, already installed.
+- **C++Builder 6 with Update 4** (Enterprise or Professional), English, 32-bit, already installed.
 - **Windows 10 1903 or later** (the IDE is 32-bit; it runs on x86 and x64 Windows).
 - **Administrator rights** for Setup.
 - `bcb.exe` closed while Setup runs.
@@ -35,6 +35,7 @@ Setup finds C++Builder 6 through `RootDir` of
 `HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE\Software\Borland\C++Builder\6.0`.
 It checks the patch's payload by SHA-256 before it replaces anything, but it does not
 version-check the installed build: use the C++Builder 6 Update 4 (English, 32-bit) build above.
+Both the Enterprise and Professional editions are supported: their Update 4 run-time packages are identical and Setup applies the same patch to either.
 
 ### What Setup changes
 
@@ -511,7 +512,7 @@ Build the C++Builder 6 patch payload and the setup:
 `Build-PatchBCB6.ps1` writes `patch\Update4` (`Files\` and `manifest.txt`); it is generated, not
 committed. `Make-InstallerBCB6.ps1` assembles `installer\payload-bcb6` (the IDE from `work\p2\ide`
 and `cb6build.exe` from `work\cb6build`) and compiles `installer\RAD6Studio.iss`, producing
-`dist\RADStudio-2.2.2.2-setup.exe`.
+`dist\RADStudio-2.2.2.3-setup.exe`.
 
 ## This repository
 

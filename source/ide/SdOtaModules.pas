@@ -100,7 +100,8 @@ type
        names the file of the unit's name with that extension. Scanned when the module is made. *)
     procedure ScanAdditionalFiles;
     procedure AddAdditionalFile(const AFileName: string);
-    { the page of a file of the module for its source editor, opened (shown: Activate) when it is not }
+    { the page of a file of the module for its source editor, opened when it is not: shown with its tab (Activate),
+      else without a tab until it is shown }
     function OpenEditorPage(const AFileName: string; Activate: Boolean): TEditorPage; virtual;
     { the text of a file of the module that is not open (its source editor's reader); raises when it
       cannot be read }
@@ -275,10 +276,11 @@ type
       projects' modules stay }
     procedure ForgetProject(const ProjectFile: string);
     procedure DropModule(Module: HMODULE);
-    { the events of the pages }
+    { the events of the pages. PageOpened: the page's view came - it was opened with its tab, or one opened without
+      a tab (OpenFileBehind) got it; ModuleClosed's ViewGoes: the module had a view (a tab) }
     procedure PageOpened(Page: TEditorPage);
     procedure PageClosing(Page: TEditorPage);
-    procedure ModuleClosed(const FileName: string);
+    procedure ModuleClosed(const FileName: string; ViewGoes: Boolean = True);
     procedure PageActivated(Page: TEditorPage);
     { the designer of Page came up - or a desktop opened its form in the designer, as Delphi 6 tells the form
       notifiers of every form its desktop shows: FormActivated of its module's form notifiers, once until another
@@ -736,7 +738,8 @@ end;
 
 function TSdOtaModule.OpenEditorPage(const AFileName: string; Activate: Boolean): TEditorPage;
 begin
-  Result := OtaHost.OpenFile(AFileName, Activate);
+  if Activate then Result := OtaHost.OpenFile(AFileName, True)
+  else Result := OtaHost.OpenFileBehind(AFileName);
 end;
 
 function TSdOtaModule.ClosedFileText(const AFileName: string): string;
@@ -1376,11 +1379,14 @@ begin
   end;
 end;
 
+{ the module without opening its file: its source editor reads the file from the disk, a page comes only when an
+  expert writes to it (without a tab) or shows it. Devart's DataSet Manager calls it for every unit of a project that
+  opens: no file is opened for it }
 function TSdOtaModuleInfo.OpenModule: IOTAModule;
 begin
   Result := nil;
   if (OtaHost = nil) or (FFileName = '') then Exit;
-  if OtaHost.OpenFile(FFileName, False) <> nil then Result := OtaModules.ModuleIntf(FFileName);
+  if (OtaHost.FindPage(FFileName) <> nil) or FileExistsU(FFileName) then Result := OtaModules.ModuleIntf(FFileName);
 end;
 
 { ---------------------------------------------------------------- TSdOtaProjectOptions }
@@ -2194,20 +2200,20 @@ end;
 procedure TSdOtaModuleManager.PageClosing(Page: TEditorPage);
 begin
   if FDesignPage = Page then FDesignPage := nil;
-  if (Page <> nil) and (Page.FormTextPage = nil) then ModuleClosed(Page.FileName);
+  if (Page <> nil) and (Page.FormTextPage = nil) then ModuleClosed(Page.FileName, OtaHost.PageHasTab(Page));
 end;
 
 { a module's page closes, or a unit's module goes while its page stays - its form shown as text,
   which Delphi 6 opens as a module of its own as it closes the unit's (measured): the editor
-  notifiers are told the view goes, the module goes; a project's source page closes, the project
-  stays }
-procedure TSdOtaModuleManager.ModuleClosed(const FileName: string);
+  notifiers are told the view goes (one it had: ViewGoes), the module goes; a project's source page closes, the
+  project stays }
+procedure TSdOtaModuleManager.ModuleClosed(const FileName: string; ViewGoes: Boolean);
 var
   M: TSdOtaModule;
 begin
   M := Find(FileName, False);
   if M = nil then Exit;
-  CallViewNotifiers(M, False, opRemove);
+  if ViewGoes then CallViewNotifiers(M, False, opRemove);
   if (M is TSdOtaProject) or (M is TSdOtaProjectGroup) then Exit;
   Forget(M.FileName);
 end;

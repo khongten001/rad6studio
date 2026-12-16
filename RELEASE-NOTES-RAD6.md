@@ -7,6 +7,20 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.2.2.3] - 2026-12-16
+
+The shared IDE is D6 Studio 2.2.2.2's: an expert that asks for a project's modules no longer opens all of its units, and a project source changed while it is not open gets no tab until shown. C++Builder 6 Professional (Update 4) is supported alongside Enterprise.
+
+### Changed
+
+- **C++Builder 6 Professional**: supported alongside Enterprise with Update 4; the two editions' Update 4 run-time packages are identical, and the patch applies and restores in a Professional tree (checked with its `bcc32`/`ilink32` on the static-link and VCL checks).
+
+### Fixed
+
+- **IDE**: Opening a project or package no longer opens all of its units in the editor when an expert asks for their modules (Devart
+  DataSet Manager does it for every project opened).
+- **IDE**: A project source changed while it is not open (a unit added or removed) gets no tab until you show it.
+
 ## [2.2.2.2] - 2026-12-16
 
 The shared source tree is D6 Studio 2.2.2.1's (d7studio 2.2.2.1): the Form Designer's snap lines align a control with the text of the Material controls and the Windows 11 components; the AI Assistant's model list is brought up to date and a newer list's changes are merged into the user's file; the Android pages of Project Options can be set on any platform; the palette's columns follow a header resize and cut long text with an ellipsis; XP-style expert menus open at once; a form that starts maximized keeps its controls' anchors.

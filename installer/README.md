@@ -51,7 +51,7 @@ Microsoft lets a program redistribute.
 # RAD Studio's Setup (C++Builder 6)
 
 `RAD6Studio.iss` is the Setup of **RAD Studio** - the same Pascal IDE built with C++Builder 6's
-`dcc32` - for an installed **C++Builder 6 with Update 4**. It installs the IDE into
+`dcc32` - for an installed **C++Builder 6 with Update 4** (Enterprise or Professional). It installs the IDE into
 `<BCB6>\Bin\RAD6Studio.exe` and patches that C++Builder 6 in place: `patch\Update4` - applied by
 `tools\pkg\Apply-PatchBCB6.ps1` - replaces rtl60/vcl60/dbrtl60/vcldb60/vclx60 (in the 32-bit
 system folder), the units and static libraries under `Lib`, the C++ headers under `Include` and
