@@ -32,6 +32,7 @@ type
   TGpPen = Pointer;
   TGpPath = Pointer;
   TGpFont = Pointer;
+  TGpFontFamily = Pointer;
   TGpStringFormat = Pointer;
   TArgb = Cardinal;
 
@@ -108,6 +109,12 @@ var
   GdipCreateFontFromLogfontA: function(DC: HDC; LogFont: PLogFontA; out Font: TGpFont): TGpStatus; stdcall;
   GdipCreateFontFromLogfontW: function(DC: HDC; LogFont: PLogFontW; out Font: TGpFont): TGpStatus; stdcall;
   GdipDeleteFont: function(Font: TGpFont): TGpStatus; stdcall;
+  GdipGetFamily: function(Font: TGpFont; out Family: TGpFontFamily): TGpStatus; stdcall;
+  GdipDeleteFontFamily: function(Family: TGpFontFamily): TGpStatus; stdcall;
+  GdipGetFontStyle: function(Font: TGpFont; out Style: Integer): TGpStatus; stdcall;
+  GdipGetFontSize: function(Font: TGpFont; out Size: Single): TGpStatus; stdcall;
+  GdipGetCellAscent: function(Family: TGpFontFamily; Style: Integer; out Ascent: Word): TGpStatus; stdcall;
+  GdipGetEmHeight: function(Family: TGpFontFamily; Style: Integer; out EmHeight: Word): TGpStatus; stdcall;
   GdipStringFormatGetGenericTypographic: function(out Format: TGpStringFormat): TGpStatus; stdcall;
   GdipCloneStringFormat: function(Format: TGpStringFormat; out Clone: TGpStringFormat): TGpStatus; stdcall;
   GdipDeleteStringFormat: function(Format: TGpStringFormat): TGpStatus; stdcall;
@@ -152,6 +159,8 @@ type
     procedure Text(const S: WideString; const R: TRect; const Font: TW11FontSpec; Color: TW11Color;
       HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags); override;
     function TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer): TSize; override;
+    function TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec; HAlign: TW11HAlign;
+      VAlign: TW11VAlign; Flags: TW11TextFlags): Integer; override;
     procedure Release; override;
   end;
 
@@ -221,6 +230,9 @@ begin
     Bind(GdipCreateFontFromLogfontA, 'GdipCreateFontFromLogfontA') and
     Bind(GdipCreateFontFromLogfontW, 'GdipCreateFontFromLogfontW') and
     Bind(GdipDeleteFont, 'GdipDeleteFont') and
+    Bind(GdipGetFamily, 'GdipGetFamily') and Bind(GdipDeleteFontFamily, 'GdipDeleteFontFamily') and
+    Bind(GdipGetFontStyle, 'GdipGetFontStyle') and Bind(GdipGetFontSize, 'GdipGetFontSize') and
+    Bind(GdipGetCellAscent, 'GdipGetCellAscent') and Bind(GdipGetEmHeight, 'GdipGetEmHeight') and
     Bind(GdipStringFormatGetGenericTypographic, 'GdipStringFormatGetGenericTypographic') and
     Bind(GdipCloneStringFormat, 'GdipCloneStringFormat') and
     Bind(GdipDeleteStringFormat, 'GdipDeleteStringFormat') and
@@ -627,21 +639,51 @@ begin
   GdipSetStringFormatFlags(FFormat, F);
 end;
 
+{ R as a layout rectangle }
+function LayoutOf(const R: TRect): TGpRectF;
+begin
+  Result.X := R.Left;
+  Result.Y := R.Top;
+  Result.Width := R.Right - R.Left;
+  Result.Height := R.Bottom - R.Top;
+end;
+
 procedure TW11GdipEngine.Text(const S: WideString; const R: TRect; const Font: TW11FontSpec;
   Color: TW11Color; HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags);
 var
-  Layout: TGpRectF;
   B: TGpBrush;
 begin
   if (S = '') or (FFormat = nil) or not SelectFont(Font) then Exit;
   PrepareFormat(HAlign, VAlign, Flags);
-  Layout.X := R.Left;
-  Layout.Y := R.Top;
-  Layout.Width := R.Right - R.Left;
-  Layout.Height := R.Bottom - R.Top;
   if GdipCreateSolidFill(Color, B) <> GpOk then Exit;
-  GdipDrawString(FGraphics, PWideChar(S), Length(S), FFont, Layout, FFormat, B);
+  GdipDrawString(FGraphics, PWideChar(S), Length(S), FFont, LayoutOf(R), FFormat, B);
   GdipDeleteBrush(B);
+end;
+
+{ the top of the box GDI+ measures S in, laid out as Text draws it, and the font family's ascent }
+function TW11GdipEngine.TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec;
+  HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags): Integer;
+var
+  Box: TGpRectF;
+  Family: TGpFontFamily;
+  Style: Integer;
+  Ascent, Em: Word;
+  Size: Single;
+begin
+  Result := W11NoTextLine;
+  if (S = '') or (FFormat = nil) or not SelectFont(Font) then Exit;
+  PrepareFormat(HAlign, VAlign, Flags);
+  FillChar(Box, SizeOf(Box), 0);
+  if (GdipMeasureString(FGraphics, PWideChar(S), Length(S), FFont, LayoutOf(R), FFormat, Box, nil, nil) <> GpOk) or
+    (GdipGetFamily(FFont, Family) <> GpOk) then Exit;
+  try
+    if (GdipGetFontStyle(FFont, Style) = GpOk) and (GdipGetFontSize(FFont, Size) = GpOk) and
+      (GdipGetCellAscent(Family, Style, Ascent) = GpOk) and (GdipGetEmHeight(Family, Style, Em) = GpOk) and
+      (Em > 0) then
+      Result := Trunc(Box.Y + Size * Ascent / Em + 0.5);
+  finally
+    GdipDeleteFontFamily(Family);
+  end;
 end;
 
 function TW11GdipEngine.TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer): TSize;

@@ -577,6 +577,8 @@ keeps GDI+. Changing it while the program runs has every control measure its tex
 An engine of your own derives from `TW11PaintEngine` (unit `W11Paint`) and overrides every virtual
 method: the painter gives it rectangles, `TW11Path`s and text in the bitmap's coordinates (it keeps the
 origin, the clips and `Save` / `Restore` itself) and flushes it before anything touches the pixels.
+`TextBaseline` says where its `Text` puts the baseline of a text's first line; without it the controls
+give D6 Studio's Form Designer no line of text to snap to.
 `TW11GdipEngine` is the smallest complete one to read.
 
 ### Icons without an icon font
@@ -604,6 +606,7 @@ flicker, no erase):
 | `PaintContent(P)` | everything else |
 | `PaintFocus(P)` | the focus visual; by default `W11DrawFocus` on `FocusRect` with `CornerRadius`, shown only when the focus came from the keyboard |
 | `RedrawOnResize` | `True` by default: a change of size repaints the control whole, and the Windows 11 controls in it (they paint its ground). Return `False` only when nothing the control draws depends on its size |
+| `TextLine` | the control's line of text in D6 Studio's Form Designer, whose snap lines align it with other controls' text. By default the first text `PaintTo` draws with `P.Text`: its baseline and, when it is left-aligned, where it begins. Icons do not count, nor a text drawn with `wtAside` - a header above a field (`W11PaintHeader`). Override it only when the text is not drawn through the painter |
 
 The smallest control:
 

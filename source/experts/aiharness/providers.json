@@ -13,24 +13,26 @@
     },
     {
       "id": "OpenAI",
-      "defaultModel": "gpt-6.2-sol",
+      "defaultModel": "gpt-6.3-astra",
       "models": [
+        { "id": "gpt-6.3-astra", "window": 922000, "input": 8, "cacheRead": 0.40, "cacheWrite": 10, "output": 40 },
         { "id": "gpt-6.2-sol", "window": 922000, "input": 2, "cacheRead": 0.10, "cacheWrite": 2.50, "output": 10 },
-        { "id": "gpt-6.2-astra", "window": 922000, "input": 8, "cacheRead": 0.40, "cacheWrite": 10, "output": 40 },
         { "id": "gpt-6.1-terra", "window": 922000, "input": 1, "cacheRead": 0.05, "cacheWrite": 1.25, "output": 5 },
         { "id": "gpt-6-luna", "window": 922000, "input": 0.10, "cacheRead": 0.01, "cacheWrite": 0.125, "output": 0.50 }
       ]
     },
     {
       "id": "OpenRouter",
-      "defaultModel": "openai/gpt-6.2-sol",
+      "defaultModel": "openai/gpt-6.3-astra",
       "models": [
+        { "id": "openai/gpt-6.3-astra" },
         { "id": "openai/gpt-6.2-sol" },
         { "id": "anthropic/claude-opus-5.5" },
         { "id": "google/gemini-4-neon" },
         { "id": "moonshotai/kimi-k3.1-pro" },
-        { "id": "z-ai/glm-5.3" },
-        { "id": "deepseek/deepseek-v4.1-flash" }
+        { "id": "z-ai/glm-5.4" },
+        { "id": "deepseek/deepseek-v4.1-flash" },
+        { "id": "qwen/qwen4-35b-a3b" }
       ]
     },
     {
@@ -38,9 +40,12 @@
       "defaultModel": "qwen3-coder:30b",
       "models": [
         { "id": "qwen3-coder:30b" },
+        { "id": "qwen3.8:27b" },
+        { "id": "qwen4:35b-a3b" },
         { "id": "gpt-oss:20b" },
-        { "id": "devstral:24b" },
-        { "id": "gpt-oss:120b-cloud" }
+        { "id": "devstral-small-2:24b" },
+        { "id": "gpt-oss:120b-cloud" },
+        { "id": "kimi-k3.1-pro:cloud" }
       ]
     },
     {
@@ -48,6 +53,8 @@
       "defaultModel": "qwen/qwen3-coder-30b",
       "models": [
         { "id": "qwen/qwen3-coder-30b" },
+        { "id": "qwen/qwen3.8-27b" },
+        { "id": "qwen/qwen4-35b-a3b" },
         { "id": "openai/gpt-oss-20b" }
       ]
     }

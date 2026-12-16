@@ -646,7 +646,8 @@ Delphi 6 has none of them.
 - **Snap lines** (_Tools ▸Environment Options ▸Designer ▸Snap lines_, on): an edge you drag
   snaps to the edges of the other controls, to the usual spacing beside them and to the margin of
   their container, and a line shows it. A control you move also snaps by its text: its caption's or
-  text's baseline onto another control's - a label beside an edit, a check box, a button or a panel - and the
+  text's baseline onto another control's - a label beside an edit, a check box, a button, a panel, a Material
+  control or a Windows 11 component - and the
   start of its text onto where another control's text begins, shown by a dashed line (_Snap to
   captions and text_, on).
 - **Undo and Redo** of every designer change (Ctrl+Z, Shift+Ctrl+Z), up to 100 steps: drops,

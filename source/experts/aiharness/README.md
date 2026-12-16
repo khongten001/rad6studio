@@ -66,8 +66,8 @@ The model backend is abstract (`TAiBackend`). The backends:
    | Provider | Default model (of the list) | Base URL | Key | Protocol |
    |---|---|---|---|---|
    | Claude | `claude-opus-5-5` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | Messages API |
-   | OpenAI | `gpt-6.2-sol` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | Responses |
-   | OpenRouter | `openai/gpt-6.2-sol` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | Chat Completions |
+   | OpenAI | `gpt-6.3-astra` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | Responses |
+   | OpenRouter | `openai/gpt-6.3-astra` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | Chat Completions |
    | Ollama | `qwen3-coder:30b` | `http://localhost:11434/v1` | none (`OLLAMA_API_KEY` for Ollama's cloud) | Chat Completions |
    | LM Studio | `qwen/qwen3-coder-30b` | `http://localhost:1234/v1` | none (`LM_API_TOKEN` if the server requires one) | Chat Completions |
    | OpenAI-compatible endpoint | typed | typed | optional | Chat Completions or Responses |
@@ -113,6 +113,14 @@ it is not there yet, and opens it in the IDE's editor.
 - When the file is not valid JSON, a box says where (line and column) and the providers stay as they
   were. An entry that cannot be used is left out and named in the same box.
 - Delete the file to go back to the list the assistant came with. Settings says which list applies.
+- **A newer version of the assistant brings the changes of its list into your file** and keeps yours
+  (`MergeProviderCatalog`): `providers.base.json` beside it holds the list the file was made from or
+  last brought up to date with. When the assistant's list differs from it, what changed between the
+  two - providers and models added or removed, a default, a price or a window - goes into your file,
+  except where you changed the same thing yourself: a value you changed stays, a model you changed
+  stays when the new list drops it, and a provider or model you removed is not added again. It
+  happens once, when the providers are made; a box and the Settings note's hint say what changed. A
+  file made before the base was kept gets only the new models of the providers it lists.
 
 An entry with a built-in provider's id (`Claude`, `OpenAI`, `OpenRouter`, `Ollama`, `LMStudio`,
 `OpenAICompatible`) gives that provider its models. It may also change the provider's name, Base
@@ -941,11 +949,12 @@ after it start with the last one, which OpenAI's guide allows. The usage counts 
 
 The usage: `input_tokens` holds the cache reads (`cached_tokens`) and writes
 (`cache_write_tokens`); the harness counts them apart. The window and the prices are those of
-OpenAI's pages on 2026-11-22:
+OpenAI's pages on 2026-12-15 (a prompt over 272,000 tokens is billed at OpenAI's higher long-context rates, which the
+catalog does not hold):
 
 | Model | Window (largest prompt) | Input | Cached | Cache write | Output (USD per million tokens) |
 |---|---|---|---|---|---|
-| `gpt-6.2-astra` | 922,000 | 8 | 0.40 | 10 | 40 |
+| `gpt-6.3-astra` | 922,000 | 8 | 0.40 | 10 | 40 |
 | `gpt-6.2-sol` | 922,000 | 2 | 0.10 | 2.50 | 10 |
 | `gpt-6.1-terra` | 922,000 | 1 | 0.05 | 1.25 | 5 |
 | `gpt-6-luna` | 922,000 | 0.10 | 0.01 | 0.125 | 0.50 |

@@ -190,6 +190,12 @@ type
     LineCount: Cardinal;
   end;
 
+  TDWriteLineMetrics = packed record
+    Length, TrailingWhitespaceLength, NewlineLength: Cardinal;
+    Height, Baseline: Single;
+    IsTrimmed: BOOL;
+  end;
+
   ID2D1Factory = interface;
   ID2D1GeometrySink = interface;
 
@@ -499,7 +505,8 @@ type
     procedure _GetLocaleNameLengthAt; stdcall;
     procedure _GetLocaleNameAt; stdcall;
     procedure _Draw; stdcall;
-    procedure _GetLineMetrics; stdcall;
+    function GetLineMetrics(LineMetrics: Pointer; MaxLineCount: Cardinal; out ActualLineCount: Cardinal): HResult;
+      stdcall;
     function GetMetrics(out Metrics: TDWriteTextMetrics): HResult; stdcall;
   end;
 
@@ -565,6 +572,8 @@ type
     procedure Text(const S: WideString; const R: TRect; const Font: TW11FontSpec; Color: TW11Color;
       HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags); override;
     function TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer): TSize; override;
+    function TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec; HAlign: TW11HAlign;
+      VAlign: TW11VAlign; Flags: TW11TextFlags): Integer; override;
     procedure Flush; override;
     procedure Release; override;
   end;
@@ -1378,40 +1387,76 @@ begin
     Result := True;
 end;
 
+{ S laid out in R as Text draws it (L); False when it cannot be }
+function LayoutText(const S: WideString; const R: TRect; const Font: TW11FontSpec; HAlign: TW11HAlign;
+  VAlign: TW11VAlign; Flags: TW11TextFlags; out L: IDWriteTextLayout): Boolean;
+var
+  F: IDWriteTextFormat;
+  Sign: IDWriteInlineObject;
+  Cap: Single;
+  H: Integer;
+begin
+  Result := False;
+  F := FormatFor(Font, Sign, Cap);
+  if (F = nil) or Failed(WriteFactory.CreateTextLayout(PWideChar(S), Length(S), F, R.Right - R.Left,
+    R.Bottom - R.Top, L)) then Exit;
+  PrepareLayout(L, HAlign, VAlign, Flags, Sign);
+  if (VAlign = wvCenter) and (Cap > 0) and OneTextLine(S, L, Flags) then
+  begin
+    { one line: its capitals centred in R, its baseline on a whole pixel. DirectWrite would centre the
+      line box, whose ascent outweighs the descent and the capitals (Segoe UI's capitals sit half a
+      pixel below the middle at 14 pixels), and snap that baseline to a pixel: the text came out up to
+      a pixel and a half low. A uniform line as high as R puts the baseline where it is wanted. }
+    H := R.Bottom - R.Top;
+    L.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    L.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, H, Trunc((H + Cap) / 2 + 0.5));
+  end;
+  Result := True;
+end;
+
 procedure TW11D2DEngine.Text(const S: WideString; const R: TRect; const Font: TW11FontSpec;
   Color: TW11Color; HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags);
 var
   CW: Word;
-  F: IDWriteTextFormat;
-  Sign: IDWriteInlineObject;
   L: IDWriteTextLayout;
   Options: Cardinal;
-  Cap: Single;
-  H: Integer;
 begin
   if (S = '') or (R.Right <= R.Left) or (R.Bottom <= R.Top) then Exit;
   CW := FpuMask;
   try
-    if not BeginDrawing then Exit;
-    F := FormatFor(Font, Sign, Cap);
-    if (F = nil) or Failed(WriteFactory.CreateTextLayout(PWideChar(S), Length(S), F, R.Right - R.Left,
-      R.Bottom - R.Top, L)) then Exit;
-    PrepareLayout(L, HAlign, VAlign, Flags, Sign);
-    if (VAlign = wvCenter) and (Cap > 0) and OneTextLine(S, L, Flags) then
-    begin
-      { one line: its capitals centred in R, its baseline on a whole pixel. DirectWrite would centre the
-        line box, whose ascent outweighs the descent and the capitals (Segoe UI's capitals sit half a
-        pixel below the middle at 14 pixels), and snap that baseline to a pixel: the text came out up to
-        a pixel and a half low. A uniform line as high as R puts the baseline where it is wanted. }
-      H := R.Bottom - R.Top;
-      L.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-      L.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, H, Trunc((H + Cap) / 2 + 0.5));
-    end;
+    if not BeginDrawing or not LayoutText(S, R, Font, HAlign, VAlign, Flags, L) then Exit;
     Brush.SetColor(ColorF(Color));
     Options := D2D1_DRAW_TEXT_OPTIONS_CLIP;
     if DWriteColorFonts then
       Options := Options or D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     Target.DrawTextLayout(D2DPoint(R.Left, R.Top), L, Brush, Options);
+  finally
+    FpuRestore(CW);
+  end;
+end;
+
+{ the first line's baseline in the layout Text draws, on the whole pixel DirectWrite snaps it to }
+function TW11D2DEngine.TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec;
+  HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags): Integer;
+var
+  CW: Word;
+  L: IDWriteTextLayout;
+  M: TDWriteTextMetrics;
+  Lines: array of TDWriteLineMetrics;
+  Count: Cardinal;
+begin
+  Result := W11NoTextLine;
+  if (S = '') or (R.Right <= R.Left) or (R.Bottom <= R.Top) or not D2DReady then Exit;
+  CW := FpuMask;
+  try
+    if not LayoutText(S, R, Font, HAlign, VAlign, Flags, L) or Failed(L.GetMetrics(M)) then Exit;
+    { the number of lines first (E_NOT_SUFFICIENT_BUFFER), then all of them }
+    Count := 0;
+    L.GetLineMetrics(nil, 0, Count);
+    if Count = 0 then Exit;
+    SetLength(Lines, Count);
+    if Failed(L.GetLineMetrics(@Lines[0], Count, Count)) then Exit;
+    Result := R.Top + Trunc(M.Top + Lines[0].Baseline + 0.5);
   finally
     FpuRestore(CW);
   end;

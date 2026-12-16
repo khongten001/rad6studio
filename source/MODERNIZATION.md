@@ -319,6 +319,12 @@ Delphi 6 assumed that the desktop starts at 0,0 and that the primary monitor is 
   combo box (QC 54286) - with `NativeContextMenus := False` it still does; every program start
   registered a window message of its own, which Windows keeps until the user logs off, so a long
   session could run out of them (QC 90511).
+- `Controls`, `Forms`: a form with `WindowState = wsMaximized` in its form file aligned and
+  anchored its controls - also those on panels aligned to its edges - against the maximized size:
+  a control anchored right or bottom kept its design distance from the left or top instead (it
+  stayed in place when maximized and moved off the form when restored); with `ClientWidth` /
+  `ClientHeight` in the form file the restored size was wrong. Such a form now restores to the size
+  and the place (`Position`) the same form has when it opens normal, at the monitor's DPI too.
 - `Forms`: a program without `Application.Run` - a DLL - that showed hints could freeze when the
   hint was cancelled (QC 7393); an MDI child's active control could stay without the focus when
   the child was activated again (QC 35001).

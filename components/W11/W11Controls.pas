@@ -80,6 +80,13 @@ const
   { The control's body. }
   W11BodyPart = 0;
 
+var
+  { RegisterWindowMessage('D6Studio.TextLine'): D6 Studio's Form Designer asks a control for its line of
+    text, for its snap lines - LParam points to a TPoint set to where the text begins (X; W11NoTextLine: at
+    no fixed place) and its baseline (Y), in the control's pixels from its top-left; a result other than 0
+    answers. TW11Control answers it with TextLine. }
+  W11TextLineMessage: Cardinal;
+
 type
   TW11Control = class;
 
@@ -150,6 +157,8 @@ type
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
     procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+    { W11TextLineMessage answered with TextLine }
+    procedure WndProc(var Msg: TMessage); override;
 
     { ---- painting: override these ---- }
 
@@ -176,6 +185,11 @@ type
     function RedrawOnResize: Boolean; virtual;
     { True when the focus visual shows. }
     function FocusVisible: Boolean;
+    { The control's line of text for the Form Designer's snap lines, in its client area: the first line
+      of text PaintTo draws - not an icon's, not a header's (wtAside) -, its baseline and, when it is
+      left-aligned, where it begins (else Left is W11NoTextLine); False without one. A control whose
+      text is not drawn through the painter overrides it. }
+    function TextLine(var Left, Base: Integer): Boolean; virtual;
 
     { ---- parts and states ---- }
 
@@ -856,6 +870,33 @@ begin
   PaintContent(P);
 end;
 
+function TW11Control.TextLine(var Left, Base: Integer): Boolean;
+var
+  P: TW11Painter;
+begin
+  P := TW11Painter.Create(ClientWidth, ClientHeight);
+  try
+    P.StartTextLine;
+    PaintTo(P);
+    Result := P.TextLine(Left, Base);
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TW11Control.WndProc(var Msg: TMessage);
+var
+  Line: PPoint;
+begin
+  if (Msg.Msg = W11TextLineMessage) and (W11TextLineMessage <> 0) then
+  begin
+    Line := PPoint(Msg.LParam);
+    Msg.Result := Ord(TextLine(Line^.X, Line^.Y));
+    Exit;
+  end;
+  inherited WndProc(Msg);
+end;
+
 procedure TW11Control.PaintBackground(P: TW11Painter);
 begin
   if Parent is TW11Control then
@@ -1195,7 +1236,7 @@ procedure W11PaintHeader(Control: TW11Control; P: TW11Painter; const Header: str
 begin
   if Header <> '' then
     P.Text(W11Wide(Header), Rect(0, 0, Control.ClientWidth, W11HeaderHeight(Control, Header) - Control.Scale(8)),
-      Control.TextFont(txBody), W11TextColor(Control.Palette^, State), whLeft, wvTop, [wtEllipsis]);
+      Control.TextFont(txBody), W11TextColor(Control.Palette^, State), whLeft, wvTop, [wtEllipsis, wtAside]);
 end;
 
 function TW11HeaderedControl.FieldRect: TRect;
@@ -1404,6 +1445,7 @@ begin
 end;
 
 initialization
+  W11TextLineMessage := RegisterWindowMessage('D6Studio.TextLine');
 
 finalization
   FreeWindowHooks;

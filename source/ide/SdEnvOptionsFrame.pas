@@ -1089,8 +1089,9 @@ var
   C: TCanvas;
   Item: TPaletteItem;
   B: TBitmap;
-  X, I, Y, Ofs: Integer;
+  X, I, Ofs, W, Right: Integer;
   Cols: array[0..2] of string;
+  R: TRect;
 begin
   C := ToolListBox.Canvas;
   C.FillRect(Rect);
@@ -1104,14 +1105,19 @@ begin
   Cols[0] := ToolListBox.Items[Index];
   if Item <> nil then Cols[1] := DesignHost.ItemPackageName(Item) else Cols[1] := '';
   if Item <> nil then Cols[2] := Item.Page else Cols[2] := '';
+  { each column's text inside its header section, cut with an ellipsis at the section's edge }
   X := Rect.Left;
-  Y := Rect.Top + (Rect.Bottom - Rect.Top - C.TextHeight('Wg')) div 2;
   for I := 0 to 2 do
   begin
     if I = 0 then Ofs := 30 else Ofs := 2;
-    C.TextOut(X + Ofs, Y, Cols[I]);
-    UIListRowWidth(ToolListBox, X + Ofs + C.TextWidth(Cols[I]));
-    if I < ToolListHeader.Sections.Count then Inc(X, ToolListHeader.Sections[I].Width);
+    if I < ToolListHeader.Sections.Count then W := ToolListHeader.Sections[I].Width else W := Rect.Right - X;
+    SetRect(R, X + Ofs, Rect.Top, X + W - 2, Rect.Bottom);
+    UIText(C.Handle, Cols[I], R, DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX or DT_END_ELLIPSIS,
+      C.Font.Color);
+    Right := X + Ofs + C.TextWidth(Cols[I]);
+    if Right > R.Right then Right := R.Right;
+    UIListRowWidth(ToolListBox, Right);
+    Inc(X, W);
   end;
 end;
 

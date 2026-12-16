@@ -81,6 +81,7 @@ type
     FPictureBits: Pointer;
     FPictureW, FPictureH, FPictureDpi: Integer;
     FPictureGround: TColor;
+    FTextLeft, FTextBase: Integer;   // the picture's first text: where it begins and its baseline; NoTextLine: none
     procedure DropPicture;
     function ParentGround: TColor;
     {$ENDIF}
@@ -146,7 +147,13 @@ type
       picture is kept and drawn again as it is until the control is invalidated or its size, DPI or ground changes: the
       form designer's zoomed view prints the whole form at each step of a drag }
     procedure PaintWindow(DC: HDC); override;
-    { the mouse's positions in 96-DPI units, as Paint lays the control out }
+    { the control's line of text in its pixels from its top-left, for the Form Designer's snap lines: the baseline of the
+      first text Paint writes and, unless that text is centred, where it begins (else Left is NoTextLine); False: Paint
+      writes none. Asked through TextLineMessage unless TextLineControl names a child whose text is the control's line - a
+      window of its own (an edit), which the Form Designer reads as it reads any (nil, the default: none) }
+    function TextLine(var Left, Base: Integer): Boolean; virtual;
+    function TextLineControl: TControl; virtual;
+    { the mouse's positions in 96-DPI units, as Paint lays the control out; TextLineMessage answered }
     procedure WndProc(var Message: TMessage); override;
     {$ENDIF}
   public
@@ -281,6 +288,7 @@ type
     function FocusAt(X, Y: Integer): Boolean; virtual;
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     {$IFNDEF ANDROID}
+    function TextLineControl: TControl; override;
     procedure CMTextChanged(var Message: TMessage); message CM_TEXTCHANGED;
     procedure CMFontChanged(var Message: TMessage); message CM_FONTCHANGED;
     {$ENDIF}
@@ -1086,6 +1094,19 @@ procedure DrawBadge(C: TCanvas; R: TRect; Value: Integer);
 { a badge of Value on the top right corner of a 24 px icon centred on X, Y }
 procedure DrawIconBadge(C: TCanvas; X, Y, Value: Integer);
 
+{$IFNDEF ANDROID}
+const
+  { a line of text a control has not: TextLine's Left when its text begins at no fixed place }
+  NoTextLine = Low(Integer);
+
+var
+  { RegisterWindowMessage('D6Studio.TextLine'): the Form Designer asks a control for its line of text - LParam points to
+    a TPoint set to where its text begins (X; NoTextLine: at no fixed place) and its baseline (Y), in the control's
+    pixels from its top-left; the result 1 answers so, another but 0 is a child control (a TControl) whose line of text
+    is the control's. TMaterialControl answers it with TextLineControl, else TextLine }
+  TextLineMessage: Cardinal;
+{$ENDIF}
+
 implementation
 
 {$IFNDEF ANDROID}
@@ -1257,6 +1278,7 @@ type
     X, Y: Integer;
     Text: string;
     Font: TFont;
+    Centred: Boolean;            // X depends on the text: it gives no place where the control's text begins
     destructor Destroy; override;
   end;
 
@@ -1325,8 +1347,14 @@ begin
   Result := C.TextWidth(S);
 end;
 
-{ S in Color, its left edge at X, its middle at Y }
-procedure TextAt(C: TCanvas; X, Y: Integer; const S: string; Color: TColor);
+{ the top of the text cell whose middle is at Y, in C's units Scale times finer, in C's font as it is }
+function CellTop(C: TCanvas; Y, Scale: Integer): Integer;
+begin
+  Result := Y * Scale - C.TextHeight('Wg') div 2;
+end;
+
+{ S in Color, its left edge at X, its middle at Y; Centred: X was worked out from S's width, as a centred text's }
+procedure PlaceText(C: TCanvas; X, Y: Integer; const S: string; Color: TColor; Centred: Boolean);
 {$IFNDEF ANDROID}
 var
   F: TFineText;
@@ -1342,6 +1370,7 @@ begin
     T.X := X;
     T.Y := Y;
     T.Text := S;
+    T.Centred := Centred;
     T.Font := TFont.Create;
     T.Font.PixelsPerInch := C.Font.PixelsPerInch;
     T.Font.Assign(C.Font);
@@ -1350,19 +1379,44 @@ begin
   end;
   if BeginFineText(C, F) then
   begin
-    C.TextOut(X * TextFine, Y * TextFine - C.TextHeight('Wg') div 2, S);
+    C.TextOut(X * TextFine, CellTop(C, Y, TextFine), S);
     EndFineText(C, F);
     Exit;
   end;
   {$ENDIF}
-  C.TextOut(X, Y - C.TextHeight('Wg') div 2, S);
+  C.TextOut(X, CellTop(C, Y, 1), S);
+end;
+
+{ S in Color, its left edge at X, its middle at Y }
+procedure TextAt(C: TCanvas; X, Y: Integer; const S: string; Color: TColor);
+begin
+  PlaceText(C, X, Y, S, Color, False);
 end;
 
 { S in Color, its middle at X, Y }
 procedure TextCentred(C: TCanvas; X, Y: Integer; const S: string; Color: TColor);
 begin
-  TextAt(C, X - TextWidthOf(C, S) div 2, Y, S, Color);
+  PlaceText(C, X - TextWidthOf(C, S) div 2, Y, S, Color, True);
 end;
+
+{$IFNDEF ANDROID}
+{ the baseline of a text TextAt draws in C's font with its middle at Y, in the pixels of C's units at Dpi - a half
+  rounded up, as GDI places the text }
+function BaselineAt(C: TCanvas; Y, Dpi: Integer): Integer;
+var
+  F: TFineText;
+  M: TTextMetric;
+  Scale: Integer;
+begin
+  Scale := 1;
+  if BeginFineText(C, F) then Scale := TextFine;
+  Result := CellTop(C, Y, Scale);
+  GetTextMetrics(C.Handle, M);
+  Inc(Result, M.tmAscent);
+  if Scale <> 1 then EndFineText(C, F);
+  Result := (Result * Dpi + Scale * USER_DEFAULT_SCREEN_DPI div 2) div (Scale * USER_DEFAULT_SCREEN_DPI);
+end;
+{$ENDIF}
 
 procedure DrawMaterialIcon(C: TCanvas; Icon: TMaterialIcon; X, Y, Size: Integer; Color: TColor);
 var
@@ -2121,10 +2175,18 @@ begin
       { GDI leaves the alpha 0: opaque, as ResampleBGRA's premultiplied colours want }
       for I := 0 to SW * SH - 1 do PBGRAArray(Bits)[I].A := 255;
       ResampleBGRA(PBGRAArray(Bits), SW, SH, PBGRAArray(TextBits), W, H);
+      FTextLeft := NoTextLine;
+      FTextBase := NoTextLine;
       for I := 0 to PendingTexts.Count - 1 do
       begin
         T := PendingTexts[I];
         Pixels.Font := T.Font;
+        if I = 0 then
+        begin
+          FTextBase := BaselineAt(Pixels, T.Y, Dpi);
+          if not T.Centred then
+            FTextLeft := (T.X * Dpi + USER_DEFAULT_SCREEN_DPI div 2) div USER_DEFAULT_SCREEN_DPI;
+        end;
         TextAt(Pixels, T.X, T.Y, T.Text, T.Font.Color);
       end;
       Pixels.Handle := 0;
@@ -2163,10 +2225,50 @@ begin
   SetDIBitsToDevice(DC, 0, 0, W, H, 0, 0, 0, H, FPictureBits, Info, DIB_RGB_COLORS);
 end;
 
+{ the picture made first when there is none: its texts are placed only when it is drawn }
+function TMaterialControl.TextLine(var Left, Base: Integer): Boolean;
+var
+  DC: HDC;
+begin
+  if FPicture = 0 then
+  begin
+    FTextLeft := NoTextLine;
+    FTextBase := NoTextLine;
+    DC := CreateCompatibleDC(0);
+    try
+      PaintWindow(DC);
+    finally
+      DeleteDC(DC);
+    end;
+  end;
+  Left := FTextLeft;
+  Base := FTextBase;
+  Result := Base <> NoTextLine;
+end;
+
+function TMaterialControl.TextLineControl: TControl;
+begin
+  Result := nil;
+end;
+
 procedure TMaterialControl.WndProc(var Message: TMessage);
 var
   Dpi: Integer;
+  P: PPoint;
+  Child: TControl;
 begin
+  if (Message.Msg = TextLineMessage) and (TextLineMessage <> 0) then
+  begin
+    Child := TextLineControl;
+    if Child <> nil then
+      Message.Result := LRESULT(Child)
+    else
+    begin
+      P := PPoint(Message.LParam);
+      Message.Result := Ord(TextLine(P^.X, P^.Y));
+    end;
+    Exit;
+  end;
   if (Message.Msg >= WM_MOUSEMOVE) and (Message.Msg <= WM_MBUTTONDBLCLK) and not (csDesigning in ComponentState) then
   begin
     Dpi := GetControlDpi(Self);
@@ -2457,6 +2559,12 @@ begin
 end;
 
 {$IFNDEF ANDROID}
+{ the edit while it shows; else what Paint writes in its place (a text field's label, a search bar's hint) }
+function TMaterialEditControl.TextLineControl: TControl;
+begin
+  if FEdit.Width > 0 then Result := FEdit else Result := nil;
+end;
+
 procedure TMaterialEditControl.CMTextChanged(var Message: TMessage);
 begin
   inherited;
@@ -3520,7 +3628,7 @@ begin
     if GetChecked(I) then DrawMaterialIcon(C, miCheck, Left0 + 9, Mid, 18, Ink)
     else if Pic then DrawItemPicture(C, FImages, It.ImageIndex, It.Icon, Left0 + 9, Mid, Ink, Enabled);
     if Pic then Inc(Left0, 18 + 8);
-    TextAt(C, Left0, Mid, It.Caption, Ink);
+    PlaceText(C, Left0, Mid, It.Caption, Ink, True);
   end;
 end;
 
@@ -4999,6 +5107,7 @@ end;
 
 {$IFNDEF ANDROID}
 initialization
+  TextLineMessage := RegisterWindowMessage('D6Studio.TextLine');
 
 finalization
   OtherFaces.Free;

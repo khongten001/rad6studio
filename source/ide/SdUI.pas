@@ -108,7 +108,8 @@ procedure UIReduceFlickerOf(C: TControl);         // ... for C and what is insid
   measures that list no more. }
 procedure UITrackListWidth(List: TCustomListBox);
 procedure UIListRowWidth(List: TCustomListBox; Right: Integer);
-{ a header control above the list (in a parent that clips it) scrolls with the list's rows }
+{ a header control above the list (in a parent that clips it) scrolls with the list's rows, and a section
+  given another width paints the rows again }
 procedure UIListHeader(List: TCustomListBox; Header: TWinControl);
 { a list view's item chosen and given the caret; Show: scrolled into view }
 procedure UIChooseItem(It: TListItem; Show: Boolean = True);
@@ -698,6 +699,12 @@ function UIBarColor: TColor;
   item whose caption cannot hold it (a Reopen entry outside the code page), '' for its caption. }
 procedure UIModernMenus(Form: TCustomForm);
 procedure UIOwnerDrawMenus(Owner: TComponent);
+{ The packages loaded since the last call (the program itself left out) draw what they draw on the desktop window
+  (GetWindowDC, GetDCEx of GetDesktopWindow) while a menu window of the program is open into a DC off the screen.
+  The XP style of the RX / JVCL menu painters draws each item's frame lines on the desktop: with the desktop
+  composition of Windows 8 and later every such call waits for the composition and shows nothing - a menu of three
+  items took 380 ms, painted item after item. Called after a package is loaded, before its units initialize. }
+procedure UIMenusOffDesktop;
 { S as a menu item's caption, its "&" shown and no access key (a file's, a category's name) }
 function UINoAccel(const S: string): string;
 { Items' separators shown only where they separate visible items: none first, last or after another - for a menu
@@ -882,6 +889,7 @@ procedure InstallTestGuard; forward;
 var
   BaseX, BaseY, TextH: Integer;
   MetricsValid: Boolean;
+  OffDesktopDoneTo: PLibModule;    // LibModuleList as UIMenusOffDesktop last left it
 
 function UINonClientFont(Which: TUINonClientFont; var LF: TLogFont): Boolean;
 type
@@ -2210,6 +2218,8 @@ begin
     else FreeLibrary(Module);
   finally
     ExceptProc := OldExceptProc;
+    { the list entry UIMenusOffDesktop stopped at may have gone with the module: the next call goes over them all }
+    OffDesktopDoneTo := nil;
     { a module still loaded (another load of it holds it) keeps its hooks: they are live }
     if GetModuleFileName(Module, Name, Length(Name)) = 0 then
     begin
@@ -2966,9 +2976,39 @@ begin
     Items.Free;
   end;
 end;
+type
+  { UIListHeader's: a hook of the header, owned by it - a section given another width (dragged, or set in
+    code) paints the list's rows again: an owner-drawn row places its columns by the sections' widths }
+  THeaderWidthFollow = class(TUIWindowHook)
+  private
+    FList: TCustomListBox;
+  protected
+    procedure Hook(var Message: TMessage); override;
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
+  end;
+
+procedure THeaderWidthFollow.Hook(var Message: TMessage);
+var
+  N: PHDNotify;
+begin
+  FOldProc(Message);
+  if (Message.Msg <> CN_NOTIFY) or (FList = nil) or not FList.HandleAllocated then Exit;
+  N := PHDNotify(TWMNotify(Message).NMHdr);
+  if ((N^.Hdr.code = HDN_ITEMCHANGEDA) or (N^.Hdr.code = HDN_ITEMCHANGEDW)) and (N^.PItem <> nil) and
+    (N^.PItem^.Mask and HDI_WIDTH <> 0) then
+    InvalidateRect(FList.Handle, nil, False);
+end;
+
+procedure THeaderWidthFollow.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited Notification(AComponent, Operation);
+  if (Operation = opRemove) and (AComponent = FList) then FList := nil;
+end;
+
 procedure UIListHeader(List: TCustomListBox; Header: TWinControl);
 var
   T: TListTracker;
+  F: THeaderWidthFollow;
 begin
   UITrackListWidth(List);
   T := FindTracker(List);
@@ -2977,6 +3017,12 @@ begin
   Header.FreeNotification(T);
   { anchored now if the list has its window, else once it has (TListTracker.AnchorHeader) }
   if List.HandleAllocated then T.AnchorHeader else T.FAnchorPending := True;
+  if UIFindHook(Header, THeaderWidthFollow) = nil then
+  begin
+    F := THeaderWidthFollow.Create(Header, True);
+    F.FList := List;
+    List.FreeNotification(F);
+  end;
 end;
 
 procedure UINoListTracking(List: TCustomListBox);
@@ -6575,6 +6621,8 @@ const
 
 var
   MenuCBT: HHOOK;
+  MenuWindows: Integer;            // the menu windows of the thread that exist now
+  OffDesktopDC: HDC;               // the packages' drawing on the desktop while a menu is open
 
 { the top edge of a menu's frame under the open menu bar item, in the menu's background (DC: a
   WM_PRINT's, else the window's) }
@@ -6615,6 +6663,7 @@ begin
       begin
         SetWindowLong(Wnd, GWL_WNDPROC, Integer(Old));
         RemoveProp(Wnd, MenuProcProp);
+        Dec(MenuWindows);
       end;
   end;
 end;
@@ -6629,9 +6678,78 @@ begin
     Wnd := HWND(WParam);
     if (GetClassName(Wnd, Cls, SizeOf(Cls)) = 6) and (StrComp(Cls, '#32768') = 0) and
       (GetProp(Wnd, MenuProcProp) = 0) then
+    begin
       SetProp(Wnd, MenuProcProp, THandle(SetWindowLong(Wnd, GWL_WNDPROC, Integer(@MenuWndProc))));
+      Inc(MenuWindows);
+    end;
   end;
   Result := CallNextHookEx(MenuCBT, Code, WParam, LParam);
+end;
+
+{ the desktop window, while a menu window of the program is open }
+function MenuOverDesktop(Wnd: HWND): Boolean;
+begin
+  Result := (MenuWindows > 0) and (Wnd <> 0) and (Wnd = GetDesktopWindow);
+end;
+
+{ OffDesktopDC, made once: a memory DC with a 1 x 1 32-bit DIB, so that a bitmap made compatible with it has colours }
+function OffDesktop: HDC;
+var
+  Bits: PCardinal;
+  Bmp: HBITMAP;
+begin
+  if OffDesktopDC = 0 then
+  begin
+    OffDesktopDC := CreateCompatibleDC(0);
+    Bmp := UICreateDib32(1, 1, Bits);
+    if Bmp <> 0 then SelectObject(OffDesktopDC, Bmp);
+  end;
+  Result := OffDesktopDC;
+end;
+
+{ the packages' GetWindowDC, GetDCEx and ReleaseDC (UIMenusOffDesktop) }
+function MenuGetWindowDC(Wnd: HWND): HDC; stdcall;
+begin
+  if MenuOverDesktop(Wnd) then Result := OffDesktop
+  else Result := GetWindowDC(Wnd);
+end;
+
+function MenuGetDCEx(Wnd: HWND; Rgn: HRGN; Flags: DWORD): HDC; stdcall;
+begin
+  if MenuOverDesktop(Wnd) then
+  begin
+    { with these flags the region is the system's to delete }
+    if (Rgn <> 0) and (Flags and (DCX_INTERSECTRGN or DCX_EXCLUDERGN) <> 0) then DeleteObject(Rgn);
+    Result := OffDesktop;
+  end
+  else Result := GetDCEx(Wnd, Rgn, Flags);
+end;
+
+function MenuReleaseDC(Wnd: HWND; DC: HDC): Integer; stdcall;
+begin
+  if (DC <> 0) and (DC = OffDesktopDC) then Result := 1
+  else Result := ReleaseDC(Wnd, DC);
+end;
+
+procedure UIMenusOffDesktop;
+var
+  User: HMODULE;
+  M: PLibModule;
+begin
+  User := GetModuleHandle(user32);
+  { a module loaded is put first in the list: the ones before the first done are new }
+  M := LibModuleList;
+  while (M <> nil) and (M <> OffDesktopDoneTo) do
+  begin
+    if M.Instance <> HInstance then
+    begin
+      RedirectImport(M.Instance, GetProcAddress(User, 'GetWindowDC'), @MenuGetWindowDC);
+      RedirectImport(M.Instance, GetProcAddress(User, 'GetDCEx'), @MenuGetDCEx);
+      RedirectImport(M.Instance, GetProcAddress(User, 'ReleaseDC'), @MenuReleaseDC);
+    end;
+    M := M.Next;
+  end;
+  OffDesktopDoneTo := LibModuleList;
 end;
 
 type

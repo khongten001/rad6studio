@@ -16854,7 +16854,7 @@ begin
       successful compile, it closes by itself when all went well }
     Result := CompileWithProgress(FMain, Job.Builder.Compiler, Job.Project.FileName, Job.ConfigText, Dcc, Args, WorkDir,
       Job.Project.SearchPathList, Job.ForDebug or Job.ForRun or (FMain.FCompileBatch > 0) or FMain.FCompileNoWait or
-      EnvOptions.AutoCloseCompilerProgress, Work)
+      EnvOptions.AutoCloseCompilerProgress, False, Work) // NoLines: dcc32 reports positions
   else
   begin
     Busy(True);

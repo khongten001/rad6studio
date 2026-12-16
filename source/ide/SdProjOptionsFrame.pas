@@ -327,6 +327,7 @@ type
     procedure MoveForm(Src, Dst: TListBox; All: Boolean);
     procedure FillPackages(Select: TObject);
     procedure LayoutDirectories;
+    procedure SaveAndroid(P: TSdProject);
     function ProjectBase: string;
     function DirCombo(Sender: TObject): TComboBox;
     procedure LoadValues(const DprSource: string);
@@ -581,20 +582,20 @@ end;
 
 { Target Windows is a Win32 program's: greyed for Win64 (a Win64 program is Unicode already); the extension, the
   manifest's options and the execution level are a Windows program's: greyed for Android. A library or a package
-  runs in its host's process, whose manifest decides the DPI awareness and the execution level }
+  runs in its host's process, whose manifest decides the DPI awareness and the execution level. The Android pages
+  stay enabled for every platform: a project's Android options can be set before it is switched to Android }
 procedure TProjOptionsFrame.cbPlatformChange(Sender: TObject);
 var
   Why: string;
-  Windows, Defaults: Boolean;
+  Windows: Boolean;
 begin
   cbTargetWindows.Enabled := cbPlatform.ItemIndex = Ord(spWin32);
   Windows := cbPlatform.ItemIndex <> Ord(spAndroid);
-  { the default options' Android pages are those of the Android programs to come, whatever the default platform }
-  Defaults := (FProject <> nil) and FProject.IsDefaults;
-  UIEnableChildren(tsAndroid, not Windows or Defaults);
-  UIEnableChildren(tsAndroidAppearance, not Windows or Defaults);
-  if not Windows or Defaults then cbAppBarChange(nil);
-  if Defaults then
+  UIEnableChildren(tsAndroid, True);
+  UIEnableChildren(tsAndroidAppearance, True);
+  cbAppBarChange(nil);
+  { the default options name no program }
+  if (FProject <> nil) and FProject.IsDefaults then
   begin
     edAndroidPackage.Enabled := False;
     lblAndroidPackage.Enabled := False;
@@ -1300,7 +1301,7 @@ begin
     mmPreBuild.Lines.Text := P.BuildEvents(bePreBuild);
     mmPostBuild.Lines.Text := P.BuildEvents(bePostBuild);
     UIEnableChildren(tsBuildEvents, HasSource);
-    { Android: an Android project's own (the page is greyed for the other platforms: cbPlatformChange) }
+    { Android: the project's own, for every platform (a non-Android project keeps them only when changed: SaveAndroid) }
     ReadAndroidOptions(P, Android);
     if P.IsDefaults then
     begin
@@ -1354,6 +1355,67 @@ begin
     end;
 end;
 
+{ the .dof's Android section as text: what the options there are }
+function AndroidSectionText(P: TSdProject): string;
+var
+  L: TStringList;
+begin
+  L := TStringList.Create;
+  try
+    P.Dof.ReadSectionValues(AndroidSection, L);
+    Result := L.Text;
+  finally
+    L.Free;
+  end;
+end;
+
+{ the Android pages into the options: an Android project's, the default options' (for the Android programs to come),
+  and another platform's only when the pages differ from what they showed - a Windows program's .dof gets no Android
+  section of the values it was shown }
+procedure TProjOptionsFrame.SaveAndroid(P: TSdProject);
+var
+  Android: TDroidBuildOptions;
+  Saved: TStringList;
+  Shown: string;
+begin
+  if P.Dof = nil then Exit;
+  ReadAndroidOptions(P, Android);
+  Saved := nil;
+  try
+    if (P.Platform <> spAndroid) and not P.IsDefaults then
+    begin
+      { the whole .dof kept, so that putting it back leaves its sections in their order }
+      Saved := TStringList.Create;
+      P.Dof.GetStrings(Saved);
+      WriteAndroidOptions(P, Android);
+      Shown := AndroidSectionText(P);
+    end;
+    Android.Package := Trim(edAndroidPackage.Text);
+    Android.AppLabel := Trim(edAndroidLabel.Text);
+    Android.VersionCode := StrToIntDef(Trim(edAndroidVersionCode.Text), Android.VersionCode);
+    Android.VersionName := Trim(edAndroidVersionName.Text);
+    Android.MinSdk := StrToIntDef(Trim(edAndroidMinSdk.Text), Android.MinSdk);
+    Android.TargetSdk := StrToIntDef(Trim(edAndroidTargetSdk.Text), Android.TargetSdk);
+    Android.Debuggable := chkAndroidDebuggable.Checked;
+    Android.Permissions := mmAndroidPermissions.Lines.Text;
+    Android.Keystore := Trim(edAndroidKeystore.Text);
+    Android.Bundle := chkAndroidBundle.Checked;
+    if cbAndroidTheme.ItemIndex >= 0 then Android.Theme := cbAndroidTheme.ItemIndex;
+    if cbAndroidControls.ItemIndex >= 0 then Android.Controls := cbAndroidControls.ItemIndex;
+    if cbAppBar.ItemIndex >= 0 then Android.AppBar := cbAppBar.ItemIndex;
+    { the colour box holds a colour of its own (navy) unless the bar is 'This colour:' }
+    if cbAppBar.ItemIndex = 2 then Android.AppBarColor := ColorToRGB(clrAppBar.Selected);
+    if cbAppBarTitle.ItemIndex = 1 then Android.AppBarTitleColor := ColorToRGB(clrAppBarTitle.Selected)
+    else Android.AppBarTitleColor := clDefault;
+    Android.AppBarSubtitle := Trim(edAppBarSubtitle.Text);
+    Android.AppBarElevation := StrToIntDef(Trim(edAppBarElevation.Text), -1);
+    WriteAndroidOptions(P, Android);
+    if (Saved <> nil) and (AndroidSectionText(P) = Shown) then P.Dof.SetStrings(Saved);
+  finally
+    Saved.Free;
+  end;
+end;
+
 procedure TProjOptionsFrame.SaveOptions(var DprSource: string);
 var
   P: TSdProject;
@@ -1361,7 +1423,6 @@ var
   NewClasses, NewVars: TStringList;
   I, K, Map, Objs: Integer;
   Src, Cls, S, Old: string;
-  Android: TDroidBuildOptions;
 begin
   P := FProject;
   Old := P.OptionsText;
@@ -1396,30 +1457,7 @@ begin
     Modern program header }
   P.SetOptStr(ThemeSection, 'TargetExt', Trim(AppFileExt.Text));
   P.SetPlatform(TSdPlatform(cbPlatform.ItemIndex));
-  { Android: written into an Android project's options, and into the default options for the Android programs to come }
-  if (P.Platform = spAndroid) or P.IsDefaults then
-  begin
-    ReadAndroidOptions(P, Android);
-    Android.Package := Trim(edAndroidPackage.Text);
-    Android.AppLabel := Trim(edAndroidLabel.Text);
-    Android.VersionCode := StrToIntDef(Trim(edAndroidVersionCode.Text), Android.VersionCode);
-    Android.VersionName := Trim(edAndroidVersionName.Text);
-    Android.MinSdk := StrToIntDef(Trim(edAndroidMinSdk.Text), Android.MinSdk);
-    Android.TargetSdk := StrToIntDef(Trim(edAndroidTargetSdk.Text), Android.TargetSdk);
-    Android.Debuggable := chkAndroidDebuggable.Checked;
-    Android.Permissions := mmAndroidPermissions.Lines.Text;
-    Android.Keystore := Trim(edAndroidKeystore.Text);
-    Android.Bundle := chkAndroidBundle.Checked;
-    if cbAndroidTheme.ItemIndex >= 0 then Android.Theme := cbAndroidTheme.ItemIndex;
-    if cbAndroidControls.ItemIndex >= 0 then Android.Controls := cbAndroidControls.ItemIndex;
-    if cbAppBar.ItemIndex >= 0 then Android.AppBar := cbAppBar.ItemIndex;
-    Android.AppBarColor := ColorToRGB(clrAppBar.Selected);
-    if cbAppBarTitle.ItemIndex = 1 then Android.AppBarTitleColor := ColorToRGB(clrAppBarTitle.Selected)
-    else Android.AppBarTitleColor := clDefault;
-    Android.AppBarSubtitle := Trim(edAppBarSubtitle.Text);
-    Android.AppBarElevation := StrToIntDef(Trim(edAppBarElevation.Text), -1);
-    WriteAndroidOptions(P, Android);
-  end;
+  SaveAndroid(P);
   P.SetOptInt(ThemeSection, ThemeKey, Ord(chkThemes.Checked));
   P.SetTargetWindows(TSdTargetWindows(cbTargetWindows.ItemIndex));
   if cbDpiAwareness.Enabled then

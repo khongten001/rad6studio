@@ -41,12 +41,20 @@ type
 
   TW11HAlign = (whLeft, whCenter, whRight);
   TW11VAlign = (wvTop, wvCenter, wvBottom);
-  TW11TextFlag = (wtWrap, wtEllipsis);
+  { wtAside: a text beside what the control shows - a header above its field -, never its line of text
+    (TW11Painter.TextLine) }
+  TW11TextFlag = (wtWrap, wtEllipsis, wtAside);
   TW11TextFlags = set of TW11TextFlag;
 
   { The engine painters draw with: reAuto takes Direct2D where Windows has it,
     else GDI+; reDirect2D falls back to GDI+ too. }
   TW11RenderEngine = (reAuto, reGdiPlus, reDirect2D);
+
+const
+  { A line of text not known or not there: TW11PaintEngine.TextBaseline, TW11Painter.TextLine. }
+  W11NoTextLine = Low(Integer);
+
+type
 
   TW11PointF = record
     X, Y: Single;
@@ -150,6 +158,10 @@ type
       HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags); virtual;
     { S's extent, wrapped at MaxWidth when MaxWidth > 0; for '' the height of a line and no width. }
     function TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer): TSize; virtual;
+    { The baseline of S's first line as Text draws it in R, from the bitmap's top; W11NoTextLine when it
+      is not known (the base: an engine that does not say gives controls no line of text). }
+    function TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec; HAlign: TW11HAlign;
+      VAlign: TW11VAlign; Flags: TW11TextFlags): Integer; virtual;
     { Finishes what is drawn: the bitmap's pixels are current, GDI and the program may draw on its
       DC or write its pixels, and what the engine draws next goes over them. }
     procedure Flush; virtual;
@@ -177,6 +189,8 @@ type
     FStates: array of TW11PainterState;
     FPath: TW11Path;
     FCanvas: TCanvas;
+    FLineWanted: Boolean;
+    FLineLeft, FLineBase: Integer;
     function CanvasFor: TCanvas;
     function GetDCHandle: HDC;
     function GetBits: Pointer;
@@ -230,6 +244,12 @@ type
     procedure Text(const S: WideString; const R: TRect; const Font: TW11FontSpec; Color: TW11Color;
       HAlign: TW11HAlign = whLeft; VAlign: TW11VAlign = wvCenter; Flags: TW11TextFlags = [wtEllipsis]);
     function TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer = 0): TSize;
+    { From now on Text keeps the first line of text it draws - not an icon's, not wtAside's -, which
+      TextLine gives: its baseline and, when it is left-aligned, where it begins (else Left is
+      W11NoTextLine), from the bitmap's top-left; False while none is drawn. A control's line of text
+      for the Form Designer's snap lines (TW11Control.TextLine). }
+    procedure StartTextLine;
+    function TextLine(var Left, Base: Integer): Boolean;
     { Image Index of Images at (X, Y), greyed when not Enabled. }
     procedure DrawImage(Images: TCustomImageList; Index, X, Y: Integer; Enabled: Boolean = True);
     { Graphic (a bitmap, an icon, a metafile ...) scaled to cover R and cut to an
@@ -629,6 +649,12 @@ function TW11PaintEngine.TextSize(const S: WideString; const Font: TW11FontSpec;
 begin
   Result.cx := 0;
   Result.cy := Font.Height;
+end;
+
+function TW11PaintEngine.TextBaseline(const S: WideString; const R: TRect; const Font: TW11FontSpec;
+  HAlign: TW11HAlign; VAlign: TW11VAlign; Flags: TW11TextFlags): Integer;
+begin
+  Result := W11NoTextLine;
 end;
 
 procedure TW11PaintEngine.Flush;
@@ -1086,6 +1112,35 @@ begin
   B := R;
   OffsetRect(B, FOriginX, FOriginY);
   FEngine.Text(S, B, Font, Color, HAlign, VAlign, Flags);
+  if FLineWanted and (FLineBase = W11NoTextLine) and not (wtAside in Flags) and
+    (Font.Name <> W11IconFontName) then
+  begin
+    FLineBase := FEngine.TextBaseline(S, B, Font, HAlign, VAlign, Flags);
+    if (FLineBase <> W11NoTextLine) and (HAlign = whLeft) then
+      FLineLeft := B.Left;
+  end;
+end;
+
+procedure TW11Painter.StartTextLine;
+begin
+  FLineWanted := True;
+  FLineLeft := W11NoTextLine;
+  FLineBase := W11NoTextLine;
+end;
+
+function TW11Painter.TextLine(var Left, Base: Integer): Boolean;
+begin
+  Result := FLineWanted and (FLineBase <> W11NoTextLine);
+  if Result then
+  begin
+    Left := FLineLeft;
+    Base := FLineBase;
+  end
+  else
+  begin
+    Left := W11NoTextLine;
+    Base := W11NoTextLine;
+  end;
 end;
 
 function TW11Painter.TextSize(const S: WideString; const Font: TW11FontSpec; MaxWidth: Integer): TSize;

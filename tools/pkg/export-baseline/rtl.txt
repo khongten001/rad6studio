@@ -171,3 +171,5 @@
 +Uxtheme::OpenThemeData
 +Uxtheme::SetThemeAppProperties
 +Uxtheme::SetWindowTheme
++System::HeapSnapshotProc
++Sysutils::SysUtf8Api

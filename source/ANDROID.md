@@ -66,7 +66,7 @@ Under the debugger the program takes the changes too; to see a change that needs
 
 ## Android General page (Project Options) (Project|Options)
 
-Use the General page under Android in Project Options to describe the package of an Android program; its look is on the Appearance page beside it. Choose Android in the tree to open it at this page. The pages are greyed unless *Target platform* on the Application page is Android, but for the default options (Project|Options with no project open), where they set what a new Android program starts with - all but its package name and label.
+Use the General page under Android in Project Options to describe the package of an Android program; its look is on the Appearance page beside it. Choose Android in the tree to open it at this page. The pages can be set whatever *Target platform* on the Application page says, so a project's Android options can be ready before it is switched to Android. For the default options (Project|Options with no project open) they set what a new Android program starts with - all but its package name and label, which are greyed there.
 
 ### Package
 
@@ -97,7 +97,7 @@ The program's launcher icon is its icon on the Application page.
 
 ## Android Appearance page (Project Options) (Project|Options)
 
-Use the Appearance page under Android in Project Options to choose how an Android program looks: its theme, its controls' look and its top app bar, the bar at the top of the screen that shows the form's caption. The page is greyed unless *Target platform* on the Application page is Android.
+Use the Appearance page under Android in Project Options to choose how an Android program looks: its theme, its controls' look and its top app bar, the bar at the top of the screen that shows the form's caption. The page can be set whatever *Target platform* on the Application page says; its options take effect when the platform is Android.
 
 ### Look
 
@@ -226,6 +226,8 @@ Override Paint and draw on Canvas in the control's pixels. The base gives what M
 - FillBox (a box with round corners, a fill and a frame), FillShadow (an elevated box's shadow), WriteText and WriteTextCentred, DrawIcon (a TMaterialIcon); DrawBadge and DrawIconBadge for a badge, BadgeSize its size.
 
 Three bases serve common kinds of control: TMaterialEditControl holds an edit - its Text, OnChange, EditFocused; you place the edit in PlaceEdit - as the text field and the search bar do; TMaterialChoice keeps which of its items are checked - ItemIndex, MultiSelect, Checked, OnChange; you give ItemCount and call Toggle on a tap - as the chip group and the segmented button do; and TSheetMotion moves a sheet with the finger - drags, flings, the dimmed form under it and Back - for the navigation drawer and the bottom sheet.
+
+The first text your Paint writes is the control's line of text in the Form Designer: another control snaps onto its baseline and, unless you wrote it with WriteTextCentred, onto where it begins. A control whose text lies in a window of its own, as TMaterialEditControl's edit, returns that control from TextLineControl.
 
 Call Redraw from the setters of the properties that change the picture, and override MouseDown, MouseMove and MouseUp for the touches - on Android a touch keeps coming to the control until the finger is lifted, and a tap is its Click. Use the units of the Android runtime only (The Android runtime's units); `{$IFDEF ANDROID}` marks what differs.
 

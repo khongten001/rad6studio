@@ -4984,6 +4984,12 @@ end;
 const
   NoTextLine = Low(Integer);
 
+var
+  { RegisterWindowMessage('D6Studio.TextLine'): a control of a design package tells its line of text - LParam a PTPoint
+    set to where its text begins (X; NoTextLine: at no fixed place) and its baseline (Y), from its top-left; the result
+    1 when it did, another but 0 a child control whose line is its (an edit inside it), 0 none }
+  TextLineMessage: Cardinal;
+
 { the metrics of Font, and the box DrawText gives S in it with Flags (Width: where words break) }
 function TextBox(Font: TFont; out TM: TTextMetric; const S: string; Width: Integer; Flags: UINT): TRect;
 var
@@ -5005,9 +5011,14 @@ end;
 { C's line of text as Windows and the VCL draw it, from C's top-left: the baseline of its first
   line, and where its text begins when it begins at the same place whatever the text is (not a
   push button's or a centred caption's). Labels, edits and memos, combo boxes, check boxes and
-  radio buttons, push buttons, static texts, group boxes and panels have one; other controls none }
+  radio buttons, push buttons, static texts, group boxes and panels have one; so does a control that tells its own
+  (TextLineMessage: the Material and the Windows 11 controls); other controls none }
 function TextLineOf(C: TControl): TTextLine;
 var
+  Line: TPoint;
+  Answer, I: Integer;
+  Child: TControl;
+  Origin: TPoint;
   TM: TTextMetric;
   R, E: TRect;
   P: TPoint;
@@ -5024,6 +5035,37 @@ begin
   Result.Bounds := C.BoundsRect;
   Result.Left := NoTextLine;
   Result.Base := NoTextLine;
+  Line := Point(NoTextLine, NoTextLine);
+  Answer := C.Perform(TextLineMessage, 0, Integer(@Line));
+  if Answer = 1 then
+  begin
+    Result.Left := Line.X;
+    Result.Base := Line.Y;
+    Exit;
+  end;
+  if (Answer <> 0) and (C is TWinControl) then
+  begin
+    { the child's line, from C's top-left: its place in C's client area, which lies inside C's frame }
+    for I := 0 to TWinControl(C).ControlCount - 1 do
+      if Integer(TWinControl(C).Controls[I]) = Answer then
+      begin
+        Child := TWinControl(C).Controls[I];
+        Result := TextLineOf(Child);
+        Result.Bounds := C.BoundsRect;
+        Origin := Child.BoundsRect.TopLeft;
+        if TWinControl(C).HandleAllocated then
+        begin
+          GetWindowRect(TWinControl(C).Handle, R);
+          Origin := C.ClientToScreen(Origin);
+          Dec(Origin.X, R.Left);
+          Dec(Origin.Y, R.Top);
+        end;
+        if Result.Left <> NoTextLine then Inc(Result.Left, Origin.X);
+        if Result.Base <> NoTextLine then Inc(Result.Base, Origin.Y);
+        Exit;
+      end;
+    Exit;
+  end;
   if C is TCustomLabel then
   begin
     { the label's own layout: DrawText in its client area, centred or at the bottom by the
@@ -9460,6 +9502,7 @@ end;
 
 initialization
   DesignEnv := TDesignEnvironment.Create;
+  TextLineMessage := RegisterWindowMessage('D6Studio.TextLine');
 
 finalization
   FreeAndNil(DesignEnv);

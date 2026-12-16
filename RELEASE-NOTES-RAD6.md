@@ -7,6 +7,22 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.2.2.2] - 2026-12-16
+
+The shared source tree is D6 Studio 2.2.2.1's (d7studio 2.2.2.1): the Form Designer's snap lines align a control with the text of the Material controls and the Windows 11 components; the AI Assistant's model list is brought up to date and a newer list's changes are merged into the user's file; the Android pages of Project Options can be set on any platform; the palette's columns follow a header resize and cut long text with an ellipsis; XP-style expert menus open at once; a form that starts maximized keeps its controls' anchors.
+
+### Changed
+
+- **Form designer**: snap lines also snap onto the text baseline and the start of the text of the Material controls and the Windows 11 components; a Material control of your own gives the first text its `Paint` writes (or its edit, `TextLineControl`), and a control of any package can answer the message `D6Studio.TextLine`.
+- **AI Assistant**: the list of models brought up to date (OpenAI's GPT-6.3 Astra, Qwen 4 and Qwen 3.8, GLM 5.4, Devstral Small 2 and Kimi K3.1 Pro); your own list of providers and models takes the changes of a newer version's list and keeps what you changed, with `providers.base.json` beside it.
+- **IDE**: the Android pages of Project Options can be set for a project of any platform; Environment Options Palette follows a resized header column and ends long text with an ellipsis; menus of experts drawn in the XP style open at once instead of painting item after item.
+- **Components**: the Windows 11 components give the Form Designer their line of text - the first text a control draws, a header above a field left out (`wtAside`); `TW11Control.TextLine` and `TW11PaintEngine.TextBaseline` for controls and engines of your own.
+
+### Fixed
+
+- **Compiling a Delphi project**: compiling a new or just-opened Delphi project with *Show compiler progress* on could raise an access violation at address 00000000 before the compiler ran: the dialog's new `NoLines` flag was not passed, so the compile work method pointer (nil for a Delphi compile) was bound to it and invoked as a Boolean. The call now passes `False` for `NoLines` and the work separately.
+- **RTL/VCL**: a form that starts maximized (`WindowState = wsMaximized`) keeps its controls' anchors, also on panels aligned to its edges, and restores to its normal size and place; the fix is in the C++Builder 6 payload (`patch\Update4`) and the Delphi 6 patch (`patch\Update2`) follows D6 Studio 2.2.2.1's. The IDE, `cb6build.exe` and the experts were rebuilt against the new packages.
+
 ## [2.2.2.1] - 2026-12-15
 
 A fix release: Devart's UniDAC design package loads again, and *Help | Create Bug Report* works.

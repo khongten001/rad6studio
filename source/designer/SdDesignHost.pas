@@ -1724,6 +1724,8 @@ begin
             RTL's UTF-8 shims, as SysUtils.LoadPackage would set them (Utf8Mode) }
           InstallUtf8ShimsForModules;
           RedirectExeName;
+          { its menus' drawing on the desktop goes off the screen (and that of what it brought along) }
+          UIMenusOffDesktop;
           try
             InitializePackage(E.Module);
           finally

@@ -35,6 +35,7 @@ class TMaterialControl : public TCustomControl
   void * FPictureBits;
   int FPictureW, FPictureH, FPictureDpi;
   TColor FPictureGround;
+  int FTextLeft, FTextBase;
   void DropPicture();
   TColor ParentGround();
   void SetColors(TMaterialColors Value);
@@ -73,6 +74,8 @@ class TMaterialControl : public TCustomControl
   virtual void MouseUp(TMouseButton Button, TShiftState Shift, int X, int Y);
   void CMTextChanged(TMessage &Message);
   virtual void PaintWindow(HDC DC);
+  virtual bool TextLine(int &Left, int &Base);
+  virtual TControl TextLineControl();
   virtual void WndProc(TMessage &Message);
   public:
   virtual TMaterialControl(TComponent AOwner);
@@ -171,6 +174,7 @@ class TMaterialEditControl : public TMaterialControl
   virtual void TextChanged();
   virtual bool FocusAt(int X, int Y);
   virtual void MouseDown(TMouseButton Button, TShiftState Shift, int X, int Y);
+  virtual TControl TextLineControl();
   void CMTextChanged(TMessage &Message);
   void CMFontChanged(TMessage &Message);
   __property bool EditFocused;
@@ -836,3 +840,4 @@ String BadgeText(int Value);
 TPoint BadgeSize(TCanvas C, int Value);
 void DrawBadge(TCanvas C, TRect R, int Value);
 void DrawIconBadge(TCanvas C, int X, int Y, int Value);
+extern unsigned TextLineMessage;

@@ -155,7 +155,7 @@ While you drag a control to move or size it, an edge that comes within the snap 
 - the usual spacing beside another control;
 - the margin inside the container's edges.
 
-A control you move also snaps by its text: its caption's baseline onto another control's (a label beside an edit, a check box, a button or a panel), and the start of its text onto where another control's text begins. Such a line is dashed.
+A control you move also snaps by its text: its caption's baseline onto another control's (a label beside an edit, a check box, a button, a panel, a Material control or a Windows 11 component), and the start of its text onto where another control's text begins. Such a line is dashed. A control whose text is centred, such as a tab or a segmented button, snaps by its baseline only; a Windows 11 field with a header snaps by the text in its field, not by its header.
 
 Where no line is near, the grid snaps as before. The keyboard's moves and sizes stay steps of one pixel.
 
@@ -675,7 +675,7 @@ Use the Application page of Project Options to set the program's title, icon and
 | DPI awareness | What the program's manifest says about the display scale: Unaware, System aware, Per monitor, or Per monitor V2 (the default). See [[dpi_awareness]]. |
 | Execution level | The rights the program asks for when it starts: As invoker (the default), Highest available, or Require administrator. See [[program_manifest]]. |
 
-Target Windows, DPI awareness and Execution level are greyed for a library or a package: the manifest of the program that loads it decides. For Android, the options of a Windows program are greyed and the pages under Android have the package's ([[prj_android]]).
+Target Windows, DPI awareness and Execution level are greyed for a library or a package: the manifest of the program that loads it decides. For Android, the options of a Windows program are greyed; the pages under Android have the package's ([[prj_android]]), and they can be set for any platform.
 
 @topic prj_compiler
 @title Compiler

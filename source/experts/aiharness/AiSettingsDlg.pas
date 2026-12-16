@@ -167,6 +167,11 @@ begin
     else D.ProvidersNote.Caption := 'The list the assistant came with applies.';
     if FileExists(ProviderFile) then D.ProvidersNote.Hint := ProviderFile
     else D.ProvidersNote.Hint := D.ProvidersNote.Caption;
+    if ProviderFileApplies and (ProviderFileUpdate <> '') then
+    begin
+      D.ProvidersNote.Caption := 'Your own list applies (updated): ' + ExtractFileName(ProviderFile);
+      D.ProvidersNote.Hint := D.ProvidersNote.Hint + #13#10#13#10 + ProviderFileUpdate;
+    end;
     D.LoadBackend;
     Result := D.ShowModal = mrOk;
     EditList := Result and D.FEditList;

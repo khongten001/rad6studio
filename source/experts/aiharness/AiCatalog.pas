@@ -18,6 +18,10 @@ unit AiCatalog;
       it is the catalog, in place of the linked one. MakeProviderFile writes it from the linked
       one; the watch (WatchProviderFile) reads it again whenever it is saved and tells the
       listeners, or says what is wrong with it - the providers then stay as they were.
+    * A newer package's linked catalog is brought into the user's three ways: ProviderBaseFile keeps
+      the linked catalog the user's was made from or last brought up to date with, and what changed
+      from it to the linked one now goes into the user's, unless the user changed that too
+      (MergeProviderCatalog) - once, when the providers are made, and said.
     * An entry with a built-in provider's id (a registered class's) gives that provider its
       models, and may give it another name, address, key variable, whether it needs a key and,
       when it speaks OpenAI's API, its protocol. An entry with another id defines a provider. An
@@ -49,6 +53,16 @@ function ProviderFile: string;
 function ProviderFileApplies: Boolean;
 { ProviderFile written from the linked catalog when it is not there; True when it was written }
 function MakeProviderFile: Boolean;
+{ the linked catalog ProviderFile was made from or last brought up to date with }
+function ProviderBaseFile: string;
+{ Mine, the user's catalog, brought up to date with Theirs, a newer linked one: what changed from
+  Base - the linked catalog Mine was made from - to Theirs goes into it (providers and models added
+  or removed, a member's value changed), unless Mine changed that itself; a provider or model Mine
+  removed is not added again. Base nil (a file made before the base was kept): only models added to
+  the providers Mine lists. A new object (the caller frees it); Notes gets a line for each change }
+function MergeProviderCatalog(Mine, Base, Theirs: TJson; Notes: TStrings): TJson;
+{ what the update of ProviderFile with a newer linked catalog brought into it ('' none, this session) }
+function ProviderFileUpdate: string;
 { ProviderFile read again when it changed - saved, made or deleted - since the providers were
   made: True when the providers changed (the listeners are told). Problem: what is wrong with the
   file - it was not read, and the providers stay as they were; or entries were left out -, said
@@ -92,6 +106,7 @@ var
                                  // '*': it could not be read then, to be tried again)
   FileProblem: string;           // what was wrong with it, not said yet
   FileApplied: Boolean;          // the providers are its
+  FileUpdate: string;            // what the last update with a newer linked catalog brought into it
 
 function CatalogHost: TCatalogHost;
 begin
@@ -370,8 +385,16 @@ end;
 const
   { what the file the user is given says of itself: a member the reader does not read }
   FileNote = '"_comment": "The AI assistant''s providers and models. While this file is here it replaces the list ' +
-    'the assistant came with, and a change applies when the file is saved. Delete it to go back to that list. ' +
+    'the assistant came with, and a change applies when the file is saved; a newer version of the assistant brings ' +
+    'the changes of its list into it and keeps yours. Delete it to go back to that list. ' +
     'The format: https://github.com/iznoguuud/d6studio/blob/main/source/experts/aiharness/README.md#providers-and-models",';
+  { the lines of an update said at most }
+  UpdateLines = 20;
+
+function ProviderBaseFile: string;
+begin
+  Result := HarnessDataFolder + 'providers.base.json';
+end;
 
 function MakeProviderFile: Boolean;
 var
@@ -385,16 +408,247 @@ begin
   if P > 0 then Insert(#13#10'  ' + FileNote, Text, P + 1);
   ForceDirectories(ExtractFilePath(ProviderFile));
   WriteFileBytes(ProviderFile, Text);
+  WriteFileBytes(ProviderBaseFile, LinkedProviderCatalog);
 end;
 
-{ AiCore's loader: the user's catalog when it can be read - what it leaves out kept to be said -,
-  else the linked one }
+function ProviderFileUpdate: string;
+begin
+  Result := FileUpdate;
+end;
+
+{ ---------------------------------------------------------------- the three-way update }
+
+function SameJson(A, B: TJson): Boolean;
+begin
+  if (A = nil) or (B = nil) then Result := A = B
+  else Result := A.ToJson = B.ToJson;
+end;
+
+{ an entry's id: a provider's or a model's ('' when it has none) }
+function EntryId(E: TJson): string;
+begin
+  Result := '';
+  if (E <> nil) and E.IsObject then Result := Trim(E.Str('id'));
+end;
+
+{ the entry of List (an array; may be nil) with the id }
+function FindEntry(List: TJson; const Id: string): TJson;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if (List = nil) or (Id = '') then Exit;
+  for I := 0 to List.Count - 1 do
+    if SameText(EntryId(List.Item(I)), Id) then
+    begin
+      Result := List.Item(I);
+      Exit;
+    end;
+end;
+
+{ the index of the entry with the id in L (TJson entries); -1 when none has it }
+function EntryIndex(L: TList; const Id: string): Integer;
+begin
+  Result := L.Count - 1;
+  while (Result >= 0) and ((Id = '') or not SameText(EntryId(TJson(L[Result])), Id)) do Dec(Result);
+end;
+
+procedure MergeEntry(Into, Base, Theirs: TJson; const Path: string; Notes: TStrings); forward;
+
+{ a list of entries with ids (the providers, a provider's models) merged into a new array: Mine's
+  entries in Mine's order - one Theirs removed gone when Mine left it as Base had it, the others
+  merged -, then Theirs' new ones, each after the entry Theirs has before it. Path: the provider's
+  id and a space for its models ('' for the providers, which are added only with a Base) }
+function MergeList(Mine, Base, Theirs: TJson; const Path: string; Notes: TStrings): TJson;
+var
+  L: TList;
+  I, K, At: Integer;
+  M, B, T, E: TJson;
+  Id: string;
+begin
+  { the merged entries; L owns them until they go into the result }
+  L := TList.Create;
+  try
+    for I := 0 to Mine.Count - 1 do
+    begin
+      M := Mine.Item(I);
+      Id := EntryId(M);
+      B := FindEntry(Base, Id);
+      T := FindEntry(Theirs, Id);
+      if (B <> nil) and (T = nil) and SameJson(M, B) then
+      begin
+        Notes.Add(Path + Id + ': removed');
+        Continue;
+      end;
+      E := M.Clone;
+      L.Add(E);
+      if (T <> nil) and E.IsObject then MergeEntry(E, B, T, Path + Id, Notes);
+    end;
+    for I := 0 to Theirs.Count - 1 do
+    begin
+      T := Theirs.Item(I);
+      Id := EntryId(T);
+      if (Id = '') or (FindEntry(Mine, Id) <> nil) then Continue;
+      { one Mine removed stays removed; without a Base only a provider's models are added }
+      if Base <> nil then
+      begin
+        if FindEntry(Base, Id) <> nil then Continue;
+      end
+      else if Path = '' then Continue;
+      At := 0;
+      for K := I - 1 downto 0 do
+        if EntryIndex(L, EntryId(Theirs.Item(K))) >= 0 then
+        begin
+          At := EntryIndex(L, EntryId(Theirs.Item(K))) + 1;
+          Break;
+        end;
+      L.Insert(At, T.Clone);
+      Notes.Add(Path + Id + ': added');
+    end;
+    Result := TJson.NewArray;
+    for I := 0 to L.Count - 1 do Result.Add(TJson(L[I]));
+    L.Clear;
+  finally
+    for I := 0 to L.Count - 1 do TObject(L[I]).Free;
+    L.Free;
+  end;
+end;
+
+{ Into, a copy of Mine's entry, takes Theirs' changes of Base: a member whose value Mine left as Base
+  had it gets Theirs' (or goes); the lists of entries are merged. Without a Base only the lists }
+procedure MergeEntry(Into, Base, Theirs: TJson; const Path: string; Notes: TStrings);
+var
+  Names: TStringList;
+  I: Integer;
+  N: string;
+  M, B, T: TJson;
+begin
+  Names := TStringList.Create;
+  try
+    for I := 0 to Theirs.Count - 1 do Names.Add(Theirs.Name(I));
+    if Base <> nil then
+      for I := 0 to Base.Count - 1 do
+        if Names.IndexOf(Base.Name(I)) < 0 then Names.Add(Base.Name(I));
+    for I := 0 to Names.Count - 1 do
+    begin
+      N := Names[I];
+      if N = 'id' then Continue;
+      M := Into.Get(N);
+      T := Theirs.Get(N);
+      B := nil;
+      if Base <> nil then B := Base.Get(N);
+      if (M <> nil) and M.IsArray and (T <> nil) and T.IsArray and ((B = nil) or B.IsArray) then
+      begin
+        if (Base = nil) or not SameJson(B, T) then
+          Into.Put(N, MergeList(M, B, T, Path + ' ', Notes));
+      end
+      else if (Base <> nil) and not SameJson(B, T) and SameJson(M, B) then
+      begin
+        if T = nil then Into.Remove(N) else Into.Put(N, T.Clone);
+        Notes.Add(Path + ': ' + N + ' changed');
+      end;
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+function MergeProviderCatalog(Mine, Base, Theirs: TJson; Notes: TStrings): TJson;
+var
+  MineList, BaseList, TheirList: TJson;
+begin
+  Result := Mine.Clone;
+  MineList := Result.Arr('providers');
+  TheirList := Theirs.Arr('providers');
+  BaseList := nil;
+  if Base <> nil then BaseList := Base.Arr('providers');
+  if (MineList <> nil) and (TheirList <> nil) then
+    Result.Put('providers', MergeList(MineList, BaseList, TheirList, '', Notes));
+end;
+
+{ a catalog as the user's file is written: indented, each model on a line of its own }
+function CatalogFileText(Catalog: TJson): string;
+var
+  C, Providers, E, Models, Lines: TJson;
+  I, K: Integer;
+begin
+  C := Catalog.Clone;
+  try
+    Providers := C.Arr('providers');
+    if Providers <> nil then
+      for I := 0 to Providers.Count - 1 do
+      begin
+        E := Providers.Item(I);
+        if not E.IsObject then Continue;
+        Models := E.Arr('models');
+        if Models = nil then Continue;
+        Lines := TJson.NewArray;
+        for K := 0 to Models.Count - 1 do Lines.Add(TJson.NewRaw(Models.Item(K).ToJson));
+        E.Put('models', Lines);
+      end;
+    Result := C.ToPrettyJson;
+  finally
+    C.Free;
+  end;
+end;
+
+{ ProviderFile brought up to date when the linked catalog is not the one it was last brought up to
+  date with (ProviderBaseFile): what changed in it ('' none). A file that cannot be read now, or is no
+  catalog, is left as it is and tried again the next time }
+function UpdateProviderFile: string;
+var
+  Linked, BaseText, Error: string;
+  Mine, Base, Theirs, Merged: TJson;
+  Notes: TStringList;
+  I: Integer;
+begin
+  Result := '';
+  if not FileExists(ProviderFile) then Exit;
+  Linked := LinkedProviderCatalog;
+  BaseText := '';
+  if FileExists(ProviderBaseFile) then BaseText := ReadFileBytes(ProviderBaseFile);
+  if BaseText = Linked then Exit;
+  if not ReadProviderFile(Mine, Error) or (Mine = nil) then Exit;
+  Base := nil;
+  Theirs := nil;
+  Merged := nil;
+  Notes := TStringList.Create;
+  try
+    if BaseText <> '' then Base := ParseProviderCatalog(BaseText, Error);
+    Theirs := ParseProviderCatalog(Linked, Error);
+    if Theirs = nil then Exit;
+    Merged := MergeProviderCatalog(Mine, Base, Theirs, Notes);
+    if Notes.Count > 0 then WriteFileBytes(ProviderFile, CatalogFileText(Merged));
+    WriteFileBytes(ProviderBaseFile, Linked);
+    if Notes.Count = 0 then Exit;
+    Result := 'The assistant came with a newer list of providers and models. Its changes were brought into ' +
+      'your file, and yours were kept:';
+    for I := 0 to Notes.Count - 1 do
+      if I < UpdateLines then Result := Result + #13#10'- ' + Utf8ToIde(Notes[I])
+      else
+      begin
+        Result := Result + #13#10 + Format('- and %d more', [Notes.Count - I]);
+        Break;
+      end;
+  finally
+    Notes.Free;
+    Merged.Free;
+    Theirs.Free;
+    Base.Free;
+    Mine.Free;
+  end;
+end;
+
+{ AiCore's loader: the user's catalog when it can be read - brought up to date with a newer linked
+  one first, what it leaves out kept to be said -, else the linked one }
 procedure LoadCatalogs(Providers: TList);
 var
   J: TJson;
-  Error: string;
+  Error, Update: string;
   Problems: TStringList;
 begin
+  Update := UpdateProviderFile;
+  if Update <> '' then FileUpdate := Update;
   FileStampSeen := KitFileStamp(ProviderFile);
   FileProblem := '';
   Problems := nil;
@@ -416,6 +670,9 @@ begin
     Problems.Free;
     J.Free;
   end;
+  { said with what is wrong with it, in the same box }
+  if (Update <> '') and (FileProblem <> '') then FileProblem := Update + #13#10#13#10 + FileProblem
+  else if Update <> '' then FileProblem := Update;
 end;
 
 function CheckProviderFile(out Problem: string): Boolean;

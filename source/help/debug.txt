@@ -1091,6 +1091,8 @@ To use a list of your own:
 
 While that file is there it is the list, in place of the one the assistant came with. Delete it to go back. A file that is not valid JSON, or an entry that cannot be used, is reported in a message box.
 
+When a newer version of the assistant comes with a newer list, the changes of that list are brought into your file the next time the IDE starts: new providers and models are added, the ones it no longer has are removed, and new defaults, prices and context windows are taken. What you changed yourself is kept: a value you changed stays, a model you changed stays even when the new list drops it, and a provider or model you removed is not added again. A message box lists what changed, and so does the hint of the line in **Settings**, which then says *(updated)*. The file `providers.base.json` beside yours keeps the list your file was last brought up to date with; leave it there. A file made by an earlier version of the assistant, which has no such file beside it, gets only the new models of the providers it lists.
+
 ```
 {
   "format": 1,
