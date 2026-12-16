@@ -34,6 +34,10 @@ function DelphiRoot: string;
 { the folder of the files Delphi 6 keeps in its Bin, with a trailing backslash: DelphiRoot + 'Bin\' }
 function DelphiBin: string;
 
+{ the folder of Delphi 6's CLX sources (QForms, QControls, Qt ...), with a trailing backslash: DelphiRoot +
+  'Source\Clx\' }
+function DelphiClxDir: string;
+
 { the folder of a Delphi 6 installed beside this build - the Delphi IDE's own registry key, which a
   C++Builder build (RAD6) does not look at for DelphiRoot - with a trailing backslash; '' when
   there is none. Its Bin holds Delphi's sample components, for the Delphi projects opened here. }
@@ -172,6 +176,11 @@ end;
 function DelphiBin: string;
 begin
   Result := DelphiRoot + 'Bin\';
+end;
+
+function DelphiClxDir: string;
+begin
+  Result := DelphiRoot + 'Source\Clx\';
 end;
 
 function InstalledDelphi6: string;

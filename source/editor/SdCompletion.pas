@@ -883,10 +883,11 @@ begin
     else
       for J := 0 to N - 1 do
       begin
-        { the parameter at the caret bold on the accent box (bold alone does not show with every
-          font: a semi-bold face is drawn the same in bold), the delimiter after it plain }
+        { the parameter at the caret bold, on the accent box when there are others to tell it from
+          (bold alone does not show with every font: a semi-bold face is drawn the same in bold),
+          the delimiter after it plain }
         if J = FActiveParam then Style := [fsBold] else Style := [];
-        AddCodeRuns(Runs, FHints[I].Params[J], True, Style, J = FActiveParam);
+        AddCodeRuns(Runs, FHints[I].Params[J], True, Style, (J = FActiveParam) and (N > 1));
         if J < N - 1 then AddCodeRuns(Runs, FDelimiter, True);
       end;
     AddTipLine(Lines, Runs);

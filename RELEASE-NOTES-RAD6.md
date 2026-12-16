@@ -7,6 +7,21 @@ file lists the port's own changes. The shared IDE's features and changes are in
 The newest version comes first. The version is the one *Help | About* shows and the setup's file
 name carries.
 
+## [2.2.2.4] - 2026-12-16
+
+The shared IDE is D6 Studio 2.2.2.3's (d7studio 2.2.2.3): the parameter hint marks the current parameter on a highlighted background only when the routine has more than one parameter, completion no longer offers CLX unit names outside CLX projects, and the Object Inspector's scroll bar shows only when its rows do not fit. A C++Builder 6 form's text in a character set outside the system code page (Korean on a Chinese Windows, for example) now shows at run time as it does at design time.
+
+### Changed
+
+- **Code editor**: parameter hints mark the current parameter on a highlighted background with no frame only when the routine has more than one parameter.
+- **Form designer**: the Object Inspector's scroll bar shows only while the properties or events do not fit, and the values get its room otherwise.
+- **C++Builder 6**: a Win32 C++Builder project whose Target Windows is Windows 10 1903 or later (UTF-8 code page) gets D6 Studio's manifest - the UTF-8 code page, the visual styles, the DPI awareness and the execution level of Project Options - in its `.res`, before a build or when the options are saved. A new RAD Studio C++Builder project defaults to that Target Windows. C++Builder sources are kept in UTF-8 (without a byte order mark), so their string literals match the program's code page; a source in another code page is converted to UTF-8 when it is opened.
+
+### Fixed
+
+- **Code editor**: completion no longer offers the names of Delphi 6's CLX units (QForms, QGraphics, Qt ...) outside CLX projects.
+- **C++Builder 6**: a form's text in Korean (or any characters outside the system code page) showed correctly in the designer but as question marks or garbled text at run time. The project's program now runs in UTF-8 mode (the manifest in its `.res`), and its form's Unicode text displays as designed.
+
 ## [2.2.2.3] - 2026-12-16
 
 The shared IDE is D6 Studio 2.2.2.2's: an expert that asks for a project's modules no longer opens all of its units, and a project source changed while it is not open gets no tab until shown. C++Builder 6 Professional (Update 4) is supported alongside Enterprise.

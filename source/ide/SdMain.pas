@@ -14646,13 +14646,7 @@ end;
   page can be opened (an expert refused it) is the file written, in its encoding. }
 procedure TAppBuilder.SetSourceOf(const FileName, Source: string);
 var
-  P: TEditorPage;
-{$IFDEF RAD6}
-  E: TSdEncoding;
-  Lost: Boolean;
-  Txt, S: string;
-{$ENDIF}
-begin
+  P: TEditorPage;begin
   P := FindPage(FileName);
   if (P = nil) and FileExistsU(FileName) then
     P := OpenFileBehind(FileName);
@@ -14661,21 +14655,8 @@ begin
 {$IFDEF RAD6}
   else if IsCppSource(FileName) then
   begin
-    { a C++Builder source the compiler reads in the system code page (bcc32 has no Unicode
-      encodings): written so when its characters fit, else as UTF-8 without a byte order mark }
-    Txt := Source;
-    E := SourceEncoding(FileName);
-    if IsUnicodeEncoding(E) then
-    begin
-      if ConvertText(Txt, E, SystemEncoding, S, Lost) and not Lost then
-      begin
-        Txt := S;
-        E := SystemEncoding;
-      end
-      else
-        E := MakeEncoding(CP_UTF8, False);
-    end;
-    WriteSourceFile(FileName, Txt, E);
+    { a C++Builder source is UTF-8 without a byte order mark, as the program runs in UTF-8 mode }
+    WriteSourceFile(FileName, Source, MakeEncoding(CP_UTF8, False));
   end
 {$ENDIF}
   else

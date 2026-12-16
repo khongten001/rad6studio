@@ -2748,22 +2748,28 @@ begin
     (E = '.hpp') or (E = '.hh') or (E = '.hxx');
 end;
 
-{ how a C/C++ source is held: in the system code page when its characters fit it - the IDE writes it
-  so for bcc32, as C++Builder's IDE wrote its sources -, else as UTF-8 without a byte order mark
-  (bcc32 takes one for characters). Stored: Text in that encoding }
+{ how a C/C++ source is held: UTF-8 without a byte order mark - bcc32 copies a source's bytes into
+  its string literals, and a Win32 C++Builder program runs in UTF-8 mode (its manifest); a source
+  in another code page is converted to UTF-8 when opened. Stored: Text in that encoding }
 function CppStoredText(const FileName, Text: string; const E: TSdEncoding; out Stored: string): TSdEncoding;
 var
   Lost: Boolean;
 begin
   Stored := Text;
   Result := E;
-  if not IsCppSourceFile(FileName) or not IsUnicodeEncoding(E) then Exit;
-  if ConvertText(Text, E, SystemEncoding, Stored, Lost) and not Lost then
-    Result := SystemEncoding
+  if not IsCppSourceFile(FileName) then Exit;
+  if IsUnicodeEncoding(E) then
+  begin
+    { the decoded text is UTF-8; saved without the byte order mark }
+    Stored := Text;
+    Result := MakeEncoding(CP_UTF8, False);
+  end
+  else if ConvertText(Text, E, MakeEncoding(CP_UTF8, False), Stored, Lost) and not Lost then
+    Result := MakeEncoding(CP_UTF8, False)
   else
   begin
     Stored := Text;
-    Result := MakeEncoding(CP_UTF8, False);
+    Result := E;
   end;
 end;
 

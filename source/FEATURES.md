@@ -515,11 +515,12 @@ modernized RTL/VCL in full is in [MODERNIZATION.md](MODERNIZATION.md).
   Delphi 6 opens it by itself only after a dot.
 - **Completion adds the uses** (_Tools ▸Editor Options ▸Code Insight ▸Complete names from all units_, on by
   default): once two characters of a name are typed, the list also offers the types, routines and constants of the
-  units the file does not use - the project's, Delphi's own and those on the library path -, each with its unit at
-  the row's right. Choosing one adds its unit to the uses clause of the part you are in. The units are read in the
+  units the file does not use - the project's, Delphi's own and those on the library path; CLX's only in a CLX
+  project -, each with its unit at the row's right. Choosing one adds its unit to the uses clause of the part you are in. The units are read in the
   background when a project opens.
 - **Tips that look like code.** The tip of a name shows its declaration coloured as code, with its
-  unit and line; the parameter hint marks the current parameter on a highlighted box.
+  unit and line; the parameter hint marks the current parameter in bold, on a highlighted background when
+  the routine has more than one.
 - **Comments as documentation.** The tip of a name, a tip beside the completion list's chosen item and
   the parameter hint show the comment that describes the declaration: the comment just above it (Delphi$16's own units included), one after it on its line, or a `///` XML doc comment - its summary, the
   result, and the parameters, the parameter hint the current one's (_Editor Options ▸ Code Insight ▸

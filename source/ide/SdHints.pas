@@ -627,8 +627,8 @@ var
   procedure FlushBox;
   begin
     if (BoxL >= 0) and (Pass = tpBoxes) then
-      UIDrawFlatButton(DC, Rect(BoxL - TipBoxPadX, BoxY - TipBoxPadY, BoxR + TipBoxPadX, BoxY + BoxH + TipBoxPadY),
-        bsHot, clWindow);
+      UIFill(DC, Rect(BoxL - TipBoxPadX, BoxY - TipBoxPadY, BoxR + TipBoxPadX, BoxY + BoxH + TipBoxPadY),
+        UIAccentTint(clWindow));
     BoxL := -1;
   end;
 
@@ -1602,7 +1602,7 @@ begin
     Y := R.Top + (I - FTopRow) * FRowH;
     { an item that opens: a tint under the pointer, as the menus' items }
     if (I = FHotRow) and N.Expandable then
-      UIFill(DC, Rect(R.Left - TipPadX, Y, R.Right + TipPadX, Y + FRowH), UIBlend(clHighlight, Color, 12));
+      UIFill(DC, Rect(R.Left - TipPadX, Y, R.Right + TipPadX, Y + FRowH), UIAccentTint(Color));
     X := R.Left + N.Level * FGlyph;
     if N.Expandable then
     begin

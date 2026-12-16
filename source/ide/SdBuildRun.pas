@@ -382,8 +382,10 @@ begin
     CI.Defines.Text := Defines;
     Inc(InspectStamp);
   end;
-  { the platform's standard units: an Android program's runtime, else Delphi 7's }
+  { the platform's standard units: an Android program's runtime, else Delphi 6's }
   if IsAndroid(P) then CI.StdDir := AndroidRtlDir else CI.StdDir := DelphiRoot;
+  { Delphi 6's CLX units: names to complete for a CLX project only }
+  if IsAndroid(P) or ((P <> nil) and P.UsesClx) then CI.ClxDir := '' else CI.ClxDir := DelphiClxDir;
   Dirs := TStringList.Create;
   Files := TStringList.Create;
   try

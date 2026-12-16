@@ -2041,7 +2041,7 @@ procedure TPropGrid.UpdateScrollBar;
 begin
   if not HandleAllocated then Exit;
   if FTopRow > Max(0, FRows.Count - VisibleRows) then FTopRow := Max(0, FRows.Count - VisibleRows);
-  UISetScrollBar(Handle, SB_VERT, FRows.Count, VisibleRows, FTopRow, FRows.Count > 0);
+  UISetScrollBar(Handle, SB_VERT, FRows.Count, VisibleRows, FTopRow);
 end;
 
 procedure TPropGrid.SetTopRow(Value: Integer);

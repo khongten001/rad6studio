@@ -578,14 +578,10 @@ begin
 end;
 
 procedure WriteText(const FileName, Text: string);
-var
-  Bytes: string;
-  Lost: Boolean;
 begin
-  { bcc32 reads a source in the system code page: written so, as C++Builder's IDE writes its
-    sources (the templates' text is D6 Studio's, UTF-8) }
-  Bytes := FromWide(ToWide(Text, CP_UTF8), SystemEncoding.CodePage, Lost);
-  WriteFileU(FileName, Bytes);
+  { bcc32 copies a source's bytes into its string literals: written in UTF-8, as a Win32
+    C++Builder program runs (its manifest's code page) }
+  WriteFileU(FileName, Text);
 end;
 
 procedure WriteCppApplication(const Dir, ProjName, UnitName, FormName: string);

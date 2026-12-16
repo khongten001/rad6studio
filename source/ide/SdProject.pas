@@ -86,6 +86,7 @@ type
     FDescription: string;                    // {$DESCRIPTION} of a package
     FRunOnly: Boolean;                       // {$RUNONLY}
     FLibrary: Boolean;                       // the source starts with "library"
+    FUsesClx: Boolean;                       // the source uses a unit of Delphi 6's CLX or requires a CLX package
     FCpp: Boolean;                           // a C++Builder project (.bpr)
     FCppExe: string;                         // the .bpr's PROJECT macro: the program it links
     FCppPlatform: TSdPlatform;               // a C++Builder project's target platform: its PLATFORM macro
@@ -178,6 +179,9 @@ type
     function TargetExt: string;              // ... the extension of a program or library (no dot)
     function IsLibrary: Boolean;             // of the source last parsed (Load, ParseSource)
     function IsPackage: Boolean;             // a .dpk
+    { a CLX project (of the source last parsed): its uses clause names a unit of Delphi 6's CLX (DelphiClxDir), or
+      it requires one of Delphi 6's CLX packages }
+    function UsesClx: Boolean;
     function IsCpp: Boolean;                 // a C++Builder project (.bpr)
 {$IFDEF RAD6}
     { a form unit added to the .bpr (OBJFILES, RESDEPEN, FILELIST); the units
@@ -827,6 +831,10 @@ function OwnManifestText(Project: TSdProject): string;
   the version resource the .res has (an expert may have changed it) and only adds one that is
   missing. Raises EInOutError when the .dof or the .res cannot be written. }
 function UpdateVersionInfo(Project: TSdProject; AutoIncrement: Boolean): Boolean;
+{ the manifest of a Win32 C++Builder project in its .res (Project | Options | Application):
+  the visual styles, the DPI awareness, UTF-8 as the code page when Target Windows is Windows 10
+  1903 or later, and the execution level. A manifest of the project's own stays. }
+function UpdateCppManifest(Project: TSdProject): Boolean;
 { the other way: the version resource of the project's .res (as an expert changed it) into the
   options - Version Info's numbers, flags, locale and keys - while the project includes version
   information and none waits for the .res (TSdProject.VersionPending); True when anything differed
@@ -2391,6 +2399,46 @@ begin
   end;
 end;
 
+{ the manifest of a Win32 C++Builder project in its .res: the options of Project | Options |
+  Application. Only Target Windows Windows 10 1903 or later (UTF-8 code page) gets one - the
+  older defaults (Vista, XP) keep the .res as it is. A manifest of the project's own stays;
+  D6 Studio's earlier manifest is updated. }
+function UpdateCppManifest(Project: TSdProject): Boolean;
+var
+  ResFile, Text: string;
+  Items: TResItems;
+  K: Integer;
+  Themes, Utf8: Boolean;
+  Dpi: TSdDpiAwareness;
+  Level: TSdExecutionLevel;
+  Ours, Adopted: Boolean;
+begin
+  Result := False;
+  if (Project = nil) or Project.IsDefaults or not Project.IsCpp then Exit;
+  if (Project.Platform <> spWin32) or SameText(ExtractFileExt(Project.FileName), '.bpk') then Exit;
+  if SameText(ExtractFileExt(Project.ExeName), '.dll') then Exit;
+  if Project.TargetWindows <> twWindows10Utf8 then Exit;
+  ResFile := ChangeFileExt(Project.FileName, '.res');
+  if not FileExists(ResFile) then Exit;
+  try
+    if not ReadRes(ReadFileU(ResFile), Items) then Exit;
+    Project.ManifestOptions(Themes, Dpi, Utf8, Level);
+    K := ManifestIndex(Items);
+    Ours := (K >= 0) and IsIdeManifest(Items[K].Data);
+    Adopted := (K >= 0) and not Ours and AdoptableManifest(Items[K].Data, Themes, Dpi, Utf8, Level);
+    if Adopted then Ours := True;
+    if (K >= 0) and not Ours then Exit;                       // the project's own manifest stays
+    Text := ManifestText(ChangeFileExt(ExtractFileName(Project.FileName), ''), Themes, Dpi, Utf8, Level);
+    if Text = '' then Exit;
+    if Ours and (Pos(ManifestBody(Text), ManifestBody(Items[K].Data)) > 0) then Exit;
+    if Ours then DeleteResItem(Items, K);
+    WriteFileU(ResFile, JoinRes(Items) + ResEntry(RT_MANIFEST_ID, 1, '', $1030, Text));
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
 var
   BcbIcon: HICON = 0;
   BcbIconTried: Boolean = False;
@@ -2861,6 +2909,7 @@ begin
       Pascal side of the IDE asks for (OutputDir ...), which stay at their
       defaults. }
     FCpp := True;
+    FUsesClx := False;
     ParseBpr(FFileName);
     LoadIdeOptions;
     Exit;
@@ -2956,6 +3005,8 @@ begin
 end;
 
 procedure TSdProject.ParseSource(const Source: string; const E: TSdEncoding);
+const
+  ClxPackages: array[0..3] of string = ('visualclx', 'visualdbclx', 'dclclxstd', 'dclclxdb');   // Delphi 6's
 var
   Names, Paths, Forms: TStringList;
   RunOnly: string;
@@ -2976,6 +3027,9 @@ begin
   FRunOnly := FRunOnly and (RunOnly <> 'OFF') and (RunOnly <> '-');
   FRequires.Clear;
   DpkGetRequires(Source, FRequires);
+  FUsesClx := False;
+  for I := 0 to High(ClxPackages) do
+    if FRequires.IndexOf(ClxPackages[I]) >= 0 then FUsesClx := True;
   FUnits.Clear;
   FUnitFiles.Clear;
   FUnitNames.Clear;
@@ -2988,7 +3042,12 @@ begin
       name's characters are its bytes - a file name is D6 Studio's text (EditorToAnsi) }
     for I := 0 to Names.Count - 1 do
     begin
-      if (I >= Paths.Count) or (Paths[I] = '') then Continue;    // library unit, not a project file
+      if (I >= Paths.Count) or (Paths[I] = '') then
+      begin
+        { a library unit, not a project file: CLX's makes it a CLX project }
+        if not FUsesClx and FileExistsU(DelphiClxDir + Names[I] + '.pas') then FUsesClx := True;
+        Continue;
+      end;
       U := TProjectUnit.Create;
       U.Name := Names[I];
       U.FileName := FullPath(EditorToAnsi(Paths[I], E));
@@ -3372,6 +3431,11 @@ end;
 function TSdProject.IsPackage: Boolean;
 begin
   Result := IsPackageFile(FFileName);
+end;
+
+function TSdProject.UsesClx: Boolean;
+begin
+  Result := FUsesClx;
 end;
 
 function TSdProject.IsRunOnly: Boolean;
@@ -4279,6 +4343,11 @@ begin
     ChangeFileExt(ExtractFileName(FFileName), '.ini');
   WriteFileU(FIdeFile, Block);
   FDof := TMemIniFile.Create(FIdeFile);
+  { a C++Builder project RAD Studio made without [IDEOPTIONS] is a new project: Windows 10 1903
+    or later with UTF-8 as its code page (Target Windows), as D6 Studio's new projects are. An
+    older project keeps the system code page until Project Options says otherwise. }
+  if ((A = 0) or (B <= A)) and (Pos('made by RAD Studio', S) > 0) then
+    FDof.WriteString(ThemeSection, Utf8Key, '1');
 end;
 
 { the .bpr text with its [IDEOPTIONS] block replaced by the options FDof holds - the block made
@@ -4424,6 +4493,7 @@ begin
     FVersionPending := False;
     UpdateVersionInfo(Self, False);
   end;
+  if FCpp then UpdateCppManifest(Self);
 end;
 
 function TSdProject.ReadIcon(Ico: TStream): Boolean;

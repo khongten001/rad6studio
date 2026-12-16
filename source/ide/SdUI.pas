@@ -684,6 +684,8 @@ procedure UIPaintFrameBorder(Wnd: HWND);                   // ... as the frame o
 { a tool button's highlight: a square box in a soft tint of the accent colour with a darker
   edge (bsHot), a stronger tint for bsDown and bsChecked; nothing for the other states }
 procedure UIDrawFlatButton(DC: HDC; const R: TRect; State: TUIButtonState; Ground: TColor = clBtnFace);
+{ the inside of that box on Ground: the soft tint (bsHot), Strong the stronger one }
+function UIAccentTint(Ground: TColor; Strong: Boolean = False): TColor;
 procedure UIDrawGripper(DC: HDC; const R: TRect);                                 // single raised bar
 { the ground of the menu bar and of the tool row under it, one colour for both: a system colour,
   white }
@@ -6063,16 +6065,21 @@ begin
   end;
 end;
 
+function UIAccentTint(Ground: TColor; Strong: Boolean): TColor;
+const
+  Tint: array[Boolean] of Integer = (12, 25);
+begin
+  Result := UIBlend(clHighlight, Ground, Tint[Strong]);
+end;
+
 { the accent box of tool buttons and menu items (Visual Studio's, square - no round corners): a
   tint of the accent colour on Ground, light
   under the pointer, Strong when pressed, checked or chosen, in a 1 px edge of the accent colour
   darkened }
 procedure DrawAccent(DC: HDC; const R: TRect; Ground: TColor; Strong: Boolean);
-const
-  Tint: array[Boolean] of Integer = (12, 25);
 begin
   UIFill(DC, R, UIBlend(clHighlight, clBtnText, 70));
-  UIFill(DC, Rect(R.Left + 1, R.Top + 1, R.Right - 1, R.Bottom - 1), UIBlend(clHighlight, Ground, Tint[Strong]));
+  UIFill(DC, Rect(R.Left + 1, R.Top + 1, R.Right - 1, R.Bottom - 1), UIAccentTint(Ground, Strong));
 end;
 
 procedure UIDrawFlatButton(DC: HDC; const R: TRect; State: TUIButtonState; Ground: TColor);

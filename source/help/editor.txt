@@ -184,11 +184,11 @@ With **Code completion** on (Code Insight page of Editor Options), the completio
 
 # Names of the units you do not use
 
-With **Complete names from all units (adds the unit to uses)** on, the list also offers the types, routines, constants and enumeration values of the units on the project's paths that the file does not use yet - the project's units, Delphi's own and those on the library path. Each such row shows its unit at the right. When you choose one, its unit is added to the uses clause of the part you are in: the implementation's, else the interface's. The units are read in the background when a project opens. The list does not offer them after a dot or inside a uses clause.
+With **Complete names from all units (adds the unit to uses)** on, the list also offers the types, routines, constants and enumeration values of the units on the project's paths that the file does not use yet - the project's units, Delphi's own and those on the library path. Each such row shows its unit at the right. When you choose one, its unit is added to the uses clause of the part you are in: the implementation's, else the interface's. The units are read in the background when a project opens. The list does not offer them after a dot or inside a uses clause. The CLX units of Delphi 6 (QForms, QGraphics, Qt ...) are offered only in a CLX project - one whose project file uses one of them or requires a CLX package - or in a file that already uses one.
 
 # Tips that look like code
 
-The tip of a name shows its declaration coloured as the Code editor colours code, with its unit and line under it. The parameter hint marks the current parameter on a highlighted box.
+The tip of a name shows its declaration coloured as the Code editor colours code, with its unit and line under it. The parameter hint marks the current parameter in bold, on a highlighted background when the routine has more than one parameter.
 
 # Comments as documentation
 

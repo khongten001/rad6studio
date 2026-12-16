@@ -64,7 +64,8 @@ type
     function Step(Budget: Cardinal): Boolean;
     function Busy: Boolean;
     { into List, the items of the units indexed whose names begin with Prefix (any case), but those of the units
-      in Used (sorted: the text's own and those it uses) and FromFile's own, each with UseUnit its unit }
+      in Used (sorted: the text's own and those it uses), FromFile's own and those of code insight's ClxDir (but when
+      Used has one of them), each with UseUnit its unit }
     procedure Lookup(const Prefix: string; Used: TStrings; List: TCIItemList; const FromFile: string = '');
     { the state as text (the test mode's state dump): 'units=N names=N pass=next/count from=file' }
     function DebugText: string;
@@ -338,17 +339,32 @@ var
   I, J, K, N, T: Integer;
   E: TUnitIndexEntry;
   It: PCIItem;
-  Own: string;
+  Own, Clx: string;
   Hits: array of Integer;
+
+  { entry I is a unit of the CLX folder left out }
+  function InClx(I: Integer): Boolean;
+  begin
+    Result := (Clx <> '') and (ExtractFilePath(FEntries[I]) = Clx);
+  end;
+
 begin
   N := Length(Prefix);
   if N = 0 then Exit;
   FSeekPrefix := Prefix;
   if FromFile <> '' then Own := NormName(FromFile) else Own := '';
+  { the CLX units (TCodeInsight.ClxDir) left out, but to a text that uses one of them }
+  if FCI.ClxDir <> '' then Clx := NormName(IncludeTrailingPathDelimiter(FCI.ClxDir)) else Clx := '';
+  for I := 0 to FEntries.Count - 1 do
+    if InClx(I) and (Used.IndexOf(TUnitIndexEntry(FEntries.Objects[I]).UnitName) >= 0) then
+    begin
+      Clx := '';
+      Break;
+    end;
   for I := 0 to FEntries.Count - 1 do
   begin
     E := TUnitIndexEntry(FEntries.Objects[I]);
-    if (E.Items.Count = 0) or (Used.IndexOf(E.UnitName) >= 0) or (FEntries[I] = Own) then Continue;
+    if (E.Items.Count = 0) or (Used.IndexOf(E.UnitName) >= 0) or (FEntries[I] = Own) or InClx(I) then Continue;
     { the items whose names begin with the prefix lie together in the order by name; given in their own order }
     FSeek := E;
     J := BinaryLast(E.Items.Count, CompareSeek) + 1;

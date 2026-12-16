@@ -262,6 +262,8 @@ begin
     end;
     Exit;
   end;
+  { the project's manifest (its options): the UTF-8 code page and the rest, into the .res }
+  UpdateCppManifest(P);
   { the version resource as the options have it (the .bpr's [Version Info], the .res) - the build
     number is never raised by a command-line build }
   try
